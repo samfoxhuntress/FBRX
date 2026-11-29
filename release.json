@@ -1,37 +1,33 @@
 {
   "product": "FBRX OS",
   "stage": "Beta",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "codename": "Weft",
   "released": "2026-11-29",
   "importance": "recommended",
-  "summary": "FBRX 2.6.0 Beta (Weft): FBRX View, a remote desktop app with RDP and VNC drawn inside it; FBRX Alerts across the organization in FBRX Command, with escalation, acknowledging and incident reports; and FBRX Server high availability, two servers as one pair.",
+  "summary": "FBRX 2.6.1 Beta (Weft): your FBRX Server's Fabrix for everyone in your organization, in FBRX Endpoint's chat and on their phones; one account per person in the directory; Hermes Agent behind Fabrix's chat; and step-by-step how-tos in the Library and on the website.",
   "notes": [
-    "FBRX View (new, with Endpoint Ultra and Black Hole Edition): every way into another machine in one window, in tabs. Remote desktop (RDP) and screen sharing (VNC) are drawn inside the app; SSH and Telnet open as device consoles.",
-    "FBRX View imports .rdp files and Remote Desktop Manager exports (never their passwords), and keeps quick commands for console tabs.",
-    "Open in FBRX View: a remote desktop or screen sharing connection in FBRX Endpoint or FBRX Digger opens View with the connection filled in. With Black Hole Edition your FBRX Servers move to View, handed over from Endpoint.",
-    "Alerts in your organization (FBRX Command → Alerts): every alert from your computers, FBRX Servers and FBRX Command in one place, one line per problem from its alert to its all-clear.",
-    "Who gets what: rules by severity, app and computer tag, by e-mail and as a notification in FBRX OS, with quiet hours (critical alerts come through) and escalation when nobody acknowledges. Acknowledge in the console or in FBRX OS.",
-    "Incident reports: each alert's timeline (who was told and when, escalation, who acknowledged it, a takeover's steps, its all-clear), to copy or download. Every alert links to it, and FBRX OS shows an Incident report button.",
-    "FBRX Server 1.5.0: high availability, two servers as one pair (see FBRX Server below)."
+    "Chat on your FBRX Server (FBRX Endpoint, Pro and up): a chat can run on your organization's FBRX Server, its Fabrix doing the work with the server's AI, tools and memory, in the same chat here. The server's questions show in your chat when it lets your computer approve. Settings → Agent → Where your chats run.",
+    "Hermes Agent behind the chat (Ultra and up): Settings → Agent → Agents for the chat makes Hermes Agent the primary, secondary or tertiary agent. The chat looks the same; when one cannot answer, the next carries on, and offline chats stay with Fabrix's own agent.",
+    "FBRX how-tos: step-by-step guides with screenshots in the Library (each edition sees the ones it has) and on the website.",
+    "Fabrix on your phone: people in your FBRX Server's directory chat with Fabrix from a phone or tablet, with their one account (see FBRX Server below).",
+    "FBRX Server 1.5.1: one account per person, Fabrix on your network, and computers' chats on the server (see FBRX Server below)."
   ],
-  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.0.zip",
-  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.0",
+  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.1.zip",
+  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.1",
   "server": {
-    "version": "1.5.0",
+    "version": "1.5.1",
     "released": "2026-11-29",
-    "summary": "FBRX Server 1.5.0: high availability. Two FBRX Servers as one pair: the standby keeps a copy and takes over in about a second, FBRX Gate's open connections carry on, and FBRX Command can be the third vote.",
+    "summary": "FBRX Server 1.5.1: one account per person in the directory, Fabrix on your network for phones and tablets, and FBRX Endpoint's chats on the server's agent.",
     "notes": [
-      "High availability (a new page): pair two servers with a code from the standby. They hear each other on the network and on a dedicated link, and the standby takes over when the active one stops answering (a second, adjustable).",
-      "A third vote (FBRX Command, or a third FBRX Server) keeps the two from ever serving at once.",
-      "Copied to the standby as it changes: console accounts, where alerts go, FBRX Gate, MiniDome, FBRX Time's catalog, the directory, the file server's settings and FBRX Command. Virtual machines and the files in shares are not copied yet.",
-      "FBRX Gate in a pair: each network's gateway address and the internet port move with the same MAC addresses, and DHCP leases and open connections are kept in step, so a download in progress carries on.",
-      "Switch over (a drill, or before an update) and Hand back. Takeovers, a partner gone quiet and a standby falling behind are alerts with their steps, in FBRX Command's incident report.",
+      "One account per person: the directory holds everyone's account from the first sign-in: the sign-in here, what they may do in the console, whether they may use Fabrix on your network, and the same account on the computers that join. Console accounts move into it on update.",
+      "Fabrix on your network (a page for phones and tablets, over HTTPS on its own port): people allowed to use Fabrix sign in with their one account and have their own chats. Administrators and operators get the server's agent, which asks before it changes anything; everyone else gets answers only. On a gate: the name fabrix.lan and a firewall rule per network. A QR code in the console.",
+      "Computers' chats: a computer allowed to ask this server's agent can run its chats here; with Approve, its person answers the agent's questions there. Their chats are their own: the console does not show them.",
       "From 1.1: sudo fbrx-server update check, then sudo fbrx-server update commit."
     ],
-    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.0/fbrx-server-1.5.0.tar.gz",
-    "sha256": "2d09e5c97dad57fc70f87183184555d1c300528d89f2fe8c2c1e76b5e5ebe6dd",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.0"
+    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.1/fbrx-server-1.5.1.tar.gz",
+    "sha256": "f85ce3e73b9926052090e2d8c780d5658bb1b93d62aa48326789f43273f0c708",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.1"
   },
   "digger": {
     "version": "1.4.0",

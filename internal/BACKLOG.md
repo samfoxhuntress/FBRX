@@ -12,9 +12,17 @@ roadmap doc (see `ROADMAP.md`) or fixed and removed from here.
 
 ## Fixed, waiting for a release
 
-Nothing: everything fixed went out in FBRX OS 2.6.0 (below).
+Nothing: everything fixed went out in FBRX OS 2.6.1 (below).
 
 ## Released
+
+* FBRX OS Beta 2.6.1 and FBRX Server 1.5.1 (2026-11-29, v2.6.1, from 2353add): FBRX Endpoint's chat on an FBRX Server
+  (the server's whole agent, its questions answered here with Approve); Hermes Agent as the primary, secondary or
+  tertiary agent behind Fabrix's chat; FBRX how-tos in the Library (by edition) and on the website; FBRX Server's one
+  account per person in the directory and Fabrix on your network (the phone page, answers only for people who do not run
+  the server, fabrix.lan on a gate); the calendar test's Windows fix. FBRX Digger 1.4.0 and FBRX View 1.0.0 unchanged.
+  Went out with Sam's go on the release; Sam's look at the accounts, the phone page, the how-tos, Hermes and the chat
+  on a server was asked for before it.
 
 * FBRX OS Beta 2.6.0, FBRX Server 1.5.0, FBRX Digger 1.4.0 and FBRX View 1.0.0 (2026-11-29, v2.6.0, digger-v1.4.0 and
   view-v1.0.0, from cf25656): FBRX View (RDP and VNC drawn inside, SSH and Telnet tabs, .rdp and Remote Desktop Manager
