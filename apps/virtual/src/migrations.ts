@@ -115,4 +115,16 @@ export const VIRTUAL_MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    name: 'one account per person, in the directory',
+    // The console's accounts are the directory's people: whether they may use Fabrix on your network, whether the
+    // account is on (the directory's), and the name a moved console account had before it fit the directory.
+    // role 'none': a person in the directory without access to this console.
+    up: `
+      ALTER TABLE users ADD COLUMN fabrix INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE users ADD COLUMN old_username TEXT;
+    `,
+  },
 ];

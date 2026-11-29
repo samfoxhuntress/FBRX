@@ -46,8 +46,8 @@ export interface VirtualContext {
   files: FilesService | null;
   /** The server's alerts (FBRX Alert v1): e-mail, a signed webhook and syslog. */
   alerts: ServerAlerts;
-  /** The FBRX directory (the directory role): the same accounts on every computer that joins. */
-  directory: DirectoryService | null;
+  /** The FBRX directory: everyone's one account on this server, and the same accounts on every computer that joins. */
+  directory: DirectoryService;
   /** High availability: this server and its partner as one pair (not paired: it serves on its own). */
   ha: HaService;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */

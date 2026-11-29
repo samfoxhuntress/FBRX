@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { statfsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { bestModelFor, modelFit, type CatalogModel, type DownloadProgress, type EffectiveSettings, type InstalledModel, type RuntimeHardware, type RuntimeStatus } from '@fbrx/shared';
 import { Db } from '@fbrx/shared/node';
@@ -7,6 +8,8 @@ import { Auth } from './auth';
 import { Audit } from './audit';
 import { loadConfig } from './config';
 import { CoreLink } from './core-link';
+import { DirectoryService } from './directory/service';
+import { loadMasterKey } from './keys';
 import { VIRTUAL_MIGRATIONS } from './migrations';
 import { clearSetupCode } from './setup-code';
 import { checkForUpdate, installedVersion, readStaged, DEFAULT_UPDATE_PATHS } from './server-update';
@@ -21,6 +24,9 @@ const db = new Db(join(config.dataDir, 'virtual.db'));
 db.migrate(VIRTUAL_MIGRATIONS);
 const auth = new Auth(db, config.sessionHours);
 const audit = new Audit(db);
+// Accounts made or changed here are the directory's people too, as in the console.
+const directory = new DirectoryService({ db, key: loadMasterKey(config.dataDir), defaultName: hostname() });
+auth.hooks = { changed: () => directory.syncPeople(), removed: (username) => directory.retire(username) };
 const newPassword = () => randomBytes(12).toString('base64url');
 
 try {
@@ -36,7 +42,8 @@ try {
       break;
     }
     case 'create-admin': {
-      const username = args[0] ?? 'admin';
+      // Not "admin": that name belongs to the system on computers, and every account here is one of the directory's.
+      const username = args[0] ?? 'itadmin';
       const password = newPassword();
       await auth.createUser({ username, name: username, password, role: 'admin' });
       audit.record('console', 'user.create', username, 'success', { role: 'admin' });

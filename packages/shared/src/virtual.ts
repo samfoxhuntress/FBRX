@@ -380,6 +380,9 @@ export interface ServerRoleInfo {
   ports?: boolean;
 }
 
+/** The directory is always on (everyone's one account): older servers list it as a role, which changes nothing. */
+export const LEGACY_DIRECTORY_ROLE = 'directory';
+
 export const SERVER_ROLE_CATALOG: ServerRoleInfo[] = [
   { id: 'virtual', name: 'FBRX Virtual', what: 'Virtual machines on this server (KVM), with their networks, storage and ISOs.' },
   { id: 'ai', name: 'AI', what: 'An AI agent on FBRX Mesh, and bigger AI models that every computer on the mesh can use.' },
@@ -387,7 +390,6 @@ export const SERVER_ROLE_CATALOG: ServerRoleInfo[] = [
   { id: 'minidome', name: 'FBRX MiniDome', what: 'Watches the network through FBRX Gate for threats and tells the computer they are about.', needs: ['gate'] },
   { id: 'time', name: 'FBRX Time', what: 'Image backups of virtual machines and computers, each checked by starting it as a throwaway machine.', needs: ['virtual'] },
   { id: 'files', name: 'File server', what: 'Shared folders for your network, from this server or one of its virtual machines, with priority for their traffic and backups to a NAS.' },
-  { id: 'directory', name: 'FBRX directory', what: 'The same accounts on every computer that joins: users, groups, who is an administrator and the password rules, applied by FBRX OS.' },
   { id: 'command', name: 'FBRX Command', what: 'Your organization’s FBRX Command on this server: its computers, their settings and policy, licenses and updates, with its own console.' },
 ];
 
@@ -443,6 +445,8 @@ export interface ServerRolesStatus {
 export function rolesProblem(roles: string[]): string | null {
   if (!roles.length) return 'Pick at least one role';
   for (const r of roles) {
+    // The directory was a role before it was always on: a server that still lists it is fine.
+    if (r === LEGACY_DIRECTORY_ROLE) continue;
     const info = SERVER_ROLE_CATALOG.find((x) => x.id === r);
     if (!info) return `There is no ${r} role`;
     const missing = (info.needs ?? []).filter((n) => !roles.includes(n));

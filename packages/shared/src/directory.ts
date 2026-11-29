@@ -62,6 +62,21 @@ export interface DirectoryUser {
   passwordVersion: number;
   createdAt: string;
   updatedAt: string;
+  /** What they may do in this server's console (null: nothing; they still sign in to what else they may use). */
+  console: 'admin' | 'operator' | 'viewer' | null;
+  /** They may use Fabrix on your network (set by administrators and operators). */
+  fabrix: boolean;
+  /** They have a password this server checks (an account moved from elsewhere may need one set first). */
+  signIn: boolean;
+  lastLoginAt: string | null;
+  /** The console name a moved account had before it fit the directory (it still signs in with it). */
+  formerly: string | null;
+}
+
+/** Console accounts that became directory people when this server was updated, shown to administrators once. */
+export interface DirectoryMoved {
+  at: string;
+  people: Array<{ from: string; to: string; console: 'admin' | 'operator' | 'viewer' }>;
 }
 
 export interface DirectoryGroup {
@@ -103,6 +118,8 @@ export interface DirectoryStatus {
   codes: DirectoryJoinCode[];
   /** This server's certificate fingerprint, for a computer to compare once when it saves the server. */
   certificate: string | null;
+  /** Console accounts that moved into the directory, until an administrator has read it. */
+  moved: DirectoryMoved | null;
 }
 
 /** One account as a computer is told to have it. */

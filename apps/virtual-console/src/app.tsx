@@ -126,7 +126,8 @@ function Console() {
     ...(app.has('minidome') ? ([{ id: 'dome', label: 'MiniDome', icon: 'eye', section: 'Gate' }] satisfies NavItem[]) : []),
     ...(app.has('time') ? ([{ id: 'time', label: 'FBRX Time', icon: 'history', section: 'Server' }] satisfies NavItem[]) : []),
     ...(app.has('files') ? ([{ id: 'files', label: 'File server', icon: 'folder', section: 'Server' }] satisfies NavItem[]) : []),
-    ...(app.has('directory') ? ([{ id: 'directory', label: 'Directory', icon: 'users', section: 'Server' }] satisfies NavItem[]) : []),
+    // Everyone's one account: always here.
+    { id: 'directory', label: 'Directory', icon: 'users', section: 'Server' },
     { id: 'alerts', label: 'Alerts', icon: 'bell', section: 'Server' },
     { id: 'hardware', label: 'Hardware map', icon: 'cpu', section: 'Server' },
     { id: 'server', label: 'Server & BIOS', icon: 'server', section: 'Server' },

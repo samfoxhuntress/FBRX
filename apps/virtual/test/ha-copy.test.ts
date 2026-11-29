@@ -118,9 +118,9 @@ describe('high availability: the standby’s copy', () => {
     await waitFor('A active, B standby, copy caught up', () => st(A) === 'active' && st(B) === 'standby' && caughtUp());
 
     // B has A's people, accounts, alert settings and gate; its own are gone.
-    expect(await people(B)).toEqual(['jane']);
+    expect(await people(B)).toEqual(['jane', 'sam']);
     const users = B.s.ctx.db.all<{ username: string }>('SELECT username FROM users ORDER BY username').map((u) => u.username);
-    expect(users).toEqual(['sam']);
+    expect(users).toEqual(['jane', 'sam']);
     expect(B.s.ctx.gate!.engine.candidate().hostname).toBe('office-gate');
     expect(B.s.ctx.gate!.engine.history().map((c) => c.comment)).toEqual(A.s.ctx.gate!.engine.history().map((c) => c.comment));
     // The two have the same key now: B opens what A sealed, and B's own controller password still opens.
@@ -172,7 +172,7 @@ describe('high availability: the standby’s copy', () => {
     expect((await B.call('POST', '/v1/directory/users', { username: 'lee', password: 'Abcdefgh12345' })).status).toBe(200);
     A.s.ctx.ha.testDrop({});
     await waitFor('A back as the standby with B’s copy', async () => st(A) === 'standby' && (await people(A)).includes('lee'));
-    expect(await people(A)).toEqual(['kim', 'lee']);
+    expect(await people(A)).toEqual(['kim', 'lee', 'sam']);
   });
 
   it('switches over with nothing lost: the last change made just before goes too', async () => {
@@ -180,10 +180,10 @@ describe('high availability: the standby’s copy', () => {
     const r = await B.call('POST', '/v1/ha/switchover');
     expect(r.body?.error?.message ?? 'ok').toBe('ok');
     expect(st(A)).toBe('active');
-    expect(await people(A)).toEqual(['kim', 'lee', 'max']);
+    expect(await people(A)).toEqual(['kim', 'lee', 'max', 'sam']);
     // And the copy goes the other way now.
     await waitFor('B caught up', async () => st(B) === 'standby' && caughtUp());
-    expect(await people(B)).toEqual(['kim', 'lee', 'max']);
+    expect(await people(B)).toEqual(['kim', 'lee', 'max', 'sam']);
   });
 
   it('ends the pair: both keep what they have and journal nothing', async () => {
@@ -191,7 +191,7 @@ describe('high availability: the standby’s copy', () => {
     await waitFor('both single', () => st(A) === 'single' && st(B) === 'single');
     for (const n of [A, B]) {
       expect(n.s.ctx.db.all("SELECT name FROM sqlite_master WHERE name LIKE 'ha_journal_%' OR (type = 'trigger' AND name LIKE 'ha_copy_%')")).toEqual([]);
-      expect(await people(n)).toEqual(['kim', 'lee', 'max']);
+      expect(await people(n)).toEqual(['kim', 'lee', 'max', 'sam']);
     }
   });
 });

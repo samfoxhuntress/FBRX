@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { DirectoryStatus } from '@fbrx/shared';
 import { audited, bearer, need, type VirtualContext } from '../context';
-import { conflict } from '../errors';
+import { forbidden } from '../errors';
 
 const computers = z.union([z.literal('all'), z.array(z.string().max(64)).max(2000)]);
 const userBody = z.object({
@@ -12,6 +12,8 @@ const userBody = z.object({
   groups: z.array(z.string().max(40)).max(100).optional(),
   computers: computers.optional(),
   password: z.string().max(200).optional(),
+  console: z.enum(['admin', 'operator', 'viewer']).nullable().optional(),
+  fabrix: z.boolean().optional(),
 });
 const rules = z.object({
   minLength: z.number().int(),
@@ -22,22 +24,26 @@ const rules = z.object({
 });
 
 /**
- * The FBRX directory (the directory role). Administrators change it; viewers look. Computers join with a join code
- * (no sign-in) and then use their own token for what they should have and how applying it went. First passwords
- * only ever leave the server to a computer, and never come back out to the console.
+ * The FBRX directory: everyone's one account on this server, and the computers that join. Administrators change
+ * it; operators set who may use Fabrix on your network; viewers look. Computers join with a join code (no sign-in)
+ * and then use their own token for what they should have and how applying it went. First passwords only ever leave
+ * the server to a computer, and never come back out to the console.
  */
 export async function directoryRoutes(app: FastifyInstance, ctx: VirtualContext) {
-  const dir = () => {
-    if (!ctx.directory) throw conflict('The FBRX directory is not on this server: add the directory role (Roles in this console, or sudo fbrx-server roles add directory)');
-    return ctx.directory;
-  };
+  const dir = () => ctx.directory;
   /** A computer's own request: its token, never a person's session. */
   const device = (req: FastifyRequest) => bearer(req);
 
-  app.get('/v1/directory', async (req): Promise<DirectoryStatus | { enabled: false }> => {
+  app.get('/v1/directory', async (req): Promise<DirectoryStatus> => {
     need(req, 'viewer');
-    if (!ctx.directory) return { enabled: false };
     return { ...dir().status(), certificate: ctx.tls?.fingerprint ?? null };
+  });
+
+  /** An administrator has read which console accounts moved into the directory. */
+  app.delete('/v1/directory/moved', async (req) => {
+    need(req, 'admin');
+    dir().dismissMoved();
+    return { ok: true };
   });
 
   app.put('/v1/directory/settings', async (req) => {
@@ -49,18 +55,29 @@ export async function directoryRoutes(app: FastifyInstance, ctx: VirtualContext)
   app.post('/v1/directory/users', async (req) => {
     need(req, 'admin');
     const body = userBody.parse(req.body);
-    return audited(ctx, req, 'directory.user.create', body.username, () => ({ user: dir().addUser(body) }), { groups: body.groups ?? [], computers: body.computers ?? 'all' });
+    const { password: _p, ...shown } = body;
+    return audited(ctx, req, 'directory.user.create', body.username, async () => ({ user: await dir().addUser(body) }), { ...shown, computers: body.computers ?? 'all' });
   });
 
   app.put<{ Params: { username: string } }>('/v1/directory/users/:username', async (req) => {
-    need(req, 'admin');
+    const me = need(req, 'admin');
     const body = userBody.omit({ username: true }).parse(req.body);
+    // Nobody locks themselves out: their own account stays on, with its console access.
+    if (req.params.username === me.username && (body.enabled === false || (body.console !== undefined && body.console !== me.role))) throw forbidden('You cannot turn off your own account or change your own access to this console: another administrator can');
     const { password, ...shown } = body;
-    return audited(ctx, req, 'directory.user.update', req.params.username, () => ({ user: dir().updateUser(req.params.username, body) }), { ...shown, newPassword: password !== undefined });
+    return audited(ctx, req, 'directory.user.update', req.params.username, async () => ({ user: await dir().updateUser(req.params.username, body) }), { ...shown, newPassword: password !== undefined });
+  });
+
+  /** Whether someone may use Fabrix on your network: administrators and operators decide. */
+  app.put<{ Params: { username: string } }>('/v1/directory/users/:username/fabrix', async (req) => {
+    need(req, 'operator');
+    const { on } = z.object({ on: z.boolean() }).parse(req.body);
+    return audited(ctx, req, 'directory.user.fabrix', req.params.username, () => ({ user: dir().setFabrix(req.params.username, on) }), { on });
   });
 
   app.delete<{ Params: { username: string } }>('/v1/directory/users/:username', async (req) => {
-    need(req, 'admin');
+    const me = need(req, 'admin');
+    if (req.params.username === me.username) throw forbidden('You cannot remove yourself: another administrator can');
     return audited(ctx, req, 'directory.user.delete', req.params.username, () => (dir().removeUser(req.params.username), { ok: true }));
   });
 

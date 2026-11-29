@@ -35,7 +35,7 @@ import { SimulatedHypervisor } from './drivers/simulated';
 import { NoHypervisor } from './drivers/none';
 import { DEFAULT_PATHS, haProblem, netDevice, starterConfig, type GateConfig, type GateHa } from '@fbrx/gate';
 import { GateEngine, GateHaSwitch, GateStore, LinuxApplier, SimulatedApplier, type GateApplier } from '@fbrx/gate/node';
-import { networkOf, parseCidr } from '@fbrx/shared';
+import { directoryUserProblem, networkOf, parseCidr } from '@fbrx/shared';
 import { authRoutes } from './routes/auth';
 import { vmRoutes } from './routes/vms';
 import { storageRoutes } from './routes/storage';
@@ -47,7 +47,7 @@ import { domeRoutes } from './routes/dome';
 import { timeRoutes } from './routes/time';
 import { filesRoutes } from './routes/files';
 import { directoryRoutes } from './routes/directory';
-import { DirectoryService } from './directory/service';
+import { DirectoryService, fitName } from './directory/service';
 import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
@@ -196,7 +196,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     dome: null,
     time: null,
     files: null,
-    directory: null,
+    directory: new DirectoryService({ db, key, defaultName: hostname() }),
     ha,
     alerts,
     cliToken: randomBytes(32).toString('base64url'),
@@ -406,8 +406,10 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     prepareTimer.unref?.();
   };
 
-  // The FBRX directory: the directory role.
-  if (config.roles.includes('directory')) ctx.directory = new DirectoryService({ db, key, defaultName: hostname() });
+  // One account per person: whatever makes or changes an account here (the setup, the console, the command line) is
+  // one of the directory's people too, and the console accounts of an older version move in now.
+  ctx.auth.hooks = { changed: () => ctx.directory.syncPeople(), removed: (username) => ctx.directory.retire(username) };
+  await ctx.directory.syncPeople();
 
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -466,7 +468,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ...(gateStore ? [{ name: 'gate', label: 'FBRX Gate', db: gateStore.db, tables: [{ name: 'gate_candidate' }, { name: 'gate_commits' }, { name: 'gate_meta' }] }] : []),
     ...(domeStore ? [{ name: 'minidome', label: 'MiniDome', db: domeStore.db, tables: [{ name: 'dome_findings' }, { name: 'dome_devices' }, { name: 'dome_meta' }] }] : []),
     ...(ctx.time ? [{ name: 'time', label: 'FBRX Time’s catalog', db, tables: [{ name: 'time_jobs' }, { name: 'time_images' }, setting('time.settings')] }] : []),
-    ...(ctx.directory ? [{ name: 'directory', label: 'Directory', db, tables: [setting('directory.state')] }] : []),
+    { name: 'directory', label: 'Directory', db, tables: [setting('directory.state')] },
     ...(ctx.files ? [{ name: 'files', label: 'File server settings', db, tables: [setting('files.state')] }] : []),
     ...(commandSource ? [commandSource] : []),
   ];
@@ -510,9 +512,11 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
 
   if (ctx.auth.userCount() === 0 && config.bootstrapAdmin) {
     const b = config.bootstrapAdmin;
-    await ctx.auth.createUser({ username: b.username, name: b.name, password: b.password, role: 'admin' });
-    ctx.audit.record('system', 'setup.bootstrap', b.username);
-    app.log.info(`Created administrator ${b.username} from the environment`);
+    // Every account is one of the directory's people: a name that does not fit is fitted (Admin → admin2).
+    const username = directoryUserProblem(b.username.toLowerCase()) ? fitName(b.username, () => false) : b.username.toLowerCase();
+    await ctx.auth.createUser({ username, name: b.name, password: b.password, role: 'admin' });
+    ctx.audit.record('system', 'setup.bootstrap', username);
+    app.log.info(`Created administrator ${username} from the environment${username !== b.username ? ` (${b.username} does not fit the directory)` : ''}`);
   } else if (ctx.auth.userCount() === 0) {
     config.setupToken ??= randomBytes(9).toString('base64url');
     app.log.warn(`First-time setup: open the FBRX Virtual console and enter setup code ${config.setupToken}`);

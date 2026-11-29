@@ -8,7 +8,7 @@ import { forbidden, unauthorized } from '../errors';
 import { clearSetupCode } from '../setup-code';
 
 const Password = z.string().min(MIN_PASSWORD, `Passwords need at least ${MIN_PASSWORD} characters`).max(200);
-const Username = z.string().min(2).max(32);
+const Username = z.string().min(1).max(32);
 
 export async function authRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.get('/v1/setup', async () => ({ needed: ctx.auth.userCount() === 0, version: ctx.version, driver: ctx.hv.kind, roles: ctx.config.roles }));

@@ -138,14 +138,16 @@ describe('the FBRX directory', () => {
     expect((await req('POST', '/v1/directory/users', admin, { username: 'carl', password: 'Abcdefgh123' })).status).toBe(400);
   });
 
-  it('answers clearly on a server without the role', async () => {
+  // The directory was a role; it is always on now (everyone's one account), so a server without the old role answers.
+  it('is on every server, with or without the role it used to be', async () => {
     const d2 = mkdtempSync(join(tmpdir(), 'fbrx-dir2-'));
     const other = await buildServer(
       loadConfig({ FBRX_V_DATA_DIR: d2, FBRX_V_ROLES: 'virtual', FBRX_V_DRIVER: 'simulated', FBRX_V_TLS: 'off', FBRX_V_LOG_LEVEL: 'silent', FBRX_V_SYS_ROOT: join(d2, 'x'), FBRX_V_CORE_TOKEN_FILE: join(d2, 'none.token') }),
       {},
     );
     const r = await other.app.inject({ method: 'POST', url: '/v1/directory/join', payload: { code: 'ABCDE-FGHJK', name: 'x', os: 'linux' } });
-    expect(r.statusCode).toBe(409);
+    expect(r.statusCode).toBe(401);
+    expect(r.json().error.message).toMatch(/join code is not right/);
     await other.close();
     rmSync(d2, { recursive: true, force: true });
   });

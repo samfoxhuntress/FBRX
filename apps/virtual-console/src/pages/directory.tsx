@@ -10,41 +10,38 @@ import {
   type DirectoryRules,
   type DirectoryStatus,
   type DirectoryUser,
+  type VirtualRole,
 } from '@fbrx/shared';
-import { Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, Modal, Page, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
+import { Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, Modal, Page, Select, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
-import { useApp, usePoll, useRoute } from '../state';
+import { useApp, usePoll } from '../state';
 
 const OS_WORDS: Record<DirectoryComputer['os'], string> = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
+const CONSOLE_WORDS: Record<VirtualRole, string> = { admin: 'Administrator', operator: 'Operator', viewer: 'Viewer' };
+const CONSOLE_CHOICES = [
+  { value: '', label: 'No access to this console' },
+  { value: 'viewer', label: 'Viewer: looks only' },
+  { value: 'operator', label: 'Operator: runs virtual machines (create, start, screens, snapshots, ISOs)' },
+  { value: 'admin', label: 'Administrator: everything, including the server, BIOS and people' },
+];
+/** Fewest characters for a password this server checks. */
+const MIN_PASSWORD = 10;
 
 /**
- * The FBRX directory (the directory role): the same accounts on every computer that joins. People, their groups
- * (administrators makes them administrators of their computers), which computers they get an account on, the
- * password rules, and the computers that joined with their join codes.
+ * The FBRX directory: everyone's one account. Each person signs in here with it, with what they may do in this
+ * console and whether they may use Fabrix on your network; and they get the same account on the computers that join
+ * (their groups, Administrators making them administrators there, the password rules).
  */
 export function DirectoryPage() {
-  const [, go] = useRoute();
-  const st = usePoll<DirectoryStatus | { enabled: false }>('/v1/directory', 5000);
-  if (st.data && !st.data.enabled)
-    return (
-      <Page title="Directory">
-        <Card title="The FBRX directory is not on this server">
-          <p className="fx-secondary">Keep the same accounts on every computer: who has one, who is an administrator, and the password rules. Computers join with a code, and FBRX OS on each applies the changes.</p>
-          <div className="fx-actions">
-            <Button variant="primary" icon="layers" onClick={() => go('roles')}>
-              Add it in Roles
-            </Button>
-          </div>
-        </Card>
-      </Page>
-    );
-  const s = st.data as DirectoryStatus | null;
+  const st = usePoll<DirectoryStatus>('/v1/directory', 5000);
+  const s = st.data;
   return (
-    <Page title="Directory" description="The same accounts on every computer that joins: people, groups, administrators and password rules.">
+    <Page title="Directory" description="Everyone's one account: signing in here, what each may do, and the same account on every computer that joins.">
       {!s ? (
         st.error ? <Callout tone="critical" title="The directory does not answer">{st.error}</Callout> : <Empty title="Loading…" />
       ) : (
         <>
+          <Moved s={s} reload={st.reload} />
           <People s={s} reload={st.reload} />
           <Groups s={s} reload={st.reload} />
           <Computers s={s} reload={st.reload} />
@@ -57,8 +54,31 @@ export function DirectoryPage() {
 
 function computersWords(u: DirectoryUser, s: DirectoryStatus): string {
   if (u.computers === 'all') return 'Every computer';
+  if (!u.computers.length) return 'None';
   const names = u.computers.map((id) => s.computers.find((c) => c.id === id)?.name).filter(Boolean);
   return names.length ? names.join(', ') : 'None yet';
+}
+
+/** Once, after the update: the console accounts that became people here. */
+function Moved({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void> }) {
+  const app = useApp();
+  const { run, busy } = useAction();
+  if (!s.moved || !app.can('admin')) return null;
+  const renamed = s.moved.people.filter((p) => p.from !== p.to);
+  return (
+    <Callout
+      tone="info"
+      title="The console's accounts are people in the directory now"
+      actions={
+        <Button size="sm" loading={busy === 'ok'} onClick={() => void run('ok', () => api('DELETE', '/v1/directory/moved').then(reload))}>
+          Got it
+        </Button>
+      }
+    >
+      Everyone has one account: {s.moved.people.map((p) => `${p.to} (${CONSOLE_WORDS[p.console].toLowerCase()})`).join(', ')}. They keep their passwords and what they may do in this console; administrators are in Administrators. None of them has an account on a computer until you give them one.
+      {renamed.length > 0 && ` Names that did not fit the directory changed, and the old ones still sign in: ${renamed.map((p) => `${p.from} is now ${p.to}`).join(', ')}.`}
+    </Callout>
+  );
 }
 
 function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void> }) {
@@ -69,7 +89,7 @@ function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void>
   return (
     <Card
       title="People"
-      subtitle="Each gets an account on the computers you pick. Computers set the first password once; the person changes it when they first sign in, and from then on it is that computer's own."
+      subtitle="One account each: they sign in here with it, and get it on the computers you pick. Computers start with their password and ask them to choose their own, which from then on is that computer's."
       flush
       actions={
         app.can('admin') ? (
@@ -83,10 +103,32 @@ function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void>
         rows={s.users}
         rowKey={(u) => u.username}
         columns={[
-          { key: 'n', header: 'Account', render: (u) => <span className="time-job-name"><b>{u.username}</b>{u.fullName && <small className="fx-muted">{u.fullName}</small>}</span> },
+          {
+            key: 'n',
+            header: 'Account',
+            render: (u) => (
+              <span className="time-job-name">
+                <b>{u.username}</b>
+                {(u.fullName || u.formerly) && <small className="fx-muted">{[u.fullName, u.formerly && `formerly ${u.formerly}`].filter(Boolean).join(' · ')}</small>}
+              </span>
+            ),
+          },
+          { key: 'k', header: 'This console', render: (u) => (u.console ? CONSOLE_WORDS[u.console] : <span className="fx-muted">No access</span>) },
+          {
+            key: 'f',
+            header: 'Fabrix',
+            render: (u) => (
+              <Toggle
+                checked={u.fabrix}
+                disabled={!app.can('operator') || busy === `f:${u.username}`}
+                title={u.fabrix ? 'May use Fabrix on your network' : 'May not use Fabrix on your network'}
+                onChange={(on) => void run(`f:${u.username}`, () => api('PUT', `/v1/directory/users/${u.username}/fabrix`, { on }).then(reload))}
+              />
+            ),
+          },
           { key: 'g', header: 'Groups', render: (u) => (u.groups.length ? u.groups.map((g) => (g === DIRECTORY_ADMINS ? 'Administrators' : g)).join(', ') : <span className="fx-muted">None</span>) },
           { key: 'c', header: 'Computers', render: (u) => computersWords(u, s) },
-          { key: 's', header: 'State', render: (u) => (u.enabled ? <Status tone="good">Can sign in</Status> : <Status tone="warning">Disabled</Status>) },
+          { key: 's', header: 'State', render: (u) => (!u.enabled ? <Status tone="warning">Turned off</Status> : !u.signIn ? <Status tone="warning">Needs a password</Status> : <Status tone="good">Can sign in</Status>) },
           {
             key: 'a',
             header: '',
@@ -100,9 +142,10 @@ function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void>
                     variant="ghost"
                     icon="trash"
                     aria-label={`Remove ${u.username}`}
+                    disabled={u.username === app.me.user.username}
                     loading={busy === `d:${u.username}`}
                     onClick={async () => {
-                      if (await confirm({ title: `Remove ${u.username} from the directory?`, body: 'Computers disable the account and keep it, with its files. Nothing is deleted.', confirmLabel: 'Remove', danger: true }))
+                      if (await confirm({ title: `Remove ${u.username} from the directory?`, body: 'They can no longer sign in here. Computers disable their account and keep it, with its files. Nothing is deleted.', confirmLabel: 'Remove', danger: true }))
                         void run(`d:${u.username}`, () => api('DELETE', `/v1/directory/users/${u.username}`).then(reload), 'Removed: computers disable the account');
                     }}
                   />
@@ -110,7 +153,7 @@ function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void>
               ),
           },
         ]}
-        empty={<Empty title="Nobody yet">Add each person who signs in to your computers.</Empty>}
+        empty={<Empty title="Nobody yet">Add each person who signs in here or to your computers.</Empty>}
       />
       {editing && <PersonDialog user={editing === 'new' ? null : editing} s={s} onClose={() => setEditing(null)} reload={reload} />}
       {dialog}
@@ -119,26 +162,40 @@ function People({ s, reload }: { s: DirectoryStatus; reload: () => Promise<void>
 }
 
 function PersonDialog({ user, s, onClose, reload }: { user: DirectoryUser | null; s: DirectoryStatus; onClose: () => void; reload: () => Promise<void> }) {
+  const app = useApp();
+  const self = user?.username === app.me.user.username;
   const [username, setUsername] = useState(user?.username ?? '');
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [groups, setGroups] = useState<string[]>(user?.groups ?? []);
   const [all, setAll] = useState(user ? user.computers === 'all' : true);
   const [picked, setPicked] = useState<string[]>(user && user.computers !== 'all' ? user.computers : []);
   const [enabled, setEnabled] = useState(user?.enabled ?? true);
+  const [access, setAccess] = useState<string>(user?.console ?? '');
+  const [fabrix, setFabrix] = useState(user?.fabrix ?? true);
   const [password, setPassword] = useState('');
   const { run, busy } = useAction();
   const name = username.trim().toLowerCase();
   const nameProblem = user ? null : name ? directoryUserProblem(name) : null;
-  const pwProblem = password ? directoryPasswordProblem(password, s.rules) : user ? null : 'Give a first password';
+  const onComputers = all || picked.length > 0;
+  // A person moved here without a first password needs one before any computer gives them an account.
+  const needsPassword = !user || (!user.passwordWaiting && onComputers) || !user.signIn;
+  const pwProblem = password
+    ? password.length < MIN_PASSWORD
+      ? `At least ${MIN_PASSWORD} characters`
+      : onComputers
+        ? directoryPasswordProblem(password, s.rules)
+        : null
+    : needsPassword
+      ? user
+        ? `Give ${user.username} a password: ${user.signIn ? 'their computers start with it' : 'they have none here yet'}`
+        : 'Give a password'
+      : null;
+  const body = { fullName, groups, computers: all ? 'all' : picked, enabled, console: access ? (access as VirtualRole) : null, fabrix, ...(password ? { password } : {}) };
   const save = () =>
     void run(
       'save',
-      () =>
-        (user
-          ? api('PUT', `/v1/directory/users/${user.username}`, { fullName, groups, computers: all ? 'all' : picked, enabled, ...(password ? { password } : {}) })
-          : api('POST', '/v1/directory/users', { username: name, fullName, groups, computers: all ? 'all' : picked, enabled, password })
-        ).then(() => (onClose(), reload())),
-      user ? 'Saved: computers apply it' : 'Added: computers make the account',
+      () => (user ? api('PUT', `/v1/directory/users/${user.username}`, body) : api('POST', '/v1/directory/users', { username: name, ...body })).then(() => (onClose(), reload())),
+      user ? 'Saved: computers apply it' : 'Added',
     );
   return (
     <Modal
@@ -163,12 +220,20 @@ function PersonDialog({ user, s, onClose, reload }: { user: DirectoryUser | null
           <Input value={fullName} maxLength={64} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" />
         </Field>
         <Field
-          label={user ? 'New first password' : 'First password'}
-          error={password && pwProblem ? pwProblem : undefined}
-          help={user ? (user.passwordWaiting ? 'Leave it empty to keep the one waiting. A new one is set on each computer, and they change it at their next sign-in.' : 'Leave it empty to keep theirs.') : `Each computer sets it once and asks them to change it. ${directoryRulesWords(s.rules)[0]}.`}
+          label={user ? 'New password' : 'Password'}
+          error={(password || user) && pwProblem ? pwProblem : undefined}
+          help={
+            user
+              ? 'Leave it empty to keep theirs. A new one is what they sign in with here, and each of their computers starts with it again (they choose their own at their next sign-in there).'
+              : `They sign in with it here; each computer they get an account on starts with it and asks them to choose their own. ${onComputers ? `${directoryRulesWords(s.rules)[0]}.` : `At least ${MIN_PASSWORD} characters.`}`
+          }
         >
           <Input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <Field label="This console" help={self ? 'Another administrator can change your own access.' : 'What they may do in this server\'s console. Sign-in elsewhere (Fabrix, their computers) does not need it.'}>
+          <Select value={access} disabled={self} onChange={(e) => setAccess(e.target.value)} options={CONSOLE_CHOICES} />
+        </Field>
+        <Toggle checked={fabrix} onChange={setFabrix} label="May use Fabrix on your network" />
         <Field label="Groups" help="Administrators makes them an administrator of their computers.">
           <div className="files-who">
             {s.groups.map((g) => (
@@ -184,7 +249,7 @@ function PersonDialog({ user, s, onClose, reload }: { user: DirectoryUser | null
             </div>
           )}
         </Field>
-        {user && <Toggle checked={enabled} onChange={setEnabled} label={enabled ? 'Can sign in' : 'Disabled: the account and its files stay, nobody can sign in'} />}
+        {user && !self && <Toggle checked={enabled} onChange={setEnabled} label={enabled ? 'Can sign in' : 'Turned off: nobody can sign in, here or on a computer; the accounts and their files stay'} />}
       </div>
     </Modal>
   );

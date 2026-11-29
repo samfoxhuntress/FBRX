@@ -99,7 +99,6 @@ helper, so work can go to the right server).
 | `time` | FBRX Time: image backups of virtual machines and computers, each checked by starting it ([TIME.md](TIME.md)); needs `virtual` | New in 1.0 |
 | `command` | FBRX Command: your organization's computers, their settings and policy, licenses and updates, with its own console on port 8787 ([below](#fbrx-command-on-the-server-the-command-role)) | New |
 | `files` | A file server: shared folders (SMB) from the server or one of its virtual machines, priority for their traffic, backups to a NAS ([below](#file-server-the-files-role)) | New |
-| `directory` | The FBRX directory: the same accounts on every computer that joins (users, groups, administrators, password rules), applied by FBRX OS ([below](#directory-the-directory-role)) | New |
 | `dns` | Name service for the network | Planned |
 
 The web console comes with every role (it is FBRX Virtual's service, with or without virtual machines). The installer
@@ -145,11 +144,14 @@ Open `https://<server address>:9443` from another computer, or in FBRX Endpoint 
 Your servers** and open it there (a browser built into FBRX, with its own sign-ins; see below). FBRX Virtual makes its
 own certificate, so the browser warns the first time: check that the fingerprint matches what the server shows
 (`fbrx-server fingerprint`), then continue.
-Enter the **setup code** (on the server's screen, or `sudo fbrx-server setup-code`) and make the first administrator.
+Enter the **setup code** (on the server's screen, or `sudo fbrx-server setup-code`) and make your account: an account
+name (small letters, numbers, `-` or `_`, up to 20), your name and a password. It is the first person in the server's
+[directory](#directory), where everyone has one account, and the console's first administrator.
 
-Roles: **administrators** do everything (users, networks, deleting machines, device passthrough, interrupt placement,
-the BIOS); **operators** run virtual machines (create, start, screens, snapshots, ISOs); **viewers** look. Every change
-and sign-in is in the audit log.
+What each person may do in the console (set in **Directory**): **administrators** do everything (people, networks,
+deleting machines, device passthrough, interrupt placement, the BIOS); **operators** run virtual machines (create,
+start, screens, snapshots, ISOs) and say who may use Fabrix; **viewers** look; someone with no access to the console
+still has their account for everything else. Every change and sign-in is in the audit log.
 
 ## Using FBRX Virtual
 
@@ -444,12 +446,19 @@ what most likely went wrong and what to try. Operators can start and stop backup
 The account a backup signs in with needs to write to the folder on the NAS. Its password is encrypted with the
 server's key and never shown again: leave it empty when you change the backup to keep it.
 
-## Directory (the directory role)
+## Directory
 
-The **Directory** page (Server section) keeps the same accounts on every computer that joins: people, their groups,
-who is an administrator, and the password rules. **FBRX OS** on each computer applies them as that computer's own
-local accounts, through the computer's own administrator prompt. Signing in against the server itself (a domain, with
-one password everywhere) comes in a later release: for now each computer keeps its own password for each person.
+**Directory** (Server section) is everyone's **one account**, on from the first sign-in. Each person signs in to the
+server with it, with what you let them do: the console (administrator, operator, viewer or nothing), and Fabrix on
+your network. The same people get accounts on the computers that join, with their groups, who is an administrator
+there and the password rules: **FBRX OS** on each computer applies them as that computer's own local accounts, through
+the computer's own administrator prompt. Signing in to computers against the server itself (a domain, with one
+password everywhere) comes in a later release: for now each computer keeps its own password for each person.
+
+**From an earlier version.** The update makes each console account a person in the directory, with its password and
+what it could do in the console; administrators go in *Administrators*. None of them gets an account on a computer
+until you give them one. A name that did not fit (capitals, dots, or `admin`, which belongs to the system on
+computers) changed, and the old one still signs in; Directory says once who moved and what each is called now.
 
 ### People and groups
 
@@ -458,14 +467,17 @@ one password everywhere) comes in a later release: for now each computer keeps i
    go by group. Names that already mean something on a computer (`sudo`, `wheel`, `docker`, `admin` and the like) are
    refused, so administrator rights only ever come from *Administrators*.
 2. **Add a person.** An account name (what they type to sign in: small letters, numbers, `-` or `_`, up to 20), a full
-   name, their groups, and the computers they get an account on: every computer in the directory (and those that join
-   later) or the ones you pick.
-3. **A first password.** Each computer sets it once when it makes the account and asks the person to choose their own
-   at their first sign-in; from then on the password is that computer's own. It is kept on the server, encrypted with
-   the server's key, for computers that join later, and never shown in the console again. *New first password* (change
-   the person) sends another one to every computer: use it when someone forgets theirs.
+   name, what they may do in this console, whether they may use Fabrix on your network, their groups, and the
+   computers they get an account on: every computer in the directory (and those that join later), the ones you pick,
+   or none. Administrators and operators switch *Fabrix* on or off for anyone, right in the list.
+3. **A password.** They sign in to the server with it. Each computer they get an account on sets it once as their
+   first password there and asks them to choose their own at their first sign-in; from then on the password is that
+   computer's own. It is kept on the server, encrypted with the server's key, for computers that join later, and never
+   shown in the console again (the server itself keeps only a hash to check it). *New password* (change the person)
+   is their new sign-in here and goes to every computer again: use it when someone forgets theirs. Nobody turns
+   themselves off, removes themselves or changes their own console access; there is always an administrator.
 
-Taking a person off a computer, disabling them or removing them from the directory **disables** the account on the
+Taking a person off a computer, turning them off or removing them from the directory **disables** the account on the
 computers (nobody can sign in to it) and keeps it, with its files: the directory never deletes an account.
 
 ### Computers and join codes
@@ -568,11 +580,11 @@ not FBRX Command on the pair itself: it would stop with the active server. In FB
 availability: third vote** makes the key ([ADMIN_CONSOLE.md](ADMIN_CONSOLE.md#alerts)).
 
 **What is copied.** Each change is copied to the standby as it is made, role by role, and the page shows how far behind
-each is: console accounts and where alerts go, FBRX Gate (its configuration and every commit), MiniDome's findings, FBRX
-Time's catalog (the backups stay where they are kept), the directory and the file server's settings. FBRX Command, when
-both have the command role (below). Virtual machines and the files in shares are not copied yet. What belongs to one
-server stays with it: its management controller, its own alerts and audit log. Changes are made on the active server;
-the standby's console says so, with a link to the active one.
+each is: everyone's accounts (the directory) and where alerts go, FBRX Gate (its configuration and every commit),
+MiniDome's findings, FBRX Time's catalog (the backups stay where they are kept) and the file server's settings. FBRX
+Command, when both have the command role (below). Virtual machines and the files in shares are not copied yet. What
+belongs to one server stays with it: its management controller, its own alerts and audit log. Changes are made on the
+active server; the standby's console says so, with a link to the active one.
 
 **FBRX Gate in a pair.** Each network's gateway address moves to the active server, with the same MAC address, so
 devices never notice; the internet port moves too, so the provider sees the same machine (on DHCP, both ask by that
@@ -667,9 +679,9 @@ fbrx-server restart ai             restart the FBRX core
 fbrx-server command                FBRX Command (command role): address, certificate, setup token until set up
 fbrx-server logs command [-f]      FBRX Command's log
 fbrx-server restart command        restart FBRX Command (computers reconnect by themselves)
-fbrx-server users                  who can sign in
-fbrx-server reset-password <user>  a new password for someone locked out
-fbrx-server create-admin [name]    another administrator
+fbrx-server users                  who may use the console
+fbrx-server reset-password <user>  a new password for someone locked out (their sign-in here)
+fbrx-server create-admin [name]    another administrator (itadmin unless you name one)
 fbrx-gate help                     FBRX Gate's own commands (gate role, see GATE.md)
 ```
 
