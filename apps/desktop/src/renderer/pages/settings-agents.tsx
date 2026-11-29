@@ -94,3 +94,31 @@ export function AgentsForTheChat({ agentName, agents, locked, ultra, newChatsOff
     </Card>
   );
 }
+
+/**
+ * Settings → Agent → Where your chats run: this computer, or an FBRX Server paired over FBRX Mesh (its agent, tools and
+ * memory). Shown once there is a server to choose; each new chat can still be set on its own.
+ */
+export function WhereChatsRun({ agentName, server, locked, onChange }: { agentName: string; server: string | null; locked: boolean; onChange: (server: string | null) => void }) {
+  const servers = useCore('ai.servers', undefined, ['mesh.changed'], 30_000).data ?? [];
+  if (!servers.length && !server) return null;
+  const known = !server || servers.some((x) => x.id === server);
+  return (
+    <Card title="Where your chats run" subtitle={`New chats run here, or on an FBRX Server: then the server's ${agentName} does the work, with its AI, tools and memory, and you chat here as always.`}>
+      <div className="fx-form">
+        <Field label="New chats run" help="Each new chat can be set on its own too, under its message box.">
+          <Select
+            value={known ? (server ?? '') : ''}
+            disabled={locked}
+            onChange={(e) => onChange(e.target.value || null)}
+            options={[{ value: '', label: 'On this computer' }, ...servers.map((x) => ({ value: x.id, label: `On ${x.name}${x.online ? '' : ' (offline now)'}` }))]}
+          />
+        </Field>
+        {!known && <Callout tone="warning" title="That FBRX Server is not paired any more">New chats run on this computer until you pick another.</Callout>}
+        <p className="fx-muted" style={{ margin: 0, fontSize: 12.5 }}>
+          A chat on a server stays on it. The server decides what its {agentName} may do, and asks before it changes anything: you answer here when the server lets this computer approve (Approve, in its FBRX Mesh settings), or someone answers on the server. Files you attach stay on this computer, so a chat with files runs here.
+        </p>
+      </div>
+    </Card>
+  );
+}

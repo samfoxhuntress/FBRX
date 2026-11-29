@@ -141,6 +141,8 @@ export interface MeshHost {
   sync?: (device: MeshDevice, method: string, params: any) => Promise<unknown>;
   /** A paired computer's agent thinking with this computer's AI (assist.model.offer / start / read / cancel). */
   lend?: (device: MeshDevice, method: string, params: any) => Promise<unknown>;
+  /** FBRX Server only: a paired computer's chat running on this server's agent (server.chat.*, server-chat.ts). */
+  serverChat?: (device: MeshDevice, method: string, params: any) => Promise<unknown>;
   /** A gate's FBRX MiniDome saw something coming from this computer (Network protection). */
   networkFinding?: (device: MeshDevice, finding: MeshNetworkFinding) => void;
   /** How this computer is protected (antivirus, threats), for a MiniDome allowed to ask. */
@@ -517,6 +519,10 @@ export class MeshService {
     this.online.set(id, true);
     this.host.audit('device.paired', 'user', 'success', { device: res.name, kind: 'desktop', id });
     this.changed();
+    // Its roles at once (an FBRX Server's chats, Prefer Mesh), not at the next round of greetings.
+    void this.hello(id)
+      .then(() => this.changed())
+      .catch(() => undefined);
     return this.toDevice(this.row(id));
   }
 
@@ -1099,6 +1105,14 @@ export class MeshService {
       case 'assist.model.cancel':
         if (d.kind !== 'desktop' || !this.host.lend) throw new CoreError('NOT_FOUND', 'This computer does not lend its AI');
         return this.host.lend(d, method, p);
+      case 'server.chat.offer':
+      case 'server.chat.start':
+      case 'server.chat.read':
+      case 'server.chat.approve':
+      case 'server.chat.cancel':
+        if (!this.host.serverChat) throw new CoreError('NOT_FOUND', 'Only an FBRX Server runs chats for other computers');
+        need('ask');
+        return this.host.serverChat(d, method, p);
       case 'screen.start':
       case 'screen.session':
       case 'screen.frame':

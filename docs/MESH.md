@@ -210,6 +210,24 @@ happens there. A laptop that runs a small model, or none, gets the answers of yo
   Stopping the answer here stops the model there. From away, connect [FBRX VPN](VPN.md) first: the server is reached at
   its address at home.
 
+## Chat on your FBRX Server
+
+Lending a model keeps the agent here. A chat can also run **entirely** on your FBRX Server: the server's agent does the
+work, with its AI, its tools and its memory, and FBRX OS shows it in your chat here as it happens. Only an FBRX Server
+offers this (with its AI role); other computers lend their model instead.
+
+* **On the server:** give this computer **Ask this computer's agent**, and **Approve or deny waiting actions** if its
+  person may answer the agent's questions from here (in the server's console: *Mesh & AI → Computers on the mesh*).
+* **On this computer:** *Settings → Agent → Where your chats run* makes the server where new chats start, and each new
+  chat can be set under its message box (*On this computer* or *On* the server). See
+  [COMMAND_CENTER.md](COMMAND_CENTER.md#chat-on-your-fbrx-server).
+* **How it travels:** each message goes to the server over the sealed mesh connection (text only, up to 32,000
+  characters: attached files stay here), and what the agent does streams back as it does it. Stopping it here stops it
+  there; a server that stops answering for a while ends the answer here with a note.
+* **Whose chats:** each chat on the server belongs to the computer that started it. Only that computer carries it on,
+  and the server's console neither lists nor opens it. The server's audit log records each chat started, and its
+  agent's actions are logged there as any other.
+
 ## Prefer Mesh
 
 A fast lane for traffic between FBRX computers, so their AI helping each other does not wait behind a backup or a

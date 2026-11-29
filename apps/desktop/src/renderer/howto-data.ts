@@ -16,6 +16,76 @@ export interface Howto {
 
 export const HOWTOS: Howto[] = [
   {
+    "id": "chat-on-your-server",
+    "title": "Chat with Fabrix on your FBRX Server",
+    "summary": "Run your chats on your organization's FBRX Server, with its AI, tools and memory, in the same chat on this computer.",
+    "product": "FBRX Endpoint",
+    "audience": "everyone",
+    "edition": "basic",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "Your FBRX Server can do the work behind your chats: its Fabrix answers with the server's AI, its tools and its memory,\nand you chat on this computer as always. Your computer does not need an AI of its own for it."
+      },
+      {
+        "k": "h",
+        "text": "Before you start"
+      },
+      {
+        "k": "md",
+        "text": "* Pair this computer with the FBRX Server over FBRX Mesh (**Mesh & phone → Add a device**, with the code the server's\n  console shows).\n* On the server, someone who runs it gives this computer **Ask this computer's agent**, and **Approve or deny waiting\n  actions** if you may answer the server's questions yourself."
+      },
+      {
+        "k": "h",
+        "text": "Choose where your chats run"
+      },
+      {
+        "k": "md",
+        "text": "1. Open **Settings → Agent**.\n2. In **Where your chats run**, set **New chats run** to **On** your server.\n3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server."
+      },
+      {
+        "k": "img",
+        "src": "server-chat-settings.png",
+        "alt": "Where your chats run, with the server chosen"
+      },
+      {
+        "k": "img",
+        "src": "server-chat-composer.png",
+        "alt": "A new chat, set to run on the server"
+      },
+      {
+        "k": "h",
+        "text": "Chat as before"
+      },
+      {
+        "k": "md",
+        "text": "Ask as you always do. The server's answer shows as it writes it, each tool it runs shows as a step, and under the\nanswer the chat says the model and the server. A follow-up carries on in the same chat on the server."
+      },
+      {
+        "k": "img",
+        "src": "server-chat-answer.png",
+        "alt": "A chat answered by the server"
+      },
+      {
+        "k": "h",
+        "text": "Answer the server's questions"
+      },
+      {
+        "k": "md",
+        "text": "Before the server's Fabrix changes anything, it asks. When the server lets you approve, the question shows in your chat:\nchoose **Approve** or **Deny**. Otherwise the chat says it is waiting for the server, where someone answers."
+      },
+      {
+        "k": "img",
+        "src": "server-chat-approval.png",
+        "alt": "The server asks before adding a task"
+      },
+      {
+        "k": "note",
+        "text": "**Good to know:** a chat stays where it started, and the server's console does not show your chats. Files you attach\nstay on this computer, so a chat with files runs here."
+      }
+    ]
+  },
+  {
     "id": "hermes-agent-for-the-chat",
     "title": "Let Hermes Agent answer in Fabrix's chat",
     "summary": "Make Hermes Agent the primary, secondary or tertiary agent behind Fabrix's chat, in the same chat you use now.",

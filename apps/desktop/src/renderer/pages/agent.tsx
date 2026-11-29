@@ -168,9 +168,11 @@ function ToolCard({ c, approval }: { c: ToolCallRecord; approval: ApprovalReques
           <Button size="sm" variant="danger" loading={busy === 'deny'} onClick={() => void run('deny', () => call('approvals.resolve', { id: approval.id, decision: 'deny' }))}>
             Deny
           </Button>
-          <Button size="sm" loading={busy === 'always'} onClick={() => void run('always', () => call('approvals.resolve', { id: approval.id, decision: 'approve', remember: true }))}>
-            Always allow
-          </Button>
+          {!approval.server && (
+            <Button size="sm" loading={busy === 'always'} onClick={() => void run('always', () => call('approvals.resolve', { id: approval.id, decision: 'approve', remember: true }))}>
+              Always allow
+            </Button>
+          )}
           <Button size="sm" variant="primary" loading={busy === 'approve'} onClick={() => void run('approve', () => call('approvals.resolve', { id: approval.id, decision: 'approve' }))}>
             Approve
           </Button>
@@ -295,8 +297,17 @@ export function AgentPage({ agentName }: { agentName: string }) {
   const reading = useContextReading(selected, providerId, model);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [offline, setOffline] = useState(true);
-  // An offline chat stays with FBRX's own agent (Hermes Agent may use the internet); an online one Hermes answers.
-  const starter = hermesReady && !offline ? null : starterAi;
+  // FBRX Servers this computer's chats can run on: a new chat picks one (Settings → Agent sets the first choice), and
+  // an open chat shows where it runs.
+  const chatServers = useCore('ai.servers', undefined, ['mesh.changed'], 30_000).data ?? [];
+  const [chatServer, setChatServer] = useState<{ id: string; name: string } | null>(null);
+  const defaultServer = settings.data?.settings.ai.server ?? null;
+  const [newServer, setNewServer] = useState<string>('');
+  useEffect(() => setNewServer(defaultServer && chatServers.some((x) => x.id === defaultServer) ? defaultServer : ''), [defaultServer, chatServers.length]);
+  const onServer = selected ? chatServer : (chatServers.find((x) => x.id === newServer) ?? null);
+  // An offline chat stays with FBRX's own agent (Hermes Agent may use the internet); an online one Hermes answers. On
+  // a server, the server's AI answers.
+  const starter = onServer || (hermesReady && !offline) ? null : starterAi;
   const thread = useRef<HTMLDivElement>(null);
   // The chat on screen (or being opened), for the event handler; set as soon as a chat is picked.
   const shown = useRef<string | null>(null);
@@ -377,6 +388,7 @@ export function AgentPage({ agentName }: { agentName: string }) {
     if (!id) {
       setChat(NEW_CHAT);
       setOffline(defaultOffline);
+      setChatServer(null);
       return;
     }
     const pending = { id, events: [] as AgentEvent[] };
@@ -386,7 +398,8 @@ export function AgentPage({ agentName }: { agentName: string }) {
       if (opening.current !== pending) return;
       setChat(pending.events.reduce(foldChat, openedChat(c)));
       setOffline(c.offline);
-      if (c.providerId) setProviderId(c.providerId);
+      setChatServer(c.server ?? null);
+      if (c.providerId && c.providerId !== 'server') setProviderId(c.providerId);
     } catch {
       // Deleted in the meantime: a new chat instead.
       if (opening.current === pending) void openChat(null);
@@ -512,7 +525,7 @@ export function AgentPage({ agentName }: { agentName: string }) {
     setChat((v) => ({ ...v, messages: [...v.messages, local] }));
     if (!again) pending.clear();
     try {
-      const r = await call('ai.chat', { conversationId: selected ?? undefined, message, providerId: providerId || undefined, model: model || undefined, offline: selected ? undefined : offline, ...(attached.length ? { attachments: attached.map((a) => a.id) } : {}) });
+      const r = await call('ai.chat', { conversationId: selected ?? undefined, message, providerId: providerId || undefined, model: model || undefined, offline: selected ? undefined : offline, ...(selected ? {} : { server: newServer || null }), ...(attached.length ? { attachments: attached.map((a) => a.id) } : {}) });
       // The chat as it is now, with the agent already at work in it (a new chat gets its id here).
       await openChat(r.conversationId);
       // Messages queued while a new chat was being made belong to it.
@@ -788,6 +801,20 @@ export function AgentPage({ agentName }: { agentName: string }) {
           />
           <div className="composer-bar">
             {learner ? <div className="composer-opts" /> : <div className="composer-opts">
+              {!selected && chatServers.length > 0 ? (
+                <div className="composer-provider">
+                  <Select
+                    aria-label="Where this chat runs"
+                    value={newServer}
+                    onChange={(e) => setNewServer(e.target.value)}
+                    options={[{ value: '', label: 'On this computer' }, ...chatServers.map((x) => ({ value: x.id, label: `On ${x.name}${x.online ? '' : ' (offline)'}` }))]}
+                  />
+                </div>
+              ) : onServer ? (
+                <span className="chat-where" title={`This chat runs on ${onServer.name}: its agent, tools and memory`}>
+                  <Icons.server size={13} /> On {onServer.name}
+                </span>
+              ) : null}
               <div className="seg" role="group" aria-label="Internet access for this chat">
                 <button className={offline ? 'on' : ''} onClick={() => void toggleOffline(true)} title={`Offline: ${agentName} asks before using the internet in this chat`}>
                   <Icons.offline size={14} /> Offline
@@ -796,7 +823,7 @@ export function AgentPage({ agentName }: { agentName: string }) {
                   <Icons.globe size={14} /> Online
                 </button>
               </div>
-              <div className="composer-provider">
+              {!onServer && <div className="composer-provider">
                 <Select
                   aria-label="AI provider"
                   value={providerId}
@@ -806,8 +833,8 @@ export function AgentPage({ agentName }: { agentName: string }) {
                   }}
                   options={usable.map((p) => ({ value: p.id, label: `${p.name}${p.available ? '' : ' (unavailable)'}` }))}
                 />
-              </div>
-              {currentProvider && currentProvider.type !== 'local-runtime' && (
+              </div>}
+              {!onServer && currentProvider && currentProvider.type !== 'local-runtime' && (
                 <div className="composer-model">
                   <ModelPicker
                     providerId={currentProvider.id}
@@ -817,7 +844,11 @@ export function AgentPage({ agentName }: { agentName: string }) {
                   />
                 </div>
               )}
-              {hermesReady && !offline ? (
+              {onServer ? (
+                <span className="fx-muted" style={{ fontSize: 12 }}>
+                  {onServer.name}’s {agentName} answers: its AI, tools and memory
+                </span>
+              ) : hermesReady && !offline ? (
                 <span className="fx-muted" style={{ fontSize: 12 }}>Hermes Agent answers in this chat</span>
               ) : hermesReady ? (
                 <span className="fx-muted" style={{ fontSize: 12 }}>

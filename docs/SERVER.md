@@ -237,6 +237,12 @@ before anything risky, like on any FBRX computer. It listens for FBRX Mesh on po
   big agent the other computers lean on (see below). Paired computers may also think with the model itself while their
   own agent keeps working on them (*AI models → Your other computers' AI* there; see
   [MESH.md](MESH.md#think-with-your-fbrx-servers-ai)): the same lending setting and Help with AI permission decide.
+* **Computers' chats on this server:** a computer allowed to **Ask this computer's agent** can run its chats here
+  (Settings → Agent → *Where your chats run* on that computer): this server's agent does the work, under this server's
+  policy, and the computer shows it as it happens. With **Approve or deny waiting actions**, its person answers the
+  agent's questions there; without it, they wait here for an operator. Each chat is that computer's own: the console
+  neither lists nor opens it, and the audit log records each one started. See
+  [MESH.md](MESH.md#chat-on-your-fbrx-server).
 * **AI provider:** what this server's agent runs on: a cloud provider with an API key (kept encrypted in the core's
   vault, never shown again), or a model on your network (Ollama or any OpenAI-compatible server, by address).
 

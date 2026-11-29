@@ -9,6 +9,7 @@ import {
   newId,
   type AgentConnection,
   type AgentEvent,
+  type ApprovalRequest,
   type AttachmentInfo,
   type ContextReading,
   type CreatedFile,
@@ -40,6 +41,7 @@ import type { ProviderManager } from './provider-manager';
 import type { ProviderImage, ProviderMessage, ProviderTool, ProviderToolCall } from './providers/types';
 import type { AttachmentStore } from './attachments';
 import type { HermesRunResult, HermesStreamEvent } from './hermes-runner';
+import type { ServerChatRead, ServerChatStarted } from '../mesh/server-chat';
 import { formatBytes } from '../util/misc';
 import { learnerConcern, learnerPrompt, type LearnerConcern } from './learner';
 import { outOfReachLine } from './out-of-reach';
@@ -64,6 +66,11 @@ export interface ChatParams {
   attachments?: string[];
   /** Instructions for this request alone, added to the system prompt instead of shown in the chat (an automation's). */
   instructions?: string;
+  /**
+   * For a new conversation: run it on this FBRX Server (its Mesh id), or on this computer (null). Absent: Settings →
+   * Agent decides. A conversation stays where it started.
+   */
+  server?: string | null;
   /** Narrower limits for this run (help given to another computer through Mesh Assist). */
   limits?: {
     maxSteps?: number;
@@ -193,6 +200,17 @@ export class AgentRuntime {
         session: (conversationId: string) => string | null;
         remember: (conversationId: string, sessionId: string) => void;
       };
+      /**
+       * FBRX Servers paired over FBRX Mesh that chats here can run on (the whole agent there, mesh/server-chat.ts), and
+       * which chat on which server each chat here is.
+       */
+      server?: {
+        /** The paired FBRX Server's name, or null when it is not one (any more). */
+        name: (deviceId: string) => string | null;
+        call: <T>(deviceId: string, method: string, params: unknown, timeoutMs?: number) => Promise<T>;
+        link: (conversationId: string) => { server: string; chat: string | null } | null;
+        setLink: (conversationId: string, link: { server: string; chat: string | null }) => void;
+      };
       /** Mesh Assist: hands the task to another computer when this run runs out of steps or its AI fails. */
       assist?: {
         canHandoff: (trigger: 'steps' | 'provider') => boolean;
@@ -235,9 +253,16 @@ export class AgentRuntime {
         return run;
       }
     }
+    // A chat on an FBRX Server: the whole agent runs there, and this chat shows what it does (mesh/server-chat.ts).
+    const server = this.serverFor(p);
+    if (server) {
+      const name = this.d.server!.name(server);
+      if (!name) throw new CoreError('UNAVAILABLE', 'The FBRX Server this chat runs on is not paired with this computer any more. Start a new chat.');
+      if (attached.length) throw new CoreError('INVALID_ARGUMENT', `Files stay on this computer: a chat on ${name} takes text only. Start a chat on this computer to work with files.`);
+    }
     // The agents behind this chat, in order (FBRX's own, Hermes Agent). FBRX's own model is resolved first so a
     // configuration error reaches the caller at once, unless another agent can answer instead.
-    const chain = this.chain(p);
+    const chain = server ? [] : this.chain(p);
     let resolved: ReturnType<ProviderManager['resolve']> | null = null;
     if (chain.some((c) => c.kind === 'fbrx')) {
       try {
@@ -263,7 +288,8 @@ export class AgentRuntime {
     const files = attached.length ? this.d.attachments!.bind(attached.map((a) => a.id), conversationId) : [];
     const runId = newId('run');
     const controller = new AbortController();
-    const done = this.runChain(runId, conversationId, text, files, agents, resolved, p, controller).finally(() => this.runs.delete(runId));
+    if (server && !this.d.server!.link(conversationId)) this.d.server!.setLink(conversationId, { server, chat: null });
+    const done = (server ? this.executeServer(runId, conversationId, text, server, p, controller) : this.runChain(runId, conversationId, text, files, agents, resolved, p, controller)).finally(() => this.runs.delete(runId));
     this.runs.set(runId, { runId, conversationId, controller, done });
     return { runId, conversationId, done };
   }
@@ -770,6 +796,189 @@ export class AgentRuntime {
     const hermesOk = !!this.d.hermes && !offline && p.origin === 'user' && !p.limits && !p.instructions && !this.d.learner?.() && atLeast(this.d.license.status().tier, 'ultra');
     const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
     return chain.length ? chain : [{ kind: 'fbrx' }];
+  }
+
+  /**
+   * The FBRX Server a chat runs on, or null for this computer. A chat stays where it started; a new one goes where the
+   * chat or Settings → Agent says. Only the person's own chats here go to a server: not automations, other computers'
+   * requests, narrowed runs or a student computer's.
+   */
+  private serverFor(p: ChatParams): string | null {
+    if (!this.d.server) return null;
+    if (p.conversationId) return this.d.store.exists(p.conversationId) ? (this.d.server.link(p.conversationId)?.server ?? null) : null;
+    if (p.origin !== 'user' || p.limits || p.instructions || this.d.learner?.()) return null;
+    return (p.server !== undefined ? p.server : this.d.settings.get().ai.server) || null;
+  }
+
+  /** The FBRX Server a chat runs on, for the chat to show. */
+  serverOf(conversationId: string): { id: string; name: string } | null {
+    const link = this.d.server?.link(conversationId);
+    return link ? { id: link.server, name: this.d.server!.name(link.server) ?? 'FBRX Server' } : null;
+  }
+
+  /**
+   * The chat runs on an FBRX Server: the server's agent does the work (its model, tools, memory and policy), and what
+   * it does streams back here into this chat: its words as it writes them, each tool as a step, and its questions,
+   * which the person answers here when the server lets this computer answer them (Approve). Messages are kept here
+   * too, so the chat reads the same as one on this computer.
+   */
+  private async executeServer(runId: string, conversationId: string, text: string, server: string, p: ChatParams, controller: AbortController): Promise<RunResult> {
+    const s = this.d.server!;
+    const name = s.name(server) ?? 'FBRX Server';
+    let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+    let steps = 0;
+    let answer = '';
+    this.emit({ type: 'run.started', runId, conversationId, providerId: 'server', model: name });
+    this.d.store.append(conversationId, { role: 'user', content: text });
+    const progress = (phase: AgentPhase, detail: string) => this.emit({ type: 'run.progress', runId, conversationId, step: steps, maxSteps: 0, phase, detail, usage });
+    progress('model', `Asking ${name}`);
+    const audit = (action: string, outcome: 'success' | 'failure' | 'info', details: Record<string, unknown>) =>
+      this.d.audit.append({ category: 'agent', action, actor: p.actor, target: conversationId, outcome, details: { runId, origin: p.origin, provider: 'server', server: name, ...details } });
+    const end = (status: RunResult['status'], error?: string): RunResult => {
+      if (status === 'completed') this.emit({ type: 'run.completed', runId, conversationId, steps, usage });
+      else if (status === 'cancelled') this.emit({ type: 'run.cancelled', runId, conversationId });
+      else this.emit({ type: 'run.failed', runId, conversationId, error: error ?? 'The server did not answer' });
+      audit(status === 'completed' ? 'run.completed' : status === 'cancelled' ? 'run.cancelled' : 'run.failed', status === 'completed' ? 'success' : status === 'cancelled' ? 'info' : 'failure', { steps, usage, ...(error ? { error: error.slice(0, 500) } : {}) });
+      return { runId, conversationId, answer, steps, usage, status, ...(error ? { error } : {}) };
+    };
+    let remote: ServerChatStarted;
+    const begin = (message: string, chat: string | null) => s.call<ServerChatStarted>(server, 'server.chat.start', { message, conversationId: chat ?? undefined, offline: this.d.store.isOffline(conversationId) }, 30_000);
+    try {
+      const chat = s.link(conversationId)?.chat ?? null;
+      remote = await begin(text, chat).catch((err: unknown) => {
+        // The server no longer has this chat (cleaned up there): a new one, with what was said so far.
+        if (!chat || !/not on this server any more/.test(errorMessage(err))) throw err;
+        const earlier = this.d.store.messages(conversationId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim()).slice(0, -1);
+        let transcript = '';
+        for (const m of earlier.slice(-12).reverse()) {
+          const line = `${m.role === 'user' ? 'Person' : 'Assistant'}: ${m.content.replace(/\s+/g, ' ').slice(0, 1200)}\n`;
+          if (transcript.length + line.length > 6000) break;
+          transcript = line + transcript;
+        }
+        return begin(transcript ? `This chat so far, for context:\n${transcript}\n${text}` : text, null);
+      });
+    } catch (err) {
+      const why = errorMessage(err);
+      // The usual first time: the server has not let this computer ask its agent yet.
+      if (/not allowed to do this \(ask\)/.test(why)) return end('failed', `${name} has not let this computer run chats there yet. On ${name}, give this computer "Ask this computer's agent" (FBRX Mesh, its paired computers), or start the chat on this computer.`);
+      return end(controller.signal.aborted ? 'cancelled' : 'failed', `${name} could not take the chat: ${why}`);
+    }
+    s.setLink(conversationId, { server, chat: remote.conversationId });
+    const stop = () => void s.call(server, 'server.chat.cancel', { runId: remote.runId }, 5000).catch(() => undefined);
+    controller.signal.addEventListener('abort', stop, { once: true });
+    // The server's messages get ids of their own here.
+    const ids = new Map<string, string>();
+    const local = (id: string) => ids.get(id) ?? (ids.set(id, newId('msg')), ids.get(id)!);
+    const kept = new Map<string, ToolCallRecord[]>();
+    // The server's questions, asked here while they wait there.
+    const asked = new Map<string, AbortController>();
+    const ask = (a: ApprovalRequest) => {
+      const c = new AbortController();
+      asked.set(a.id, c);
+      if (!remote.canApprove) return progress('approval', `Waiting for ${name} to approve: ${a.toolTitle}`);
+      const seconds = Math.max(5, Math.round((Date.parse(a.expiresAt) - Date.now()) / 1000) || this.d.policy.policy.approvals.timeoutSeconds);
+      void this.d.approvals
+        .request({ runId, tool: a.tool, toolTitle: `${a.toolTitle} · on ${name}`, risk: a.risk, input: a.input, reason: `On ${name}: ${a.reason}`, origin: 'remote', findings: a.findings, server: name }, seconds, c.signal)
+        .then((d) => (d.by === 'cancelled' || d.decision === 'expired' ? undefined : s.call(server, 'server.chat.approve', { runId: remote.runId, id: a.id, decision: d.decision }, 10_000)))
+        .catch((err) => this.d.log.warn('Could not send the answer to the server', { server: name, error: errorMessage(err) }));
+    };
+    let from = 0;
+    let misses = 0;
+    let status: RunResult['status'] = 'failed';
+    let error: string | undefined;
+    try {
+      for (;;) {
+        if (controller.signal.aborted) {
+          status = 'cancelled';
+          break;
+        }
+        let r: ServerChatRead;
+        try {
+          r = await s.call<ServerChatRead>(server, 'server.chat.read', { runId: remote.runId, from }, 20_000);
+          misses = 0;
+        } catch (err) {
+          // A moment without the server (Wi-Fi, a sleeping laptop) is waited out; three in a row end the run here.
+          if (controller.signal.aborted) continue;
+          if (++misses >= 3) {
+            error = `${name} stopped answering: ${errorMessage(err)}`;
+            break;
+          }
+          await new Promise((x) => setTimeout(x, 1000 * misses));
+          continue;
+        }
+        for (const e of r.events) {
+          switch (e.type) {
+            case 'message.delta':
+            case 'thinking.delta':
+              this.emit({ ...e, runId, conversationId, messageId: local(e.messageId) });
+              break;
+            case 'tool.updated': {
+              const id = local(e.messageId);
+              // The message already kept here follows its tools (as a chat on this computer does).
+              const calls = kept.get(id);
+              if (calls) {
+                const i = calls.findIndex((c) => c.id === e.call.id);
+                if (i >= 0) calls[i] = e.call;
+                else calls.push(e.call);
+                this.d.store.updateToolCalls(id, calls);
+              }
+              this.emit({ ...e, runId, conversationId, messageId: id });
+              break;
+            }
+            case 'run.progress':
+              steps = e.step;
+              usage = e.usage;
+              this.emit({ type: 'run.progress', runId, conversationId, step: e.step, maxSteps: e.maxSteps, phase: e.phase, detail: e.detail, usage: e.usage });
+              break;
+            case 'message.completed': {
+              const m = e.message;
+              if (m.role !== 'assistant') break;
+              const msg = this.d.store.append(conversationId, {
+                id: local(m.id),
+                role: 'assistant',
+                content: m.content,
+                ...(m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}),
+                ...(m.thinking ? { thinking: m.thinking } : {}),
+                providerId: 'server',
+                model: m.model ? `${m.model} · ${name}` : name,
+              });
+              if (m.content.trim()) answer = m.content;
+              if (m.toolCalls?.length) kept.set(msg.id, [...m.toolCalls]);
+              const { providerData: _p, ...shown } = msg;
+              this.emit({ type: 'message.completed', runId, conversationId, message: shown });
+              break;
+            }
+            case 'mode.changed':
+              // The server's agent put the chat online (the person said yes to an internet tool).
+              if (!e.offline && this.d.store.isOffline(conversationId)) {
+                this.d.store.setOffline(conversationId, false);
+                this.emit({ type: 'mode.changed', runId, conversationId, offline: false });
+              }
+              break;
+            case 'run.completed':
+              steps = e.steps;
+              usage = e.usage;
+              break;
+            default:
+              break;
+          }
+        }
+        from = r.next;
+        const open = new Set(r.approvals.map((a) => a.id));
+        for (const [id, c] of asked) if (!open.has(id)) (c.abort(), asked.delete(id));
+        for (const a of r.approvals) if (!asked.has(a.id)) ask(a);
+        if (r.done) {
+          status = r.status === 'running' ? 'failed' : r.status;
+          error = r.error ?? undefined;
+          break;
+        }
+      }
+    } finally {
+      controller.signal.removeEventListener('abort', stop);
+      for (const c of asked.values()) c.abort();
+    }
+    if (status === 'failed' && !error) error = `${name} did not answer`;
+    return end(status, status === 'failed' ? error : undefined);
   }
 
   /** Runs the chat with each agent in turn until one answers (or the person stops it). */

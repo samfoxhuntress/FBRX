@@ -12,6 +12,9 @@ describe('FBRX how-tos in the Library', () => {
     expect(ids('basic')).toContain('directory-join-computer');
     expect(ids('basic')).not.toContain('directory-one-account');
     expect(ids('basic')).not.toContain('fabrix-for-phones-setup');
+    // A chat on your FBRX Server needs FBRX Mesh (Pro and up).
+    expect(ids('basic')).toContain('chat-on-your-server');
+    expect(ids('essentials')).not.toContain('chat-on-your-server');
     // Hermes Agent behind the chat comes with Ultra.
     expect(ids('ultra')).toContain('hermes-agent-for-the-chat');
     expect(ids('basic')).not.toContain('hermes-agent-for-the-chat');

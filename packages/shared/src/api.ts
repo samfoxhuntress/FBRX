@@ -129,6 +129,11 @@ export interface ApprovalRequest {
   requestedAt: string;
   expiresAt: string;
   findings: GuardianFinding[];
+  /**
+   * Asked by an FBRX Server's agent, in a chat this computer runs there: the answer goes to the server, once (what it
+   * may do without asking is the server's policy).
+   */
+  server?: string;
 }
 
 export interface AuditEntry {
@@ -217,7 +222,6 @@ export interface Conversation extends ConversationSummary {
   messages: ChatMessage[];
 }
 
-/** A conversation as the chat opens it: its messages, and what the agent is doing in it right now. */
 /** Hermes Agent, as an agent behind the chat. */
 export interface HermesAgentStatus {
   found: boolean;
@@ -228,7 +232,18 @@ export interface HermesAgentStatus {
   allowed: boolean;
 }
 
+/** An FBRX Server paired over FBRX Mesh that this computer's chats can run on (its agent, tools and memory). */
+export interface ChatServer {
+  /** Its id in FBRX Mesh. */
+  id: string;
+  name: string;
+  online: boolean;
+}
+
+/** A conversation as the chat opens it: its messages, and what the agent is doing in it right now. */
 export interface OpenConversation extends Conversation {
+  /** The FBRX Server this chat runs on, or null: it runs on this computer. */
+  server?: { id: string; name: string } | null;
   run: RunActivity | null;
 }
 
@@ -776,7 +791,8 @@ export interface CoreMethods extends ExtMethods {
   'ai.providers': () => ProviderStatus[];
   'ai.models': (p: { providerId: string }) => ModelInfo[];
   /** attachments: ids from ai.attachments.add, sent with this message. */
-  'ai.chat': (p: { conversationId?: string; message: string; providerId?: string; model?: string; offline?: boolean; attachments?: string[] }) => { runId: string; conversationId: string };
+  /** `server`: a new chat runs on this FBRX Server (its Mesh id), or here (null); absent: Settings → Agent decides. */
+  'ai.chat': (p: { conversationId?: string; message: string; providerId?: string; model?: string; offline?: boolean; attachments?: string[]; server?: string | null }) => { runId: string; conversationId: string };
   /** How full a chat is for the agent that answers it (estimated until a request is made): the gauge under the chat. */
   'ai.context': (p: { conversationId?: string; providerId?: string; model?: string }) => ContextReading;
   /** What the AI is told on every request on this computer, for audits and evaluations. */
@@ -785,6 +801,8 @@ export interface CoreMethods extends ExtMethods {
   'ai.usage': () => AiUsageReport;
   /** Hermes Agent on this computer, for the chat (Settings → Agent → Agents for the chat): found, and its version. */
   'ai.hermes.status': () => HermesAgentStatus;
+  /** The FBRX Servers paired over FBRX Mesh that chats can run on. */
+  'ai.servers': () => ChatServer[];
   /** Attaches a file (its bytes in base64) for the next message; it is read and kept until sent or removed. */
   'ai.attachments.add': (p: { name: string; data: string; mime?: string }) => AttachmentInfo;
   /** Removes an attachment that was not sent. */

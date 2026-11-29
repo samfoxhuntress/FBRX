@@ -202,6 +202,10 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     void k.attachments.sweep().catch(() => undefined);
     return result;
   };
+  /** On an FBRX Server: a chat a paired computer runs here is that computer's own (the console cannot open it). */
+  const notPeerChat = (id: string) => {
+    if (k.peerChat(id)) throw new CoreError('FORBIDDEN', 'That chat belongs to a computer that runs its chats on this server');
+  };
   const h: Record<Exclude<CoreMethod, keyof ExtMethods> | 'agent.runToCompletion', Handler> = {
     'system.status': () => k.status(),
     'system.restartService': (p) => k.services.restart(NameSchema.parse(p).name),
@@ -293,6 +297,7 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.context': (p) => k.agent.context(z.object({ conversationId: z.string().max(80).optional(), providerId: z.string().max(80).optional(), model: z.string().max(200).optional() }).parse(p)),
     'ai.usage': () => k.aiUsage(),
     'ai.hermes.status': async () => ({ ...(await k.hermes.status()), allowed: atLeast(k.license.status().tier, 'ultra') }),
+    'ai.servers': () => k.chatServers(),
     'ai.chat': (p, ctx) => {
       const q = z
         .object({
@@ -302,11 +307,14 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
           model: z.string().optional(),
           offline: z.boolean().optional(),
           attachments: z.array(z.string().max(64)).max(ATTACHMENTS_PER_MESSAGE).optional(),
+          // A new chat on an FBRX Server (its Mesh id) or here (null); absent, Settings → Agent decides.
+          server: z.string().max(64).nullable().optional(),
           // Narrower than the policy for this run (they only ever take away): FBRX Server's Fabrix page gives people
           // who do not run the server answers only.
           limits: z.object({ tools: z.enum(['none', 'read', 'all']).optional(), assist: z.boolean().optional(), memory: z.boolean().optional() }).strict().optional(),
         })
         .parse(p);
+      if (q.conversationId) notPeerChat(q.conversationId);
       const { runId, conversationId } = k.agent.start({ ...q, origin: ctx.origin, actor: ctx.actor });
       // Said back, so a caller that needs them knows this version applied them.
       return { runId, conversationId, limits: q.limits ?? null };
@@ -374,14 +382,16 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.cancel': (p) => ({ cancelled: k.agent.cancel(z.object({ runId: z.string() }).parse(p).runId) }),
     'ai.runs': () => k.agent.activities(),
     'ai.setThinking': (p) => setThinkingLevel(z.object({ level: z.enum(THINKING_LEVELS) }).parse(p).level, { policy: k.policy, settings: k.settings }),
-    'ai.conversations.list': (p) => k.conversations.list(z.object({ projectId: z.string().max(64).optional() }).parse(p ?? {})),
+    'ai.conversations.list': (p) => k.conversations.list(z.object({ projectId: z.string().max(64).optional() }).parse(p ?? {})).filter((c) => !k.peerChat(c.id)),
     // The messages and the run in progress together, so the chat can carry on from exactly here with the run's events.
     'ai.conversations.get': (p) => {
       const { id } = IdSchema.parse(p);
-      return { ...k.conversations.get(id), run: k.agent.activityIn(id) };
+      notPeerChat(id);
+      return { ...k.conversations.get(id), server: k.agent.serverOf(id), run: k.agent.activityIn(id) };
     },
     'ai.conversations.rename': (p) => {
       const q = z.object({ id: z.string(), title: z.string() }).parse(p);
+      notPeerChat(q.id);
       return k.conversations.rename(q.id, q.title);
     },
     // Deleting chats deletes their attachments too (the rows go with the chat; the files are swept after).

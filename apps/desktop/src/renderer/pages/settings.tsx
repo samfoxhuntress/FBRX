@@ -58,7 +58,7 @@ import { KeyRecorder, MacroSettings } from './settings-macros';
 import { SnippetSettings } from './settings-snippets';
 import { VoiceSettings } from './settings-voice';
 import { MemorySettings } from './settings-memory';
-import { AgentsForTheChat } from './settings-agents';
+import { AgentsForTheChat, WhereChatsRun } from './settings-agents';
 import { SkillsSettings } from './settings-skills';
 import { PersonalitySettings } from './settings-personality';
 import { AboutVersion, ReleasePanel } from '../release';
@@ -862,6 +862,7 @@ function AgentSettings() {
       </Card>
       <ComputerKnowledge />
       <div style={{ gridColumn: '1 / -1' }}>
+        <WhereChatsRun agentName={s.ai.agentName} server={s.ai.server ?? null} locked={L('ai.server')} onChange={(server) => void patch({ ai: { server } })} />
         <AgentsForTheChat agentName={s.ai.agentName} agents={s.ai.agents} locked={L('ai.agents')} ultra={ultra} newChatsOffline={s.ai.newChatsOffline} onStartOnline={L('ai.newChatsOffline') ? null : () => void patch({ ai: { newChatsOffline: false } })} onChange={async (agents) => void (await patch({ ai: { agents } }))} />
       </div>
       <div style={{ gridColumn: '1 / -1' }}>

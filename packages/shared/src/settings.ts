@@ -156,6 +156,11 @@ export const SettingsSchema = z.object({
      * this computer, through its command line (Ultra and up; its profile, and its model when not its own default).
      */
     agents: z.array(AgentConnectionSchema).min(1).max(3),
+    /**
+     * Where new chats run: an FBRX Server paired over FBRX Mesh (its Mesh id), with its agent, tools and memory, or
+     * null for this computer. Each chat can be set where it starts.
+     */
+    server: z.string().max(64).nullable(),
     systemPrompt: z.string().max(20000),
     temperature: z.number().min(0).max(2),
     providers: z.array(ProviderConfigSchema),
@@ -643,6 +648,7 @@ export const DEFAULT_SETTINGS: Settings = {
     defaultModel: '',
     fallbacks: [],
     agents: [{ kind: 'fbrx' }],
+    server: null,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     temperature: 0.2,
     providers: DEFAULT_PROVIDERS,

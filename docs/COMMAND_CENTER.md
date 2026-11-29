@@ -157,6 +157,23 @@ threat, a listening port, a startup item, a link or file check, a network device
 speed results, app / Windows / driver updates, a file's contents, terminal output, the event log and FBRX's own logs,
 the dashboard health check and your tasks for the day. Long content is trimmed to keep requests fast on local models.
 
+### Chat on your FBRX Server
+
+When this computer is paired with an FBRX Server over FBRX Mesh ([MESH.md](MESH.md#chat-on-your-fbrx-server)), a chat
+can run on the server: the server's Fabrix does the work, with its AI, its tools and its memory, and you chat here as
+always. Under the message box, a new chat says where it runs (**On this computer** or **On** the server); an open chat
+on a server shows **On** its name. **Settings → Agent → Where your chats run** sets where new chats start.
+
+* Its answer shows as it writes it, each tool it runs shows as a step, and under the answer the chat says the model and
+  the server. A follow-up carries on in the same chat on the server, which remembers it.
+* The server decides what its Fabrix may do and asks before it changes anything. When the server lets this computer
+  approve (*Approve or deny waiting actions* there), you answer here with **Approve** or **Deny**; otherwise the chat
+  says it waits for the server, where someone answers. *Always allow* is the server's to decide, so it is not offered.
+* A chat stays where it started. Files you attach stay on this computer, so a chat with files runs here. Stopping the
+  answer here stops it on the server.
+* The server must first let this computer ask its agent (*Ask this computer's agent* there); until then the chat says
+  so. The chats are yours: the server's console does not list or open them.
+
 ### Talk to Fabrix
 
 Press the **microphone** next to Send and speak; when you pause (or click it again) what you said is written into the

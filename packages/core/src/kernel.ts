@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   APP_IDS,
+  type ChatServer,
   DIGGER_ONLY_TOOLS,
   FBRX_APPS,
   LICENSE_FILE_NAME,
@@ -120,6 +121,7 @@ import { SyncService } from './sync/sync-service';
 import { generateKeyPair, type KeyPair } from './mesh/mesh-crypto';
 import { AssistLog } from './mesh/assist-log';
 import { MeshAssist, runsElevated } from './mesh/mesh-assist';
+import { ServerChatHost } from './mesh/server-chat';
 import { ModelLender } from './mesh/model-lending';
 import { DIGGER_PEER, DiggerLinkServer, VIEW_PEER, diggerLinkCall, diggerLinkPresent } from './mesh/digger-link';
 import { RemoteProxy } from './view/remote-proxy';
@@ -333,6 +335,8 @@ export class Kernel {
   readonly assistLog: AssistLog;
   /** This computer's own AI, lent to the paired computers' agents that think with it. */
   readonly lender: ModelLender;
+  /** FBRX Server only: the chats its paired computers run on its agent (null elsewhere). */
+  readonly serverChat: ServerChatHost | null;
   /** Prefer Mesh: mesh networks, priority marking and path tests. */
   readonly meshNetwork: MeshNetwork;
   /** FBRX Server resources (installer ISO, bundle, guides) shipped inside the app. */
@@ -533,6 +537,17 @@ export class Kernel {
         session: (conversationId) => this.meta.get<string>(`hermes.session.${conversationId}`),
         remember: (conversationId, sessionId) => this.meta.set(`hermes.session.${conversationId}`, sessionId),
       },
+      // Chats on an FBRX Server: FBRX Endpoint only (a server, Digger and View chat here).
+      ...(this.server || this.sideApp
+        ? {}
+        : {
+            server: {
+              name: (id: string) => this.chatServers().find((x) => x.id === id)?.name ?? null,
+              call: <T>(id: string, method: string, params: unknown, timeoutMs?: number) => this.mesh.call<T>(id, method, params, timeoutMs),
+              link: (conversationId: string) => this.meta.get<{ server: string; chat: string | null }>(`serverchat.link.${conversationId}`),
+              setLink: (conversationId: string, link: { server: string; chat: string | null }) => this.meta.set(`serverchat.link.${conversationId}`, link),
+            },
+          }),
     });
     this.learning = new ComputerLearning({
       events: this.events,
@@ -973,6 +988,7 @@ export class Kernel {
       audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
       assist: (device, method, params) => this.assist.handle(device, method, params),
       lend: (device, method, params) => this.lender.handle(device, method, params),
+      ...(this.server ? { serverChat: (device: Parameters<ServerChatHost['handle']>[0], method: string, params: unknown) => this.serverChat!.handle(device, method, params) } : {}),
       sync: (device, method, params) => this.sync.handle(device, method, params),
       // A gate's FBRX MiniDome saw something coming from this computer: an alert here (critical when it is serious).
       networkFinding: (device, f) =>
@@ -1126,6 +1142,31 @@ export class Kernel {
       agentName: () => this.settings.get().ai.agentName,
       audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
     });
+    this.serverChat = this.server
+      ? new ServerChatHost({
+          agentName: () => this.settings.get().ai.agentName,
+          unavailable: () => {
+            if (this.aiHalt()) return `${this.settings.get().ai.agentName} is on emergency stop on this server`;
+            try {
+              this.providers.resolve();
+              return null;
+            } catch (err) {
+              return errorMessage(err);
+            }
+          },
+          start: (p) => this.agent.start({ message: p.message, conversationId: p.conversationId ?? undefined, offline: p.offline, origin: 'remote', actor: p.actor }),
+          exists: (id) => this.conversations.exists(id),
+          setOffline: (id, offline) => void this.conversations.setOffline(id, offline),
+          owner: (id) => this.meta.get<string>(`serverchat.owner.${id}`),
+          setOwner: (id, peerId) => this.meta.set(`serverchat.owner.${id}`, peerId),
+          onAgentEvent: (cb) => this.events.on('agent', cb),
+          approvals: () => this.approvals.list(),
+          resolveApproval: (id, decision, by) => this.approvals.resolve(id, decision, by),
+          cancel: (runId) => void this.agent.cancel(runId),
+          mayApprove: (peer) => this.mesh.may(peer, 'approve'),
+          audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
+        })
+      : null;
     this.diggerLink =
       !this.sideApp && !this.server && this.platform.shell === 'desktop'
         ? new DiggerLinkServer({
@@ -1880,6 +1921,7 @@ export class Kernel {
     this.messages.stop();
     this.orgMesh.stop();
     this.lender.close();
+    this.serverChat?.close();
     this.terminal.killAll();
     this.consoles.closeAll();
     this.migrator.cancelAll();
@@ -2104,6 +2146,20 @@ export class Kernel {
   }
 
   /** This computer's mesh identity for FBRX Command; none while its key is out of reach (a locked vault). */
+  /** FBRX Server: whether a chat here is a paired computer's own (it runs its chats on this server's agent). */
+  peerChat(conversationId: string): boolean {
+    return !!this.serverChat && !!this.meta.get<string>(`serverchat.owner.${conversationId}`);
+  }
+
+  /** The FBRX Servers paired over FBRX Mesh that this computer's chats can run on (the ones with the AI role). */
+  chatServers(): ChatServer[] {
+    if (this.server || this.sideApp) return [];
+    return this.mesh
+      .devices()
+      .filter((d) => d.kind === 'desktop' && this.mesh.rolesOf(d.id).includes('ai'))
+      .map((d) => ({ id: d.id, name: d.name, online: d.online }));
+  }
+
   private meshIdentityForCommand(): { enabled: boolean; running: boolean; publicKey: string; fingerprint: string; port: number; addresses: string[]; roles: string[] } | null {
     try {
       return { enabled: this.settings.get().mesh.enabled, running: this.mesh.running, ...this.mesh.identity() };
