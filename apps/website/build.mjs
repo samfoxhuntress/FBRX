@@ -49,6 +49,14 @@ const digger = release.digger
       return { version: d, page: release.digger.page, windows: asset(tag, `FBRX-Digger-Setup-${d}.exe`), macArm: asset(tag, `FBRX-Digger-${d}-arm64.dmg`), macIntel: asset(tag, `FBRX-Digger-${d}-x64.dmg`), appImage: asset(tag, `FBRX-Digger-${d}-x86_64.AppImage`), deb: asset(tag, `FBRX-Digger-${d}-amd64.deb`) };
     })()
   : null;
+// FBRX View, the remote desktop app (with FBRX Endpoint Ultra and Black Hole Edition): installers like Digger's.
+const view = release.view
+  ? (() => {
+      const v = release.view.version;
+      const tag = `view-v${v}`;
+      return { version: v, page: release.view.page, windows: asset(tag, `FBRX-View-Setup-${v}.exe`), macArm: asset(tag, `FBRX-View-${v}-arm64.dmg`), macIntel: asset(tag, `FBRX-View-${v}-x64.dmg`), appImage: asset(tag, `FBRX-View-${v}-x86_64.AppImage`), deb: asset(tag, `FBRX-View-${v}-amd64.deb`) };
+    })()
+  : null;
 const server = release.server ? { version: release.server.version, iso: release.server.bundle.replace(/[^/]+$/, `fbrx-server-${release.server.version}-amd64.iso`), bundle: release.server.bundle, page: release.server.page } : null;
 // Your own copy, built on your computer with your own keys (the self-host page).
 const SELF_HOST_ZIP = `${REPO}/releases/latest/download/FBRX-OS.zip`;
@@ -315,6 +323,16 @@ page({
       <h2>FBRX Server ${esc(server.version)}</h2>
       <p>Write the installer to a USB stick and start the server from it, or add FBRX Server to a Debian 13 server you have. <a href="server.html">What it does</a></p>
       <p class="ctas"><a class="btn" href="${server.iso}">Installer ISO</a><a class="btn" href="${server.bundle}">Bundle for Debian 13</a></p>
+    </div>`
+        : ''
+    }
+    ${
+      view
+        ? `<div class="card" id="view">
+      <span class="eyebrow">With Endpoint Ultra</span>
+      <h2>FBRX View ${esc(view.version)}</h2>
+      <p>Every way into another machine in one window, in tabs: remote desktop, screen sharing, SSH and Telnet. <a href="${REPO}/blob/HEAD/docs/VIEW.md">What it does</a></p>
+      <p class="ctas"><a class="btn" href="${view.windows}">Windows</a><a class="btn" href="${view.macArm}">Mac (Apple silicon)</a><a class="btn" href="${view.macIntel}">Mac (Intel)</a><a class="btn" href="${view.deb}">Linux (.deb)</a><a class="btn" href="${view.appImage}">AppImage</a></p>
     </div>`
         : ''
     }
