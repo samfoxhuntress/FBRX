@@ -12,9 +12,17 @@ roadmap doc (see `ROADMAP.md`) or fixed and removed from here.
 
 ## Fixed, waiting for a release
 
-Nothing: everything fixed went out in FBRX OS 2.5.1 (below).
+Nothing: everything fixed went out in FBRX OS 2.6.0 (below).
 
 ## Released
+
+* FBRX OS Beta 2.6.0, FBRX Server 1.5.0, FBRX Digger 1.4.0 and FBRX View 1.0.0 (2026-11-29, v2.6.0, digger-v1.4.0 and
+  view-v1.0.0, from cf25656): FBRX View (RDP and VNC drawn inside, SSH and Telnet tabs, .rdp and Remote Desktop Manager
+  imports, quick commands, FBRX Server inside View with Black Hole Edition) and Open in FBRX View from Endpoint and
+  Digger; FBRX Alerts in FBRX Command (who gets what, quiet hours, escalation, acknowledging in the console and in FBRX
+  OS, the incident report); FBRX Server high availability part 1 (the pair, the third vote with FBRX Command, the copy,
+  the gate taking over in about a second, Command in a pair). Went out with Sam's go on the release; Sam's look at the
+  incident report, the High availability page and Command's third-vote card was asked for before it.
 
 * FBRX OS Beta 2.5.1, FBRX Digger 1.3.1 and FBRX Server 1.4.6 (2026-11-26, v2.5.1 and digger-v1.3.1): model fallbacks
   and backup practice, closing the local model (the Closing window), the Linux keyring and Local API fixes from the

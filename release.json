@@ -1,46 +1,59 @@
 {
   "product": "FBRX OS",
   "stage": "Beta",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "codename": "Weft",
-  "released": "2026-11-26",
+  "released": "2026-11-29",
   "importance": "recommended",
-  "summary": "FBRX 2.5.1 Beta (Weft): a second and third AI that carry on when the model fails (and practise first), closing the local model safely, alerts with all-clears to webhooks and syslog, copy and paste in the device consoles, and fixes for the Local API on Linux.",
+  "summary": "FBRX 2.6.0 Beta (Weft): FBRX View, a remote desktop app with RDP and VNC drawn inside it; FBRX Alerts across the organization in FBRX Command, with escalation, acknowledging and incident reports; and FBRX Server high availability, two servers as one pair.",
   "notes": [
-    "If the model fails (AI models): a second and third choice carry on with the same conversation when the model stops answering (out of credits, overloaded, down). An offline chat never falls back to a cloud model.",
-    "Each backup AI practises taking over once it is saved: it must pick up a task the first AI began and use FBRX's tools. AI models shows Ready to take over or Needs a look, with Test again.",
-    "Closing the local model: switching models, Stop and quitting wait until the old model is gone, a model still loading is stopped too, and one left behind is stopped before the next loads. The Closing window shows how far it got, with Stop it now, and what to try if it is stuck.",
-    "Linux: FBRX reaches the keyring that keeps your saved credentials even when another app or a terminal starts it, so the Local API starts; Settings → Local API says why when it does not.",
-    "AI apps: when an app cancels or stops waiting, FBRX stops the task it asked for, so the model is free again. Hermes Agent's setup can be brought over (persona, memories, skills, MCP servers), and AI coordination connects OpenAI Codex CLI.",
-    "Alerts: a problem is said once, then its all-clear when it is over; webhooks in the FBRX Alert format, signed, and syslog over UDP, TCP or TLS for a log server or SIEM (Alerts → Delivery).",
-    "Device consoles (FBRX Digger): copy and paste as in other terminals, and the console fits the window and scrolls its own lines."
+    "FBRX View (new, with Endpoint Ultra and Black Hole Edition): every way into another machine in one window, in tabs. Remote desktop (RDP) and screen sharing (VNC) are drawn inside the app; SSH and Telnet open as device consoles.",
+    "FBRX View imports .rdp files and Remote Desktop Manager exports (never their passwords), and keeps quick commands for console tabs.",
+    "Open in FBRX View: a remote desktop or screen sharing connection in FBRX Endpoint or FBRX Digger opens View with the connection filled in. With Black Hole Edition your FBRX Servers move to View, handed over from Endpoint.",
+    "Alerts in your organization (FBRX Command → Alerts): every alert from your computers, FBRX Servers and FBRX Command in one place, one line per problem from its alert to its all-clear.",
+    "Who gets what: rules by severity, app and computer tag, by e-mail and as a notification in FBRX OS, with quiet hours (critical alerts come through) and escalation when nobody acknowledges. Acknowledge in the console or in FBRX OS.",
+    "Incident reports: each alert's timeline (who was told and when, escalation, who acknowledged it, a takeover's steps, its all-clear), to copy or download. Every alert links to it, and FBRX OS shows an Incident report button.",
+    "FBRX Server 1.5.0: high availability, two servers as one pair (see FBRX Server below)."
   ],
-  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.5.1.zip",
-  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.5.1",
+  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.0.zip",
+  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.0",
   "server": {
-    "version": "1.4.6",
-    "released": "2026-11-26",
-    "summary": "FBRX Server 1.4.6: alerts for the server and its roles by e-mail, a signed webhook or syslog, each problem said once and then its all-clear, and a Terminal tab that fits the window.",
+    "version": "1.5.0",
+    "released": "2026-11-29",
+    "summary": "FBRX Server 1.5.0: high availability. Two FBRX Servers as one pair: the standby keeps a copy and takes over in about a second, FBRX Gate's open connections carry on, and FBRX Command can be the third vote.",
     "notes": [
-      "Alerts (a new page in the console): what goes wrong on the server's drives, FBRX Gate, MiniDome and FBRX Time, going on now and recently.",
-      "Where alerts go (administrators): e-mail through your mail server, a webhook signed with FBRX-Signature, and syslog over UDP, TCP or TLS, each from the severity you choose; an all-clear goes wherever its alert went.",
-      "The Terminal tab fits the window and scrolls its own lines.",
+      "High availability (a new page): pair two servers with a code from the standby. They hear each other on the network and on a dedicated link, and the standby takes over when the active one stops answering (a second, adjustable).",
+      "A third vote (FBRX Command, or a third FBRX Server) keeps the two from ever serving at once.",
+      "Copied to the standby as it changes: console accounts, where alerts go, FBRX Gate, MiniDome, FBRX Time's catalog, the directory, the file server's settings and FBRX Command. Virtual machines and the files in shares are not copied yet.",
+      "FBRX Gate in a pair: each network's gateway address and the internet port move with the same MAC addresses, and DHCP leases and open connections are kept in step, so a download in progress carries on.",
+      "Switch over (a drill, or before an update) and Hand back. Takeovers, a partner gone quiet and a standby falling behind are alerts with their steps, in FBRX Command's incident report.",
       "From 1.1: sudo fbrx-server update check, then sudo fbrx-server update commit."
     ],
-    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.5.1/fbrx-server-1.4.6.tar.gz",
-    "sha256": "1bf78075242aeed4e8bbccb6b8cb9153f192ef5f9ee4bbfa183e2951a04531da",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.5.1"
+    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.0/fbrx-server-1.5.0.tar.gz",
+    "sha256": "2d09e5c97dad57fc70f87183184555d1c300528d89f2fe8c2c1e76b5e5ebe6dd",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.0"
   },
   "digger": {
-    "version": "1.3.1",
-    "released": "2026-11-26",
-    "summary": "FBRX Digger 1.3.1: copy and paste in the device consoles, consoles that fit the window, and the same edition as FBRX Endpoint during support.",
+    "version": "1.4.0",
+    "released": "2026-11-29",
+    "summary": "FBRX Digger 1.4.0: Open in FBRX View on remote desktop and screen sharing connections.",
     "notes": [
-      "Device consoles: select and press Ctrl+C to copy; Ctrl+V, Ctrl+Shift+V, Shift+Insert or right-click to paste. The console fits the window and scrolls its own lines.",
-      "While FBRX Endpoint is in support mode, Digger runs at the same edition until support ends.",
-      "Digger raises only network alerts; the computer's own health alerts come from FBRX Endpoint."
+      "A remote desktop or screen sharing connection offers Open in FBRX View when View is installed and the edition has it: View opens with the connection filled in (never a password), and you connect from there."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.3.1",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.3.1"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.0",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.0"
+  },
+  "view": {
+    "version": "1.0.0",
+    "released": "2026-11-29",
+    "summary": "FBRX View 1.0.0: FBRX's remote desktop app. Remote desktop (RDP) and screen sharing (VNC) drawn inside it, SSH and Telnet consoles, in tabs.",
+    "notes": [
+      "Comes with FBRX Endpoint Ultra and Black Hole Edition, and uses Endpoint's license and AI.",
+      "Connections in one list, with search; a login is kept in the vault when you say so.",
+      "Import .rdp files and Remote Desktop Manager exports (never their passwords); quick commands for console tabs.",
+      "With Black Hole Edition: your FBRX Servers, their consoles and command line, handed over from Endpoint."
+    ],
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.0",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.0"
   }
 }
