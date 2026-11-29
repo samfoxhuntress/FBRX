@@ -18,6 +18,10 @@ admin-console, virtual, website), `plugins/*`. The desktop app (FBRX OS, `apps/d
   and are the website's help. Building, releasing, selling and running the FBRX service go in `internal/`, which never
   ships; user guides do not link into it.
 * There is no README: what FBRX is, and how to get it, is on the website (`apps/website`) and in `docs/INSTALL.md`.
+* **How-tos**: with each feature people use, add or update a how-to in `docs/howto/` (one task, numbered steps,
+  screenshots in `docs/howto/img`; the front matter's `edition` is the lightest FBRX Endpoint edition whose Library shows
+  it, see `scripts/howtos.mjs`). `npm run knowledge` makes the Library's data and Fabrix's knowledge from them; the
+  website builds a page for each.
 
 ## FBRX Digger follows the network tools
 

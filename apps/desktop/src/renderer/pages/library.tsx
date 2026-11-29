@@ -11,7 +11,9 @@ import { addToMacros } from '../macro-add';
 import { menuFor } from '../context-menu';
 import { askAgent } from '../widgets';
 import { FBRX_CLI_TRIGGER, FBRX_COMMAND_SETS, FBRX_HOWTOS, type FbrxCommand, type FbrxCommandSet } from '../fbrx-command-data';
-import { UltraOnly } from '../edition';
+import { UltraOnly, useTier } from '../edition';
+import { HowtoList, HowtoView, howtosFor } from '../howtos';
+import type { Howto } from '../howto-data';
 
 /** Renders article text, allowing only <kbd> and <code> (everything else stays literal text). */
 function Rich({ text, agentName }: { text: string; agentName: string }) {
@@ -308,6 +310,8 @@ export function LibraryPage({ agentName, everything, easterEggs }: { agentName: 
   const [cat, setCat] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Article | null>(null);
+  const [guide, setGuide] = useState<Howto | null>(null);
+  const tier = useTier();
   const trophies = useCore('fun.trophies', undefined, ['fun.trophy']);
   const storyAsked = easterEggs && STORY_TRIGGER.test(q.trim());
   const storiesFound = easterEggs && (!!trophies.data?.unlocked.stories || storyAsked);
@@ -329,39 +333,57 @@ export function LibraryPage({ agentName, everything, easterEggs }: { agentName: 
     const s = q.trim().toLowerCase();
     return ARTICLES.filter((a) => (!cat || a.cat === cat) && (!s || `${a.t} ${a.s} ${a.steps.join(' ')}`.toLowerCase().includes(s)));
   }, [cat, q]);
+  // FBRX's own how-tos: the ones this computer's edition has (and of those, what the search finds).
+  const mine = useMemo(() => howtosFor(tier), [tier]);
+  const howtos = useMemo(() => howtosFor(tier, q), [tier, q]);
+  const searchedHowtos = !cat && q.trim() ? howtos : [];
+  // A section picked from the chips closes the how-to that was open.
+  const pick = (c: string | null) => {
+    setGuide(null);
+    setCat(c);
+  };
 
   return (
     <Page title="Library" description={`Short how-tos for everyday computer tasks. Stuck? Ask ${agentName} to walk you through it.`} actions={<div style={{ width: 280 }}><Input placeholder="Search the library" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the library" /></div>}>
       <div className="chips">
-        <button className={`chip${!cat ? ' on' : ''}`} onClick={() => setCat(null)}>
+        <button className={`chip${!cat ? ' on' : ''}`} onClick={() => pick(null)}>
           All
         </button>
+        {mine.length > 0 && (
+          <button className={`chip howto-chip${cat === 'howtos' ? ' on' : ''}`} onClick={() => pick('howtos')} title="Step-by-step guides to FBRX">
+            <Icons.book size={13} /> FBRX how-tos
+          </button>
+        )}
         {everything && (
-          <button className={`chip lab-chip${cat === 'lab' ? ' on' : ''}`} onClick={() => setCat('lab')} title="Advanced how-tos and official downloads">
+          <button className={`chip lab-chip${cat === 'lab' ? ' on' : ''}`} onClick={() => pick('lab')} title="Advanced how-tos and official downloads">
             <Icons.flask size={13} /> The Lab
           </button>
         )}
         {everything && (
-          <button className={`chip cli-chip${cat === 'fbrx-cli' ? ' on' : ''}`} onClick={() => setCat('fbrx-cli')} title="FBRX/1, FBRX Server and FBRX Gate commands">
+          <button className={`chip cli-chip${cat === 'fbrx-cli' ? ' on' : ''}`} onClick={() => pick('fbrx-cli')} title="FBRX/1, FBRX Server and FBRX Gate commands">
             <Icons.terminal size={13} /> FBRX commands
           </button>
         )}
         {storiesFound && (
-          <button className={`chip story-chip${cat === 'stories' ? ' on' : ''}`} onClick={() => setCat('stories')} title="How-tos nobody needed">
+          <button className={`chip story-chip${cat === 'stories' ? ' on' : ''}`} onClick={() => pick('stories')} title="How-tos nobody needed">
             <Icons.book size={13} /> Story time
           </button>
         )}
         {CATS.map((c) => {
           const Ico = Icons[c.icon];
           return (
-            <button key={c.id} className={`chip${cat === c.id ? ' on' : ''}`} onClick={() => setCat(c.id)}>
+            <button key={c.id} className={`chip${cat === c.id ? ' on' : ''}`} onClick={() => pick(c.id)}>
               <Ico size={13} /> {c.name}
             </button>
           );
         })}
       </div>
       {verse && <Callout tone="good">{LUKE_1_37}</Callout>}
-      {cat === 'lab' && everything && !q.trim() ? (
+      {guide ? (
+        <HowtoView h={guide} onBack={() => setGuide(null)} onAsk={() => navigate(`agent/ask/${encodeURIComponent(`Help me with this FBRX how-to: ${guide.title}. Walk me through it step by step.`)}`)} />
+      ) : cat === 'howtos' ? (
+        <HowtoList list={howtos} onOpen={setGuide} />
+      ) : cat === 'lab' && everything && !q.trim() ? (
         <TheLab agentName={agentName} />
       ) : cat === 'fbrx-cli' && everything ? (
         <FbrxCommands q={q} agentName={agentName} />
@@ -402,21 +424,27 @@ export function LibraryPage({ agentName, everything, easterEggs }: { agentName: 
             </Button>
           </div>
         </Card>
-      ) : list.length ? (
-        <div className="lib-grid">
-          {list.map((a) => (
-            <button key={a.id} className="choice" onClick={() => setOpen(a)}>
-              <span style={{ fontWeight: 600 }}>
-                <Rich text={a.t} agentName={agentName} />
-              </span>
-              <span className="fx-muted" style={{ fontSize: 12.5 }}>
-                <Rich text={a.s} agentName={agentName} />
-              </span>
-            </button>
-          ))}
-        </div>
       ) : (
-        <Empty title="Nothing found">Try other words, or ask {agentName}.</Empty>
+        <>
+          {/* Searching everything: FBRX's how-tos that match come first. */}
+          {searchedHowtos.length > 0 && <HowtoList list={searchedHowtos} onOpen={setGuide} />}
+          {list.length ? (
+            <div className="lib-grid">
+              {list.map((a) => (
+                <button key={a.id} className="choice" onClick={() => setOpen(a)}>
+                  <span style={{ fontWeight: 600 }}>
+                    <Rich text={a.t} agentName={agentName} />
+                  </span>
+                  <span className="fx-muted" style={{ fontSize: 12.5 }}>
+                    <Rich text={a.s} agentName={agentName} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            !searchedHowtos.length && <Empty title="Nothing found">Try other words, or ask {agentName}.</Empty>
+          )}
+        </>
       )}
     </Page>
   );

@@ -7,7 +7,7 @@ import { useCore } from '../hooks';
 const STEP_ICON: Partial<Record<DirectoryStep['kind'], string>> = { create: '+', disable: '−', unadmin: '−', leave: '−' };
 
 /**
- * Settings → Directory: this computer in an FBRX directory (FBRX Server's directory role). It joins through a saved
+ * Settings → Directory: this computer in an FBRX directory (every FBRX Server keeps one). It joins through a saved
  * server with a join code; changes the directory sends wait here until someone with administrator rights on this
  * computer applies them through the system's own administrator prompt.
  */
@@ -45,7 +45,7 @@ function Join({ reload }: { reload: () => void }) {
   return (
     <Card
       title="Join a directory"
-      subtitle="An FBRX Server with the directory role keeps the same accounts on every computer that joins: who has one, who is an administrator, and the password rules."
+      subtitle="Your FBRX Server's directory keeps the same accounts on every computer that joins: who has one, who is an administrator, and the password rules."
     >
       <div className="fx-form">
         {servers.length > 0 && !adding ? (

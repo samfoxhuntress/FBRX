@@ -708,3 +708,58 @@ input {
     padding: 40px 16px;
   }
 }
+
+/* How-tos: the list, and each guide with its screenshots */
+.howto-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+.howto-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.howto-card h3 {
+  margin: 0;
+}
+.howto-card p {
+  margin: 0;
+  color: var(--muted);
+}
+.howto-card .badge {
+  align-self: flex-start;
+}
+.howto-card:hover {
+  border-color: var(--accent-strong);
+}
+.howto h2 {
+  margin-top: 32px;
+}
+.howto li {
+  margin: 6px 0;
+}
+.howto-shot {
+  margin: 18px 0;
+}
+.howto-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 640px;
+  width: auto;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.howto-shot figcaption {
+  margin-top: 6px;
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.howto-more {
+  margin-top: 36px;
+}

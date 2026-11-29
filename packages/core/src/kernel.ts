@@ -335,7 +335,7 @@ export class Kernel {
   /** FBRX Server resources (installer ISO, bundle, guides) shipped inside the app. */
   readonly serverResources: ServerResources;
   readonly servers: SavedServers;
-  /** This computer in an FBRX directory (FBRX Server's directory role). */
+  /** This computer in an FBRX directory (every FBRX Server keeps one). */
   readonly directory: DirectoryClient;
   readonly aicoord: AiCoordination;
   private readonly api: Record<string, (p: any, ctx: CallContext) => unknown>;

@@ -64,7 +64,7 @@ export interface DirectoryClientDeps {
 }
 
 /**
- * This computer in an FBRX directory (FBRX Server's directory role). It joins through a saved server with a join code,
+ * This computer in an FBRX directory (every FBRX Server keeps one). It joins through a saved server with a join code,
  * looks for changes every 15 minutes, and applies them when someone with administrator rights says so (the system's
  * own administrator prompt). The server's word is checked here too: names it sends that no system should get are
  * left out, never passed on.

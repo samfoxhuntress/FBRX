@@ -12,10 +12,11 @@
  *   FBRX_STATUS_URL         a status page, linked from the footer and the support page
  *   FBRX_INSTALLERS_SIGNED  1 once the installers are code-signed: the notes about opening an unsigned app go away
  */
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editionsDiagram } from './editions-art.mjs';
+import { HOWTO_IMG, readHowtos } from '../../scripts/howtos.mjs';
 import { COMMAND_PLAN, DEFAULT_PRICE_BOOK, EDITION_PLANS, ESSENTIALS_TIPS, PURCHASE_SOURCE_NAMES, STANDARD_TRIAL_DAYS, RELEASE_REPO, SERVER_OFFER, TENANT_DISCOUNT, TIERS, TIER_SHORT, VERTICAL_NAMES, editionPoints, formatPrice, personalPlan } from '@fbrx/shared';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,7 +126,7 @@ ${body}
     <div><div class="foot-brand">${logo}<span>FBRX</span></div><p>${esc(BETA)}: new versions arrive often, and the app updates itself.</p></div>
     <div><h4>Products</h4>${NAV.slice(0, 4).map(([f, label]) => `<a href="${f}">${label}</a>`).join('')}</div>
     <div><h4>Get FBRX</h4><a href="download.html">Download</a><a href="pricing.html">Pricing</a><a href="account.html">Your account</a><a href="self-host.html">Self-host FBRX</a></div>
-    <div><h4>Help</h4><a href="support.html">Support</a>${statusUrl ? `<a href="${esc(statusUrl)}">Status</a>` : ''}<a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="${REPO}">Source and docs</a></div>
+    <div><h4>Help</h4><a href="howtos.html">How-tos</a><a href="support.html">Support</a>${statusUrl ? `<a href="${esc(statusUrl)}">Status</a>` : ''}<a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="${REPO}">Source and docs</a></div>
   </div>
   <div class="foot-maker"><span>FBRX is made by</span>${labsMark}</div>
 </footer>
@@ -567,9 +568,106 @@ page({
   </div>
   <div class="card">
     <h3>Answers</h3>
-    <p>How everything works is in the <a href="${REPO}/tree/HEAD/docs">FBRX docs</a>, and Fabrix knows them too: ask it in the app.</p>
+    <p>Step by step, with pictures: the <a href="howtos.html">FBRX how-tos</a>. How everything works is in the <a href="${REPO}/tree/HEAD/docs">FBRX docs</a>, and Fabrix knows them too: ask it in the app.</p>
   </div>
   ${statusUrl ? `<div class="card"><h3>Is it just me?</h3><p>Whether FBRX accounts, purchases and FBRX Cloud AI are up: <a href="${esc(statusUrl)}">the status page</a>.</p></div>` : ''}
+</section>`,
+});
+
+// ------------------------------------------------------------------------------------------------ How-tos
+/** Inline Markdown of the how-tos: `code`, **bold**, *italic* and links (to web pages or these pages only). */
+function inline(t) {
+  return esc(t)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|[\w-]+\.html)[^)\s]*)\)/g, (_m, text, url) => `<a href="${url}">${text}</a>`);
+}
+
+/** A how-to's Markdown chunk: paragraphs, and numbered or bulleted lists (a list may hold one more level). */
+function mdToHtml(md) {
+  const lines = md.split('\n');
+  const out = [];
+  let i = 0;
+  const item = (l) => /^(\s*)(\d+\.|[-*])\s+(.*)$/.exec(l);
+  const list = (indent) => {
+    const first = item(lines[i]);
+    const tag = /\d/.test(first[2]) ? 'ol' : 'ul';
+    const lis = [];
+    while (i < lines.length) {
+      const m = item(lines[i]);
+      if (!m || m[1].length !== indent) break;
+      let text = m[3];
+      i++;
+      let inner = '';
+      while (i < lines.length && !item(lines[i]) && /^\s+\S/.test(lines[i])) text += ` ${lines[i++].trim()}`;
+      const next = i < lines.length ? item(lines[i]) : null;
+      if (next && next[1].length > indent) inner = list(next[1].length);
+      lis.push(`<li>${inline(text)}${inner}</li>`);
+    }
+    return `<${tag}>${lis.join('')}</${tag}>`;
+  };
+  while (i < lines.length) {
+    const m = item(lines[i]);
+    if (m) {
+      out.push(list(m[1].length));
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && !item(lines[i])) para.push(lines[i++].trim());
+    if (para.join('')) out.push(`<p>${inline(para.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+
+const howtos = readHowtos();
+const howtoFile = (h) => `howto-${h.id}.html`;
+const forWhom = (h) => (h.audience === 'administrators' ? 'For administrators' : 'For everyone');
+mkdirSync(join(out, 'howto-img'), { recursive: true });
+for (const f of readdirSync(HOWTO_IMG)) copyFileSync(join(HOWTO_IMG, f), join(out, 'howto-img', f));
+for (const h of howtos) {
+  const body = h.blocks
+    .map((b) =>
+      b.k === 'h'
+        ? `<h2>${esc(b.text)}</h2>`
+        : b.k === 'img'
+          ? `<figure class="howto-shot"><img src="howto-img/${esc(b.src)}" alt="${esc(b.alt)}" loading="lazy"><figcaption>${esc(b.alt)}</figcaption></figure>`
+          : b.k === 'note'
+            ? `<div class="note">${mdToHtml(b.text)}</div>`
+            : mdToHtml(b.text),
+    )
+    .join('\n');
+  page({
+    file: howtoFile(h),
+    title: `${h.title} · FBRX how-tos`,
+    description: h.summary,
+    body: `<section class="wrap narrow howto">
+  <p class="eyebrow"><a href="howtos.html">How-tos</a> · ${esc(h.product)} · ${forWhom(h)}</p>
+  <h1>${esc(h.title)}</h1>
+  <p class="lead">${esc(h.summary)}</p>
+${body}
+  <p class="muted howto-more">Stuck? Ask Fabrix in the app: it knows these steps. More: <a href="howtos.html">every how-to</a>, or <a href="support.html">support</a>.</p>
+</section>`,
+  });
+}
+page({
+  file: 'howtos.html',
+  title: 'FBRX how-tos',
+  description: 'Step-by-step guides to FBRX, with pictures: FBRX Endpoint, FBRX Server and more.',
+  body: `<section class="wrap narrow">
+  <h1>How-tos</h1>
+  <p class="lead">One task each, step by step, with pictures. The same guides are in FBRX Endpoint’s Library, and Fabrix knows them.</p>
+  ${[...new Set(howtos.map((h) => h.product))]
+    .map(
+      (p) => `<h2>${esc(p)}</h2>
+  <div class="howto-list">
+    ${howtos
+      .filter((h) => h.product === p)
+      .map((h) => `<a class="card howto-card" href="${howtoFile(h)}"><h3>${esc(h.title)}</h3><p>${esc(h.summary)}</p><span class="badge">${forWhom(h)}</span></a>`)
+      .join('\n    ')}
+  </div>`,
+    )
+    .join('\n  ')}
 </section>`,
 });
 
