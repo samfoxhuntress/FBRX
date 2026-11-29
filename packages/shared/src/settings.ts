@@ -78,6 +78,21 @@ export const VOICE_WPM = { min: 120, max: 360, default: 210 } as const;
 export const PROVIDER_TYPES = ['local-runtime', 'ollama', 'openai-compatible', 'openai', 'anthropic', 'mesh', 'fbrx-cloud', 'fbrx-endpoint'] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
+/** An agent behind the chat (Settings → Agent → Agents for the chat). */
+export const AgentConnectionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('fbrx') }),
+  z.object({
+    kind: z.literal('hermes'),
+    /** A Hermes profile (its default when empty). */
+    profile: z.string().regex(/^[A-Za-z0-9._-]{0,64}$/, 'A profile name is letters, digits, dots, dashes and underscores').optional(),
+    /** A model for Hermes to use (its own setting when empty). */
+    model: z.string().max(200).optional(),
+  }),
+]);
+export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
+/** The agents a chat can have behind it: primary, secondary, tertiary. */
+export const AGENT_SLOTS = ['Primary', 'Secondary', 'Tertiary'] as const;
+
 export const ProviderConfigSchema = z.object({
   id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9-_]*$/),
   type: z.enum(PROVIDER_TYPES),
@@ -135,6 +150,12 @@ export const SettingsSchema = z.object({
      * model is the provider's own).
      */
     fallbacks: z.array(z.object({ providerId: z.string().min(1), model: z.string() })).max(3),
+    /**
+     * The agents behind the chat, primary first: the first answers, and when it cannot (not there, or it fails), the
+     * next carries on with the same message. fbrx: FBRX's own agent, with the models above. hermes: Hermes Agent on
+     * this computer, through its command line (Ultra and up; its profile, and its model when not its own default).
+     */
+    agents: z.array(AgentConnectionSchema).min(1).max(3),
     systemPrompt: z.string().max(20000),
     temperature: z.number().min(0).max(2),
     providers: z.array(ProviderConfigSchema),
@@ -621,6 +642,7 @@ export const DEFAULT_SETTINGS: Settings = {
     defaultProvider: 'local',
     defaultModel: '',
     fallbacks: [],
+    agents: [{ kind: 'fbrx' }],
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     temperature: 0.2,
     providers: DEFAULT_PROVIDERS,

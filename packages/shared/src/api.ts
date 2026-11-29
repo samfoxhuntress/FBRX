@@ -218,6 +218,16 @@ export interface Conversation extends ConversationSummary {
 }
 
 /** A conversation as the chat opens it: its messages, and what the agent is doing in it right now. */
+/** Hermes Agent, as an agent behind the chat. */
+export interface HermesAgentStatus {
+  found: boolean;
+  path: string | null;
+  version: string | null;
+  error: string | null;
+  /** This computer's edition has it (Ultra and up). */
+  allowed: boolean;
+}
+
 export interface OpenConversation extends Conversation {
   run: RunActivity | null;
 }
@@ -773,6 +783,8 @@ export interface CoreMethods extends ExtMethods {
   'ai.explain': (p: { offline?: boolean }) => EffectiveInstructions;
   /** This month's AI use on this computer, the monthly budget, and the FBRX account's FBRX Cloud AI. */
   'ai.usage': () => AiUsageReport;
+  /** Hermes Agent on this computer, for the chat (Settings → Agent → Agents for the chat): found, and its version. */
+  'ai.hermes.status': () => HermesAgentStatus;
   /** Attaches a file (its bytes in base64) for the next message; it is read and kept until sent or removed. */
   'ai.attachments.add': (p: { name: string; data: string; mime?: string }) => AttachmentInfo;
   /** Removes an attachment that was not sent. */

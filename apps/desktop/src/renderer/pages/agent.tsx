@@ -254,7 +254,11 @@ export function AgentPage({ agentName }: { agentName: string }) {
   const convs = useCore('ai.conversations.list', undefined, []);
   const providers = useCore('ai.providers', undefined, ['settings.changed', 'runtime.changed', 'policy.changed']);
   const settings = useCore('settings.get', undefined, ['settings.changed']);
-  const starter = useStarterAi();
+  // FBRX's own model getting ready is not news while Hermes Agent answers first (Settings → Agent → Agents for the chat).
+  const hermesFirst = settings.data?.settings.ai.agents?.[0]?.kind === 'hermes';
+  const hermesHere = useCore('ai.hermes.status', undefined, ['settings.changed']).data;
+  const hermesReady = hermesFirst && !!hermesHere?.found && !!hermesHere.allowed;
+  const starterAi = useStarterAi();
   // Student computers: just the conversation (the school picks the model; the helper has no internet tools).
   const learner = useLearner();
   const [selected, setSelected] = useState<string | null>(null);
@@ -291,6 +295,8 @@ export function AgentPage({ agentName }: { agentName: string }) {
   const reading = useContextReading(selected, providerId, model);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [offline, setOffline] = useState(true);
+  // An offline chat stays with FBRX's own agent (Hermes Agent may use the internet); an online one Hermes answers.
+  const starter = hermesReady && !offline ? null : starterAi;
   const thread = useRef<HTMLDivElement>(null);
   // The chat on screen (or being opened), for the event handler; set as soon as a chat is picked.
   const shown = useRef<string | null>(null);
@@ -811,7 +817,15 @@ export function AgentPage({ agentName }: { agentName: string }) {
                   />
                 </div>
               )}
-              {currentProvider && !currentProvider.available && <span className="fx-muted" style={{ fontSize: 12 }}>{currentProvider.message}</span>}
+              {hermesReady && !offline ? (
+                <span className="fx-muted" style={{ fontSize: 12 }}>Hermes Agent answers in this chat</span>
+              ) : hermesReady ? (
+                <span className="fx-muted" style={{ fontSize: 12 }}>
+                  Offline: {agentName}’s own agent answers (Hermes Agent answers online chats).{currentProvider && !currentProvider.available ? ` ${currentProvider.message}` : ''}
+                </span>
+              ) : (
+                currentProvider && !currentProvider.available && <span className="fx-muted" style={{ fontSize: 12 }}>{currentProvider.message}</span>
+              )}
               <ContextGauge reading={reading} />
             </div>}
             <div className="composer-actions">

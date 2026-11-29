@@ -732,6 +732,28 @@ and you tick what comes over:
 Hermes keeps its copy; nothing in `~/.hermes` changes. Its API keys (`.env`), past conversations and scheduled jobs stay
 with it.
 
+**Hermes Agent behind the chat** (Ultra and up). Settings → Agent → **Agents for the chat** chooses who answers when you
+chat with Fabrix: **Primary**, **Secondary** and **Tertiary**, each Fabrix's own agent (the models in AI models) or Hermes
+Agent on this computer. The chat looks and works the same whichever answers; when the first cannot (it is not
+installed, or it fails before answering), the next carries on with the same message, and the activity line says so.
+
+* FBRX runs Hermes through its command line, once for each message (`hermes chat -q … --format stream-json`): what it
+  writes shows as it writes it, each tool it runs shows as a step, and under the answer the chat says *Hermes Agent*
+  and the model it used. Each chat carries on in a Hermes session of its own (`--resume`), so Hermes remembers the
+  chat; a chat Hermes joins partway gets what was said so far with the first message it sees.
+* Pick a Hermes **profile** (its default when empty) and a **model** (the one Hermes is set up with when empty). Files
+  attached to a message reach Hermes as their places on this computer.
+* Hermes works under its **own settings**: its model, its tools, and when it asks before running a command
+  (`approvals` in `~/.hermes/config.yaml`; a question asked this way blocks a risky command unless that file says
+  otherwise). FBRX never turns its approval prompts off. What Hermes does with FBRX OS's own tools (connected above)
+  goes through FBRX's checks and approvals, as always.
+* Hermes answers **your** chats on this computer. Automations, requests from other computers, the Local API and
+  anything narrowed to answers only (Fabrix on your network) stay with Fabrix's own agent, so FBRX can hold them to
+  its rules. An **offline** chat stays with Fabrix's own agent too: Hermes may use a cloud model and the internet, and
+  an offline chat never does. New chats start offline unless you change that in Settings → Agent; with Hermes chosen,
+  *Agents for the chat* offers **Start new chats online**, and the chat says which agent answers it.
+* The audit log records which agent answered each run, and every hand-over from one agent to the next.
+
 **Second opinion** asks another configured model the same question without tools. Claude Code, when installed, is
 one of the choices: FBRX runs `claude -p` with the question and shows the answer, which is how to ask Claude from
 FBRX without an API key (an Anthropic API key, added in AI models, works too). FBRX cannot type into the Claude

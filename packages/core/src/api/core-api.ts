@@ -2,7 +2,7 @@ import { SETUP_USES } from '../ai/personas';
 import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo } from '@fbrx/shared';
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast } from '@fbrx/shared';
 import { CoreError } from '../errors';
 import type { Kernel } from '../kernel';
 import { validatePassphrase } from '../vault/vault';
@@ -292,6 +292,7 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.explain': (p) => k.agent.explain(z.object({ offline: z.boolean().optional() }).parse(p ?? {})),
     'ai.context': (p) => k.agent.context(z.object({ conversationId: z.string().max(80).optional(), providerId: z.string().max(80).optional(), model: z.string().max(200).optional() }).parse(p)),
     'ai.usage': () => k.aiUsage(),
+    'ai.hermes.status': async () => ({ ...(await k.hermes.status()), allowed: atLeast(k.license.status().tier, 'ultra') }),
     'ai.chat': (p, ctx) => {
       const q = z
         .object({

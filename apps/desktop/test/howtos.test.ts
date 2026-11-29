@@ -12,6 +12,9 @@ describe('FBRX how-tos in the Library', () => {
     expect(ids('basic')).toContain('directory-join-computer');
     expect(ids('basic')).not.toContain('directory-one-account');
     expect(ids('basic')).not.toContain('fabrix-for-phones-setup');
+    // Hermes Agent behind the chat comes with Ultra.
+    expect(ids('ultra')).toContain('hermes-agent-for-the-chat');
+    expect(ids('basic')).not.toContain('hermes-agent-for-the-chat');
     for (const tier of ['essentials', 'basic', 'ultra', 'blackhole'] as const) for (const h of howtosFor(tier)) expect(['essentials', 'basic', 'ultra', 'blackhole'].indexOf(h.edition)).toBeLessThanOrEqual(['essentials', 'basic', 'ultra', 'blackhole'].indexOf(tier));
   });
 

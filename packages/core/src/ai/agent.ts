@@ -2,10 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { arch, hostname, platform } from 'node:os';
 import {
   addressAs,
+  atLeast,
   foldRunActivity,
   formatTokens,
   modelSeesImages,
   newId,
+  type AgentConnection,
   type AgentEvent,
   type AttachmentInfo,
   type ContextReading,
@@ -37,6 +39,7 @@ import type { ConversationStore, StoredMessage } from './conversations';
 import type { ProviderManager } from './provider-manager';
 import type { ProviderImage, ProviderMessage, ProviderTool, ProviderToolCall } from './providers/types';
 import type { AttachmentStore } from './attachments';
+import type { HermesRunResult, HermesStreamEvent } from './hermes-runner';
 import { formatBytes } from '../util/misc';
 import { learnerConcern, learnerPrompt, type LearnerConcern } from './learner';
 import { outOfReachLine } from './out-of-reach';
@@ -89,6 +92,8 @@ export interface RunResult {
   usage: TokenUsage;
   status: 'completed' | 'failed' | 'cancelled';
   error?: string;
+  /** It failed before answering, and the next agent behind the chat carries on (Settings → Agent). */
+  passOn?: boolean;
 }
 
 interface ActiveRun {
@@ -179,6 +184,15 @@ export class AgentRuntime {
       computer?: (cloud: boolean) => { text: string; at: string } | null;
       /** A message on a student computer sounded like a child may be in danger (the text is never passed on). */
       onConcern?: (category: LearnerConcern['category'], conversationId: string) => void;
+      /**
+       * Hermes Agent on this computer, through its command line: an agent behind the chat (Settings → Agent → Agents
+       * for the chat), with its session for each chat kept here to carry on in.
+       */
+      hermes?: {
+        run: (o: { prompt: string; sessionId?: string | null; profile?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: HermesStreamEvent) => void }) => Promise<HermesRunResult>;
+        session: (conversationId: string) => string | null;
+        remember: (conversationId: string, sessionId: string) => void;
+      };
       /** Mesh Assist: hands the task to another computer when this run runs out of steps or its AI fails. */
       assist?: {
         canHandoff: (trigger: 'steps' | 'provider') => boolean;
@@ -221,9 +235,20 @@ export class AgentRuntime {
         return run;
       }
     }
-    // Resolve the provider first so configuration errors surface synchronously to the caller.
-    const resolved = this.d.providers.resolve(p.providerId, p.model);
-    this.checkBudget(resolved.config);
+    // The agents behind this chat, in order (FBRX's own, Hermes Agent). FBRX's own model is resolved first so a
+    // configuration error reaches the caller at once, unless another agent can answer instead.
+    const chain = this.chain(p);
+    let resolved: ReturnType<ProviderManager['resolve']> | null = null;
+    if (chain.some((c) => c.kind === 'fbrx')) {
+      try {
+        resolved = this.d.providers.resolve(p.providerId, p.model);
+        this.checkBudget(resolved.config);
+      } catch (err) {
+        if (!chain.some((c) => c.kind === 'hermes')) throw err;
+        this.d.log.info('FBRX\'s own agent cannot answer now: the next agent behind the chat does', { error: errorMessage(err) });
+      }
+    }
+    const agents = chain.filter((c) => c.kind !== 'fbrx' || resolved);
 
     let conversationId = p.conversationId;
     if (conversationId) {
@@ -238,7 +263,7 @@ export class AgentRuntime {
     const files = attached.length ? this.d.attachments!.bind(attached.map((a) => a.id), conversationId) : [];
     const runId = newId('run');
     const controller = new AbortController();
-    const done = this.execute(runId, conversationId, text, files, resolved, p, controller).finally(() => this.runs.delete(runId));
+    const done = this.runChain(runId, conversationId, text, files, agents, resolved, p, controller).finally(() => this.runs.delete(runId));
     this.runs.set(runId, { runId, conversationId, controller, done });
     return { runId, conversationId, done };
   }
@@ -732,6 +757,125 @@ export class AgentRuntime {
     return out;
   }
 
+  /**
+   * The agents behind this chat, in order (Settings → Agent → Agents for the chat). Hermes Agent answers only for the
+   * person at this computer, in Ultra and up, when nothing narrows the run (it works under its own settings, so FBRX
+   * could not hold it to narrower limits), and only in an online chat: it may use a cloud model, and an offline chat
+   * never goes to the cloud. The model picked in the chat is the one FBRX's own agent uses in its turn.
+   */
+  private chain(p: ChatParams): AgentConnection[] {
+    const settings = this.d.settings.get();
+    const set = settings.ai.agents ?? [{ kind: 'fbrx' }];
+    const offline = p.conversationId && this.d.store.exists(p.conversationId) ? this.d.store.isOffline(p.conversationId) : (p.offline ?? (p.origin === 'user' && settings.ai.newChatsOffline));
+    const hermesOk = !!this.d.hermes && !offline && p.origin === 'user' && !p.limits && !p.instructions && !this.d.learner?.() && atLeast(this.d.license.status().tier, 'ultra');
+    const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
+    return chain.length ? chain : [{ kind: 'fbrx' }];
+  }
+
+  /** Runs the chat with each agent in turn until one answers (or the person stops it). */
+  private async runChain(runId: string, conversationId: string, text: string, files: AttachmentInfo[], agents: AgentConnection[], resolved: ReturnType<ProviderManager['resolve']> | null, p: ChatParams, controller: AbortController): Promise<RunResult> {
+    let last: RunResult | null = null;
+    for (let i = 0; i < agents.length; i++) {
+      const c = agents[i];
+      const final = i === agents.length - 1;
+      last = c.kind === 'hermes' ? await this.executeHermes(runId, conversationId, text, files, c, p, controller, final) : await this.execute(runId, conversationId, text, files, resolved!, p, controller, final);
+      if (!last.passOn || final) return last;
+      const next = agents[i + 1];
+      const name = (x: AgentConnection) => (x.kind === 'hermes' ? 'Hermes Agent' : `${this.d.settings.get().ai.agentName}'s own agent`);
+      this.d.audit.append({ category: 'agent', action: 'run.fallback', actor: p.actor, target: conversationId, outcome: 'info', details: { runId, from: c.kind, to: next.kind, error: (last.error ?? '').slice(0, 500) } });
+      this.emit({ type: 'run.progress', runId, conversationId, step: 0, maxSteps: 0, phase: 'model', detail: `${name(c)} could not answer (${(last.error ?? 'it stopped').slice(0, 160)}): ${name(next)} carries on`, usage: last.usage });
+    }
+    return last!;
+  }
+
+  /**
+   * Hermes Agent answers this message: FBRX runs its command line (in its session for this chat, so it remembers the
+   * chat) and shows what it writes and every tool it runs, as it happens, in the same chat. The answer is kept in the
+   * chat like any other; what Hermes does through FBRX OS's own tools went through FBRX's checks.
+   */
+  private async executeHermes(runId: string, conversationId: string, text: string, files: AttachmentInfo[], c: Extract<AgentConnection, { kind: 'hermes' }>, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
+    const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+    const label = c.model || 'Hermes Agent';
+    this.emit({ type: 'run.started', runId, conversationId, providerId: 'hermes', model: label });
+    // The person's message, once (another agent may have tried it already).
+    const before = this.d.store.messages(conversationId);
+    const lastMsg = before.at(-1);
+    if (!(lastMsg?.role === 'user' && lastMsg.content === text && sameFiles(lastMsg.attachments ?? [], files))) {
+      this.d.store.append(conversationId, { role: 'user', content: text, ...(files.length ? { attachments: files } : {}) });
+    }
+    const sessionId = this.d.hermes!.session(conversationId);
+    // A chat Hermes has not been in yet: what was said so far comes with the message (it keeps its own history after).
+    const earlier = sessionId ? [] : before.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim()).filter((m) => !(m === lastMsg && m.role === 'user' && m.content === text));
+    let transcript = '';
+    for (const m of earlier.slice(-12).reverse()) {
+      const line = `${m.role === 'user' ? 'Person' : 'Assistant'}: ${m.content.replace(/\s+/g, ' ').slice(0, 1200)}\n`;
+      if (transcript.length + line.length > 6000) break;
+      transcript = line + transcript;
+    }
+    const prompt = [
+      transcript && `This chat so far, for context:\n${transcript}`,
+      text,
+      files.length ? `Files attached to this message (on this computer):\n${files.map((f) => `- ${f.name}: ${f.path}`).join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const messageId = newId('msg');
+    const calls: ToolCallRecord[] = [];
+    let step = 0;
+    const progress = (phase: AgentPhase, detail: string) => this.emit({ type: 'run.progress', runId, conversationId, step, maxSteps: 0, phase, detail, usage });
+    progress('model', 'Asking Hermes Agent');
+    const r = await this.d.hermes!.run({
+      prompt,
+      sessionId,
+      profile: c.profile || null,
+      model: c.model || null,
+      cwd: this.d.workspace,
+      signal: controller.signal,
+      onEvent: (e) => {
+        if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
+        else if (e.kind === 'tool') {
+          step++;
+          const call: ToolCallRecord = { id: newId('call'), name: `hermes.${e.name}`, input: e.input, status: 'running' };
+          calls.push(call);
+          this.emit({ type: 'tool.updated', runId, conversationId, messageId, call });
+          progress('tool', describeCall({ title: `Hermes: ${e.name}` }, e.input));
+        } else if (e.kind === 'tool-done') {
+          const call = [...calls].reverse().find((x) => x.name === `hermes.${e.name}` && x.status === 'running');
+          if (call) {
+            Object.assign(call, { status: e.failed ? 'failed' : 'succeeded', output: e.output.slice(0, 4000), ...(e.durationMs !== null ? { durationMs: e.durationMs } : {}), ...(e.failed ? { error: e.output.slice(0, 300) } : {}) });
+            this.emit({ type: 'tool.updated', runId, conversationId, messageId, call });
+          }
+          progress('model', 'Hermes Agent is working');
+        }
+      },
+    });
+    if (r.sessionId) this.d.hermes!.remember(conversationId, r.sessionId);
+    usage.inputTokens = r.tokens.input;
+    usage.outputTokens = r.tokens.output;
+    // Under the answer, the chat says who wrote it: Hermes Agent, and the model it used.
+    const model = `Hermes Agent${r.model ?? c.model ? ` · ${r.model ?? c.model}` : ''}`;
+    for (const call of calls) if (call.status === 'running') Object.assign(call, { status: 'failed', error: r.error ?? 'Stopped' });
+    const cancelled = controller.signal.aborted;
+    // What Hermes wrote is kept, even when it stopped partway.
+    if (r.text || (calls.length && (r.ok || final || cancelled))) {
+      const msg = this.d.store.append(conversationId, { id: messageId, role: 'assistant', content: r.text, providerId: 'hermes', model, ...(calls.length ? { toolCalls: calls } : {}) });
+      const { providerData: _p, ...shown } = msg;
+      this.emit({ type: 'message.completed', runId, conversationId, message: shown });
+    }
+    if (r.ok) {
+      this.emit({ type: 'run.completed', runId, conversationId, steps: step, usage });
+      this.d.audit.append({ category: 'agent', action: 'run.completed', actor: p.actor, target: conversationId, outcome: 'success', details: { runId, origin: p.origin, provider: 'hermes', model, steps: step, toolCalls: calls.length, usage, ...(c.profile ? { profile: c.profile } : {}) } });
+      return { runId, conversationId, answer: r.text, steps: step, usage, status: 'completed' };
+    }
+    const error = r.error ?? 'Hermes Agent did not answer';
+    const passOn = !cancelled && !final && !r.text;
+    if (cancelled) this.emit({ type: 'run.cancelled', runId, conversationId });
+    else if (!passOn) this.emit({ type: 'run.failed', runId, conversationId, error });
+    this.d.audit.append({ category: 'agent', action: cancelled ? 'run.cancelled' : passOn ? 'run.passed-on' : 'run.failed', actor: p.actor, target: conversationId, outcome: cancelled || passOn ? 'info' : 'failure', details: { runId, origin: p.origin, provider: 'hermes', model, steps: step, error: error.slice(0, 500) } });
+    // Hermes wrote part of an answer before it stopped: that stands, and the chat is not answered twice.
+    return { runId, conversationId, answer: r.text, steps: step, usage, status: cancelled ? 'cancelled' : 'failed', error, ...(passOn ? { passOn: true } : {}) };
+  }
+
   private async execute(
     runId: string,
     conversationId: string,
@@ -740,6 +884,7 @@ export class AgentRuntime {
     resolved: ReturnType<ProviderManager['resolve']>,
     p: ChatParams,
     controller: AbortController,
+    final = true,
   ): Promise<RunResult> {
     let { provider, config, model } = resolved;
     const policy = this.d.policy.policy;
@@ -1080,7 +1225,9 @@ export class AgentRuntime {
       for (const u of unanswered) {
         this.d.store.append(conversationId, { role: 'tool', content: `Not executed: ${message}`, toolCallId: u.id, toolName: u.name });
       }
-      if (!cancelled && mayHandOff && isCapacityError(message)) {
+      // Another agent behind the chat carries on (Settings → Agent): the run goes on under it, nothing failed yet.
+      const passOn = !cancelled && !final;
+      if (!cancelled && final && mayHandOff && isCapacityError(message)) {
         // Out of credits, over quota, rate limited or down: another computer's AI may finish the task (Mesh Assist).
         const handed = await this.handoff('provider', { runId, conversationId, text, error: message, signal, progress: (d) => progress('mesh', d), providerId: config.id, model }).catch(() => null);
         if (handed && 'answer' in handed) {
@@ -1090,17 +1237,17 @@ export class AgentRuntime {
         }
       }
       if (cancelled) this.emit({ type: 'run.cancelled', runId, conversationId });
-      else this.emit({ type: 'run.failed', runId, conversationId, error: message });
+      else if (!passOn) this.emit({ type: 'run.failed', runId, conversationId, error: message });
       this.d.log.warn('Agent run ended without completing', { runId, error: message });
       this.d.audit.append({
         category: 'agent',
-        action: cancelled ? 'run.cancelled' : 'run.failed',
+        action: cancelled ? 'run.cancelled' : passOn ? 'run.passed-on' : 'run.failed',
         actor: p.actor,
         target: conversationId,
-        outcome: cancelled ? 'info' : 'failure',
+        outcome: cancelled || passOn ? 'info' : 'failure',
         details: { runId, origin: p.origin, provider: config.id, model, steps, error: message },
       });
-      return { runId, conversationId, answer: finalAnswer, steps, usage, status: cancelled ? 'cancelled' : 'failed', error: message };
+      return { runId, conversationId, answer: finalAnswer, steps, usage, status: cancelled ? 'cancelled' : 'failed', error: message, ...(passOn ? { passOn: true } : {}) };
     } finally {
       // Counted whatever the outcome: a stopped or failed run still read and wrote what it did.
       this.d.usage?.record({ providerId: config.id, model, cloud: !!config.cloud, usage: segment });

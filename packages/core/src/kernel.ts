@@ -135,6 +135,7 @@ import { scriptureTools } from './tools/builtin/scripture-tools';
 import { Scripture } from './scripture/scripture';
 import { AiCoordination } from './aicoord/aicoord';
 import { hermesHome, previewOf, readHermes, secretName } from './aicoord/agent-import';
+import { HermesConnection } from './ai/hermes-runner';
 import { ConversationStore } from './ai/conversations';
 import { AttachmentStore } from './ai/attachments';
 import { OutputFolder } from './docs/output-folder';
@@ -234,6 +235,8 @@ export class Kernel {
 
   readonly db: Db;
   readonly meta: MetaStore;
+  /** Hermes Agent on this computer, as an agent behind the chat (Settings → Agent → Agents for the chat). */
+  readonly hermes = new HermesConnection();
   /** AI use on this computer by month (the AI usage page and the monthly cloud AI budget). */
   readonly usage: UsageLedger;
   readonly settings: SettingsService;
@@ -523,6 +526,12 @@ export class Kernel {
       assist: {
         canHandoff: (trigger) => this.assist.canHandoff(trigger),
         handoff: (h) => this.assist.handoff(h),
+      },
+      // Hermes Agent behind the chat: its session for each chat is kept here, to carry on in.
+      hermes: {
+        run: (o) => this.hermes.run(o),
+        session: (conversationId) => this.meta.get<string>(`hermes.session.${conversationId}`),
+        remember: (conversationId, sessionId) => this.meta.set(`hermes.session.${conversationId}`, sessionId),
       },
     });
     this.learning = new ComputerLearning({
