@@ -151,9 +151,11 @@ describe('Calendar on a computer', () => {
   let feedStatus = 200;
 
   beforeAll(async () => {
+    // A connection per request: a kept-alive one the server closes while idle (a slow test on Windows) can be reused
+    // by the next test's fetch just as it closes ("fetch failed").
     feedServer = createServer((req, res) => {
-      if (feedStatus !== 200) return void res.writeHead(feedStatus).end();
-      res.writeHead(200, { 'content-type': 'text/calendar' }).end(liveFeed());
+      if (feedStatus !== 200) return void res.writeHead(feedStatus, { connection: 'close' }).end();
+      res.writeHead(200, { 'content-type': 'text/calendar', connection: 'close' }).end(liveFeed());
     });
     await new Promise<void>((r) => feedServer.listen(0, '127.0.0.1', () => r()));
     feedUrl = `http://127.0.0.1:${(feedServer.address() as AddressInfo).port}/family.ics`;
