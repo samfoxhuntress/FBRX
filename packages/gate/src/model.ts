@@ -146,6 +146,11 @@ export const GateConfigSchema = z.object({
     /** The local domain: a device named nas is nas.lan. */
     domain: HOSTNAME,
     records: z.array(z.object({ name: HOSTNAME, address: IPV4 })).max(1000),
+    /**
+     * Names the gate answers to with its own address in each network, as it does to its hostname (fabrix: FBRX
+     * Server's Fabrix page at fabrix.lan). Saved configurations from before have none.
+     */
+    aliases: z.array(z.string().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'Use small letters, digits and dashes')).max(16).optional(),
     block: z.object({
       enabled: z.boolean(),
       /** Blocklists (hosts or plain domain lists) fetched now and then. */

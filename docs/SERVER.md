@@ -355,10 +355,50 @@ log, a change of roles that did not finish, the gate and its firewall, and what 
 own question or send it as it is; nothing is sent until you do.
 
 Operators and administrators chat; administrators also delete chats. FBRX Virtual's audit log records who asked and
-how long the question was, never what it said, and of an attached file only its name, type and size.
+how long the question was, never what it said, and of an attached file only its name, type and size. Chats from
+*Fabrix on your network* are their owners' own and do not show here.
 
 If a page of the console ever fails to draw, it says what went wrong, with **Try again** and **Reload**; the rest of
 the console keeps working.
+
+## Fabrix on your network (phones and tablets)
+
+Fabrix has a page of its own on the server, made for a phone or a tablet: everyone in **Directory** who may use Fabrix
+opens it in their browser, signs in with their one account and chats. Nothing to install; on a phone, *Add to Home
+Screen* gives it an icon of its own.
+
+**Turn it on.** On the **Fabrix** page, **On your phone**: switch it on. It answers on port 443, the web's own, so a
+phone opens it with no port in the address (pick another port there if something else on the server has 443; the
+console keeps its own). The panel shows where to open it, with a **QR code** for a phone's camera.
+
+**On a gate.** The gate lets nothing in that it has no rule for. **Let them reach it** adds a firewall rule for each of
+the gate's networks and the name **fabrix** (`fabrix.lan`, in your own domain), to the gate's changes: review them with
+What If and commit, and phones on every network open `https://fabrix.lan`. Nothing comes in from the internet. On a
+server that is not a gate, open it at one of the server's addresses, and your own network's firewall decides who
+reaches it.
+
+**The first time**, a phone warns about the certificate: it is the server's own. Tap through once (on an iPhone: *Show
+Details*, then *visit this website*), or give the server a certificate your devices already trust (`FBRX_V_TLS_CERT`
+and `FBRX_V_TLS_KEY`, under *Settings*).
+
+**Who may use it.** Everyone in Directory with *Fabrix* on, which administrators and operators turn on and off per
+person. Turning it off, turning the account off, removing the person or giving them a new password signs them out on
+every phone at once; administrators also see which devices are signed in, and sign one out, in the same panel.
+
+**What Fabrix does for each person** follows what they may do in the console:
+
+* **Administrators and operators** get Fabrix as the console gives it: it looks things up freely and asks before it
+  changes anything. Administrators answer on the phone, with what exactly it would do (the command it would run)
+  before **Yes, go ahead**; for operators the question waits for an administrator.
+* **Everyone else** gets answers only: help with questions, writing and everyday problems. It uses no tools, changes
+  nothing, never reads what the server's AI remembers, learns nothing from their chats and asks no other computer.
+
+**Each person's chats are their own**: nobody else sees them, on the page or in the console. Attach a picture (the
+phone's camera works) or a file, up to 12 MB, for it to read. When someone leaves the directory, their chats are
+deleted. The audit log records sign-ins, who asked and how long the question was, never what it said.
+
+In a high-availability pair the page is on (or off) on both servers, so it answers after a takeover; the chats stay on
+the server that had them (the server's AI joins the pair in a later release).
 
 ## FBRX Command on the server (the command role)
 
@@ -777,6 +817,9 @@ roles this server announces (the installer writes it). Everything else about the
   writable); see *Mesh & AI* for how the console reaches it.
 * FBRX Command (command role) runs unprivileged and sandboxed the same way, as its own `fbrx-command` account; its
   secrets file is readable by root only, and the console reads its status on a port only this computer reaches.
+* Fabrix on your network signs people in with a cookie only its own page reads (a phone's browser keeps it, scripts
+  cannot), separate from the console's sessions; it refuses requests another website makes a browser send, and checks
+  on every request that the person still may use Fabrix.
 
 ## API
 

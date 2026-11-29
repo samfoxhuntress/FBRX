@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkConfig, diffConfig, linkNames, peerConfig, render, renderDnsmasq, renderIpPlan, renderNetworkd, renderNftables, renderQos, starterConfig, type GateConfig } from '../src/index';
+import { checkConfig, diffConfig, linkNames, netDevice, peerConfig, render, renderDnsmasq, renderIpPlan, renderNetworkd, renderNftables, renderQos, starterConfig, type GateConfig } from '../src/index';
 import { wgKeyPair, wgPublicKey } from '../src/node/keys';
 
 const paths = { varDir: '/var/lib/fbrx-gate', logDir: '/var/log/fbrx-gate', etcDir: '/etc/fbrx-gate' };
@@ -94,6 +94,17 @@ describe('what a configuration turns into', () => {
     expect(d).toContain('log-facility=/var/log/fbrx-gate/dnsmasq.log');
     expect(d).toContain('interface=eno2.30');
     expect(d).not.toContain('interface=eno1');
+  });
+
+  it('answers to the gate’s other names with its own address in each network (FBRX Server’s Fabrix page)', () => {
+    const c = office();
+    expect(renderDnsmasq(c, paths)).not.toContain('interface-name=fabrix.');
+    c.dns.aliases = ['fabrix'];
+    const d = renderDnsmasq(c, paths);
+    for (const n of c.networks) expect(d).toContain(`interface-name=fabrix.lan,${netDevice(n)}/4`);
+    expect(checkConfig(c).errors).toEqual([]);
+    c.dns.aliases = ['Not OK'];
+    expect(checkConfig(c).errors.map((e) => e.message).join(' ')).toMatch(/small letters/);
   });
 
   it('writes systemd-networkd files for the ports and VLANs', () => {

@@ -52,6 +52,9 @@ import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { haRoutes } from './routes/ha';
+import { fabrixWebRoutes } from './routes/fabrix-web';
+import { FabrixWeb } from './fabrix-web/service';
+import { buildFabrixWebServer } from './fabrix-web/routes';
 import { readEnv, roleRoutes } from './routes/roles';
 import { hostBridgeRoutes } from './routes/host-bridge';
 import { commandRoutes, commandRule } from './routes/command';
@@ -198,11 +201,14 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     files: null,
     directory: new DirectoryService({ db, key, defaultName: hostname() }),
     ha,
+    // Made below, once there is a context to give it.
+    fabrixWeb: undefined as unknown as FabrixWeb,
     alerts,
     cliToken: randomBytes(32).toString('base64url'),
     log: app.log,
     tls: tls ? { fingerprint: tls.fingerprint, selfSigned: tls.selfSigned, notAfter: tls.notAfter } : null,
   };
+  ctx.fabrixWeb = new FabrixWeb(ctx, { tls, build: (web) => buildFabrixWebServer(ctx, web, tls) });
 
   try {
     await hv.prepare();
@@ -408,7 +414,14 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
 
   // One account per person: whatever makes or changes an account here (the setup, the console, the command line) is
   // one of the directory's people too, and the console accounts of an older version move in now.
-  ctx.auth.hooks = { changed: () => ctx.directory.syncPeople(), removed: (username) => ctx.directory.retire(username) };
+  ctx.auth.hooks = {
+    changed: () => ctx.directory.syncPeople(),
+    removed: (username) => {
+      ctx.directory.retire(username);
+      // Their chats on the Fabrix page go with them.
+      void ctx.fabrixWeb.sweep();
+    },
+  };
   await ctx.directory.syncPeople();
 
   await app.register(helmet, {
@@ -464,7 +477,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   const setting = (...values: string[]) => ({ name: 'settings', only: { column: 'key', values } });
   commandSource = commandHa?.source() ?? null;
   const sources: CopySource[] = [
-    { name: 'server', label: 'Accounts and alert settings', db, tables: [{ name: 'users' }, { name: 'app_tokens' }, setting('alerts.settings')] },
+    { name: 'server', label: 'Accounts and alert settings', db, tables: [{ name: 'users' }, { name: 'app_tokens' }, setting('alerts.settings', 'fabrixweb.state')] },
     ...(gateStore ? [{ name: 'gate', label: 'FBRX Gate', db: gateStore.db, tables: [{ name: 'gate_candidate' }, { name: 'gate_commits' }, { name: 'gate_meta' }] }] : []),
     ...(domeStore ? [{ name: 'minidome', label: 'MiniDome', db: domeStore.db, tables: [{ name: 'dome_findings' }, { name: 'dome_devices' }, { name: 'dome_meta' }] }] : []),
     ...(ctx.time ? [{ name: 'time', label: 'FBRX Time’s catalog', db, tables: [{ name: 'time_jobs' }, { name: 'time_images' }, setting('time.settings')] }] : []),
@@ -472,7 +485,11 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ...(ctx.files ? [{ name: 'files', label: 'File server settings', db, tables: [setting('files.state')] }] : []),
     ...(commandSource ? [commandSource] : []),
   ];
-  const copy = new HaCopy(sources, (level, msg) => app.log[level](msg), (name) => name === 'gate' && gateRole.prepare());
+  const copy = new HaCopy(sources, (level, msg) => app.log[level](msg), (name) => {
+    if (name === 'gate') gateRole.prepare();
+    // The Fabrix page is on (or off) on the standby too, so it answers after a takeover.
+    if (name === 'server') void ctx.fabrixWeb.apply();
+  });
   if (commandHa) {
     commandHa.onStandby = (ran) => {
       copy.refresh('command');
@@ -499,6 +516,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   await troubleshootRoutes(app, ctx);
   await alertRoutes(app, ctx);
   await haRoutes(app, ctx);
+  await fabrixWebRoutes(app, ctx);
 
   if (config.consoleDir && existsSync(join(config.consoleDir, 'index.html'))) {
     await app.register(fastifyStatic, { root: config.consoleDir, index: 'index.html' });
@@ -527,12 +545,15 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ctx.audit.prune();
   }, 10 * 60_000);
   timer.unref();
+  // Fabrix on your network listens on its own port, when it is on.
+  await ctx.fabrixWeb.start();
 
   return {
     app,
     ctx,
     async close() {
       clearInterval(timer);
+      await ctx.fabrixWeb.close();
       ctx.ha.stop();
       ctx.alerts.stop();
       ctx.time?.stop();

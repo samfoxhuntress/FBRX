@@ -461,3 +461,26 @@
   .ha-path-line { width: 3px; height: 28px; border-top: 0; border-left: 3px solid var(--good); }
   .ha-path.is-down .ha-path-line { border-top: 0; border-left: 3px dashed var(--critical); }
 }
+
+/* Fabrix on your network (the Fabrix page's "On your phone") */
+.vt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.vt-fabrix-web {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.vt-fabrix-web > .vt-stack {
+  flex: 1;
+  min-width: 240px;
+}
+.vt-fabrix-web-qr {
+  border-radius: var(--radius);
+  background: #fff;
+  padding: 6px;
+  image-rendering: pixelated;
+}

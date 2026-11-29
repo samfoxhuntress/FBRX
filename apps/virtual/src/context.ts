@@ -18,6 +18,7 @@ import type { TimeService } from './time/service';
 import type { FilesService } from './files/service';
 import type { DirectoryService } from './directory/service';
 import type { HaService } from './ha/service';
+import type { FabrixWeb } from './fabrix-web/service';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
 
@@ -50,6 +51,8 @@ export interface VirtualContext {
   directory: DirectoryService;
   /** High availability: this server and its partner as one pair (not paired: it serves on its own). */
   ha: HaService;
+  /** Fabrix on your network: the server's Fabrix page for phones and tablets, on a port of its own. */
+  fabrixWeb: FabrixWeb;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */
   cliToken: string;
   log: FastifyBaseLogger;

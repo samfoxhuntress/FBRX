@@ -294,10 +294,21 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.usage': () => k.aiUsage(),
     'ai.chat': (p, ctx) => {
       const q = z
-        .object({ conversationId: z.string().optional(), message: z.string(), providerId: z.string().optional(), model: z.string().optional(), offline: z.boolean().optional(), attachments: z.array(z.string().max(64)).max(ATTACHMENTS_PER_MESSAGE).optional() })
+        .object({
+          conversationId: z.string().optional(),
+          message: z.string(),
+          providerId: z.string().optional(),
+          model: z.string().optional(),
+          offline: z.boolean().optional(),
+          attachments: z.array(z.string().max(64)).max(ATTACHMENTS_PER_MESSAGE).optional(),
+          // Narrower than the policy for this run (they only ever take away): FBRX Server's Fabrix page gives people
+          // who do not run the server answers only.
+          limits: z.object({ tools: z.enum(['none', 'read', 'all']).optional(), assist: z.boolean().optional(), memory: z.boolean().optional() }).strict().optional(),
+        })
         .parse(p);
       const { runId, conversationId } = k.agent.start({ ...q, origin: ctx.origin, actor: ctx.actor });
-      return { runId, conversationId };
+      // Said back, so a caller that needs them knows this version applied them.
+      return { runId, conversationId, limits: q.limits ?? null };
     },
     'ai.attachments.add': (p) => {
       // Base64 of the largest file allowed, plus a little room.

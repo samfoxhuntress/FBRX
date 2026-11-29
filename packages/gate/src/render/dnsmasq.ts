@@ -41,8 +41,8 @@ export function renderDnsmasq(c: GateConfig, paths: GatePaths, ha?: GateHa | nul
     }
     for (const r of n.dhcp.reservations) L.push(`dhcp-host=${r.mac.toLowerCase()},${r.address}${r.name ? `,${r.name}` : ''}`);
   }
-  // The gate answers to its own name in each network.
-  for (const n of c.networks) L.push(`interface-name=${c.hostname}.${c.dns.domain},${dev(n)}/4`);
+  // The gate answers to its own name in each network, and to the other names it has (FBRX Server's Fabrix page).
+  for (const name of [c.hostname, ...(c.dns.aliases ?? [])]) for (const n of c.networks) L.push(`interface-name=${name}.${c.dns.domain},${dev(n)}/4`);
   for (const r of c.dns.records) {
     const name = r.name.includes('.') ? r.name : `${r.name},${r.name}.${c.dns.domain}`;
     L.push(`host-record=${name},${r.address}`);

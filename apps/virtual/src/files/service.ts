@@ -420,7 +420,7 @@ export class FilesService {
     if (!add.length) return { added: 0 };
     c.firewall.rules.push(...add);
     const check = g.engine.setCandidate(c, by);
-    if (!check.ok && check.errors.length) throw badRequest(check.errors.join('; '));
+    if (!check.ok && check.errors.length) throw badRequest(check.errors.map((e) => e.message).join('; '));
     return { added: add.length };
   }
 

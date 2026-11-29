@@ -83,6 +83,20 @@ function Dns({ config }: { config: GateConfig }) {
           </fieldset>
         </Card>
       </Grid>
+      {(dns.aliases ?? []).length > 0 && (
+        <Card title="The gate's other names" subtitle="It answers to these with its own address in each network, as it does to its name (FBRX Server's Fabrix page is fabrix).">
+          <div className="fx-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {(dns.aliases ?? []).map((a) => (
+              <span key={a} className="fx-row" style={{ gap: 4 }}>
+                <span className="mono">
+                  {a}.{dns.domain || 'lan'}
+                </span>
+                {admin && <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${a}`} onClick={() => setDns({ ...dns, aliases: (dns.aliases ?? []).filter((x) => x !== a) })} />}
+              </span>
+            ))}
+          </div>
+        </Card>
+      )}
       <Card title="Your devices by name" subtitle={`Devices that ask for an address are known by their own name already${sample ? ` (laptop.${config.dns.domain})` : ''}. Add others here.`} flush>
         <Table
           rows={draft.records}

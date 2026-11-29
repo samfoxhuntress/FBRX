@@ -69,6 +69,11 @@ export interface ChatParams {
     /** false: never ask other computers for help (and hide the mesh tools). */
     assist?: boolean;
     /**
+     * false: what the agent remembers stays out of this run, and nothing said in it is learned (someone who does not
+     * run this computer, on FBRX Server's Fabrix page).
+     */
+    memory?: boolean;
+    /**
      * Nobody is there to answer (an automation): only the tools the policy allows without asking, and in an offline
      * chat none that reach the internet (going online would need a yes).
      */
@@ -762,13 +767,14 @@ export class AgentRuntime {
     if (!again) this.d.store.append(conversationId, { role: 'user', content: text, ...(files.length ? { attachments: files } : {}) });
     let sees = modelSeesImages(config.type, model);
     // Memory: what the person just said may hold a lasting fact; what is remembered goes into this run's instructions
-    // (with a cloud AI, only general facts, never private ones).
+    // (with a cloud AI, only general facts, never private ones). A run with memory off neither reads nor teaches it.
+    const remembers = p.limits?.memory !== false;
     try {
-      this.d.memory?.learn(text);
+      if (remembers) this.d.memory?.learn(text);
     } catch (err) {
       this.d.log.debug('Memory could not learn from the message', { error: (err as Error).message });
     }
-    let memory = this.d.memory?.context({ conversationId, text, cloud: config.cloud }) ?? null;
+    let memory = remembers ? (this.d.memory?.context({ conversationId, text, cloud: config.cloud }) ?? null) : null;
     // The skills that fit go with the message, and the tools their steps name join a small model's short list.
     const skills = this.d.learner?.() ? null : (this.d.skills?.context(text) ?? null);
     const kit = this.d.learner?.() ? null : (this.d.toolkit?.context(text) ?? null);
@@ -808,7 +814,7 @@ export class AgentRuntime {
       ({ provider, config, model } = next);
       tried.add(`${config.id}|${model}`);
       sees = modelSeesImages(config.type, model);
-      memory = this.d.memory?.context({ conversationId, text, cloud: config.cloud }) ?? null;
+      memory = remembers ? (this.d.memory?.context({ conversationId, text, cloud: config.cloud }) ?? null) : null;
       focused = agentFit(config, provider).tools === 'focused';
       asked = askedOf();
       windowTokens = tokensFor(provider.historyBudgetChars);

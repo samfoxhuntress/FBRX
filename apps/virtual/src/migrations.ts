@@ -127,4 +127,30 @@ export const VIRTUAL_MIGRATIONS: Migration[] = [
       ALTER TABLE users ADD COLUMN old_username TEXT;
     `,
   },
+  {
+    version: 6,
+    name: 'Fabrix on your network',
+    // The Fabrix page's own sign-ins (phones and tablets; not the console's), each tied to the password it was made
+    // with, and whose chat each of its chats is (the core keeps the chats themselves; a person's chats are deleted
+    // there after they leave, so the row outlives them until then).
+    up: `
+      CREATE TABLE fabrix_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        password_mark TEXT NOT NULL,
+        device TEXT NOT NULL,
+        ip TEXT,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX fabrix_sessions_user ON fabrix_sessions(user_id);
+      CREATE TABLE fabrix_chats (
+        conversation_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX fabrix_chats_user ON fabrix_chats(user_id);
+    `,
+  },
 ];

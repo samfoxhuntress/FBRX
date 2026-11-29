@@ -27,6 +27,7 @@ import {
 import { coreCall, useCore, type CoreState } from '../core';
 import { takeAiDraft } from '../ask-ai';
 import { useApp, usePoll, useRoute } from '../state';
+import { FabrixWebPanel } from './fabrix-web';
 
 const TOOL_STATUS: Record<ToolCallRecord['status'], { tone: StatusTone; word: string }> = {
   pending: { tone: 'neutral', word: 'about to run' },
@@ -278,9 +279,18 @@ export function FabrixPage({ id }: { id?: string }) {
   const chats = useCore<ConversationSummary[]>(ready && app.can('operator') ? 'ai.conversations.list' : null, 5000);
   const { run } = useAction();
   const { confirm, dialog } = useConfirm();
+  const [phones, setPhones] = useState(false);
   const open = id ?? null;
   return (
-    <Page title={name} description={`This server's own AI. Ask it about the server and its virtual machines, or hand it a job; it follows this server's policy.`}>
+    <Page
+      title={name}
+      description={`This server's own AI. Ask it about the server and its virtual machines, or hand it a job; it follows this server's policy.`}
+      actions={
+        <Button icon="phone" onClick={() => setPhones(true)}>
+          On your phone
+        </Button>
+      }
+    >
       {!core.data ? (
         <Empty title="Loading…" />
       ) : !core.data.installed ? (
@@ -340,6 +350,7 @@ export function FabrixPage({ id }: { id?: string }) {
         </>
       )}
       {dialog}
+      {phones && <FabrixWebPanel name={name} onClose={() => setPhones(false)} />}
     </Page>
   );
 }

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ASSIST_MODES, ASSIST_PRIORITIES, ASSIST_TOOLS, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, isCidr, MESH_TRAFFIC_CLASSES, type ApprovalRequest, type MeshNetworkStatus, type MeshTrafficClass, type EffectiveSettings, type MeshStatus, type SecretMeta, type SystemStatus, type VirtualRole } from '@fbrx/shared';
+import { ASSIST_MODES, ASSIST_PRIORITIES, ASSIST_TOOLS, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, isCidr, MESH_TRAFFIC_CLASSES, type ApprovalRequest, type ConversationSummary, type MeshNetworkStatus, type MeshTrafficClass, type EffectiveSettings, type MeshStatus, type SecretMeta, type SystemStatus, type VirtualRole } from '@fbrx/shared';
 import { allows } from '../auth';
 import { audited, need, type VirtualContext } from '../context';
 import { badRequest, forbidden } from '../errors';
@@ -282,8 +282,15 @@ export async function coreRoutes(app: FastifyInstance, ctx: VirtualContext) {
     need(req, rule.role);
     const run: Runner = (m, p) => ctx.core.call(m, p ?? {}, actor(req));
     const args = rule.params ? await rule.params(params ?? {}, run, user.role) : {};
+    // A chat started on the Fabrix page is that person's own: the console neither lists nor opens it.
+    const chat = (args as { id?: unknown; conversationId?: unknown }).conversationId ?? (method.startsWith('ai.conversations.') ? (args as { id?: unknown }).id : undefined);
+    if (typeof chat === 'string' && ctx.fabrixWeb.isPageChat(chat)) throw forbidden('That chat is someone’s own, on the Fabrix page');
     const call = async () => {
       const out = await ctx.core.call(method, args, actor(req), method === 'mesh.pair' ? 90_000 : 60_000);
+      if (method === 'ai.conversations.list') {
+        const page = ctx.fabrixWeb.pageChats();
+        return (out as ConversationSummary[]).filter((c) => !page.has(c.id));
+      }
       return rule.result ? rule.result(out, user.role) : out;
     };
     const result = READS.has(method) ? await call() : await audited(ctx, req, `core.${method}`, target(method, args as Record<string, unknown>), call, details(method, args as Record<string, unknown>));
