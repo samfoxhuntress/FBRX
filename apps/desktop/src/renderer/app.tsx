@@ -633,6 +633,8 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     if (DIGGER) {
       if (route === 'settings') return <SettingsPage onRerunSetup={() => setForceOnboarding(true)} />;
       if (route === 'agent' && diggerAi) return <AgentPage agentName={agentName} />;
+      // Its menu has the Terminal (the command line, FBRX/1, the code lab): it opened the Network Center instead.
+      if (route === 'terminal') return s.lab.terminal ? <TerminalPage easterEggs={fun} paid /> : <TerminalOff />;
       return <NetworkPage advanced everything={blackhole} />;
     }
     // FBRX View (with Endpoint Ultra): its connections and sessions, its settings, and the chat while FBRX Endpoint's
