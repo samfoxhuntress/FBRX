@@ -275,6 +275,36 @@ describe('an FBRX Server pair', () => {
     expect((await A.call('GET', '/v1/availability?month=2999-01')).status).toBe(400);
   });
 
+  it('waits for a switchover’s roles to stop (machines shutting down) before the other server serves', async () => {
+    // After the drill B serves. Its roles take a while to stop this time; A must not start by itself meanwhile.
+    await waitFor('B active', () => st(B) === 'active' && st(A) === 'standby', 8000);
+    const roles = (B.s.ctx.ha as unknown as { o: { roles: { deactivate: (r: string, o?: object) => Promise<unknown[]> } } }).o.roles;
+    const was = roles.deactivate;
+    let stoppedAt = 0;
+    roles.deactivate = async (r, o) => {
+      await sleep(2500);
+      stoppedAt = Date.now();
+      return was(r, o);
+    };
+    let aActiveAt = 0;
+    const t = setInterval(() => {
+      if (!aActiveAt && st(A) === 'active') aActiveAt = Date.now();
+    }, 5);
+    try {
+      const stop = watchBoth();
+      const sw = await B.call('POST', '/v1/ha/switchover');
+      expect(sw.body?.error?.message ?? 'ok').toBe('ok');
+      expect(stop()).toBe(0);
+      expect(stoppedAt).toBeGreaterThan(0);
+      // Not active by itself while B's roles stopped (seen by then if it had been); active once B handed over.
+      expect(aActiveAt === 0 || aActiveAt >= stoppedAt).toBe(true);
+      expect([st(A), st(B)]).toEqual(['active', 'standby']);
+    } finally {
+      clearInterval(t);
+      roles.deactivate = was;
+    }
+  }, 20_000);
+
   it('ends the pair on either side, and the third vote key can be removed', async () => {
     expect((await A.call('DELETE', '/v1/ha')).status).toBe(200);
     await waitFor('both single', () => st(A) === 'single' && st(B) === 'single');

@@ -79,6 +79,8 @@ const WITNESS_ALERT_MS = 30_000;
 const BEHIND_ALERT_MS = 60_000;
 /** Before switching over, how long to wait for the standby to catch up. */
 const CATCH_UP_MS = 10_000;
+/** How long the standby waits for a switchover's roles to stop before it may start by itself. */
+const HOLD_MS = 10 * 60_000;
 
 interface Partner {
   nodeId: string;
@@ -207,7 +209,7 @@ const JoinSchema = z.object({
   key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
 
-const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability']) }).passthrough();
+const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability', 'hold']) }).passthrough();
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -233,6 +235,11 @@ export class HaService {
   private busy = false;
   private renewing = false;
   private switchingUntil = 0;
+  /**
+   * The partner is handing the work over (its machines shutting down, their last state on its way): neither serving
+   * meanwhile is expected, and does not make this server start by itself. Silence still does.
+   */
+  private holdUntil = 0;
   private nextTry = 0;
   private partnerStandbySince: number | null = null;
   /** Since when both have been the standby (nobody serving). */
@@ -791,7 +798,7 @@ export class HaService {
         const none = this.noneServingSince === null ? 0 : now - this.noneServingSince;
         if (!hears) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${p.partner.link ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
         else if (b?.st === 'stopped') await this.tryActive('takeover', `${p.partner.name} stopped serving`);
-        else if (none > (p.preference === 'primary' ? 2 : 4) * this.takeoverMs) await this.tryActive('start', 'Neither server was serving');
+        else if (none > (p.preference === 'primary' ? 2 : 4) * this.takeoverMs && now >= this.holdUntil) await this.tryActive('start', 'Neither server was serving');
         break;
       }
       case 'active': {
@@ -1093,6 +1100,8 @@ export class HaService {
     const at = (text: string) => steps.push({ at: iso(), text });
     try {
       at(kind === 'handback' ? `${by} handed the work back to ${p.partner.name}` : `${by} switched over to ${p.partner.name}`);
+      // The partner waits for it: stopping the roles can take a while (virtual machines shutting down).
+      await this.peer('hold', { ms: HOLD_MS }, 5_000).catch(() => undefined);
       // The last changes go first; from now on nothing changes here.
       this.setState('standby');
       await this.ship(true);
@@ -1103,7 +1112,7 @@ export class HaService {
         at(`${this.o.name} gave up the third vote's lease`);
       }
       try {
-        const r = await this.peer<{ steps: HaStep[] }>('take', { kind, steps }, 30_000);
+        const r = await this.peer<{ steps: HaStep[] }>('take', { kind, steps: steps.slice(-1000).map((x) => ({ at: x.at, text: x.text.slice(0, 300) })) }, 30_000);
         steps.splice(0, steps.length, ...r.steps);
       } catch (e) {
         // It did not take over: this server serves again.
@@ -1175,8 +1184,14 @@ export class HaService {
         const { batches } = z.object({ batches: z.array(z.object({ name: z.string().max(40) }).passthrough()).max(20) }).parse(m);
         return { acks: this.o.copy?.receive(batches as unknown as CopyBatch[]) ?? [] };
       }
+      case 'hold': {
+        const { ms } = z.object({ ms: z.number().int().min(0).max(HOLD_MS) }).parse(m);
+        this.holdUntil = mono() + ms;
+        return { ok: true };
+      }
       case 'take': {
-        const { kind, steps } = z.object({ kind: z.enum(['switchover', 'handback']), steps: z.array(z.object({ at: z.string(), text: z.string().max(300) })).max(50) }).parse(m);
+        const { kind, steps } = z.object({ kind: z.enum(['switchover', 'handback']), steps: z.array(z.object({ at: z.string(), text: z.string().max(300) })).max(1000) }).parse(m);
+        this.holdUntil = 0;
         // Already serving (it saw nobody was): the same outcome.
         if (this.state === 'active') return { steps: [...steps, { at: iso(), text: `${this.o.name} is serving` }] };
         if (this.state !== 'standby') throw conflict(`${this.o.name} is not the standby`);
