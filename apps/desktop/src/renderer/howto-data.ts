@@ -440,6 +440,76 @@ export const HOWTOS: Howto[] = [
     ]
   },
   {
+    "id": "availability-report",
+    "title": "See how available your FBRX Server was this month",
+    "summary": "Each role's uptime, its outages with why, every incident, and every takeover and switchover, month by month.",
+    "product": "FBRX Server",
+    "audience": "administrators",
+    "edition": "blackhole",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "FBRX Server keeps a record of each of its roles: when it was up, when it was down and why. The **Availability** page\nturns it into a monthly report. With two servers as a high-availability pair, both count as one: a role is up while\neither server serves it."
+      },
+      {
+        "k": "h",
+        "text": "Open the report"
+      },
+      {
+        "k": "md",
+        "text": "1. In the server's console, open **Availability** (Server section).\n2. The current month shows, up to now. Pick another month at the top right."
+      },
+      {
+        "k": "md",
+        "text": "The tiles at the top give the month at a glance: the role with the lowest uptime, how many outages there were (and the\nlongest), how many incidents, and how many takeovers and switchovers."
+      },
+      {
+        "k": "img",
+        "src": "availability-tiles.png",
+        "alt": "The month at a glance"
+      },
+      {
+        "k": "h",
+        "text": "Read each role's month"
+      },
+      {
+        "k": "md",
+        "text": "Each role has a bar for the month: green while it was up, red while it was down, gray while nothing was recorded (or\nthis server was the standby). A short outage is still drawn wide enough to see. Point at a red mark for when it was,\nhow long it lasted and why."
+      },
+      {
+        "k": "img",
+        "src": "availability-roles.png",
+        "alt": "Each role's month, with an outage explained"
+      },
+      {
+        "k": "md",
+        "text": "A role counts as down while its server is not running (a restart or a power cut), while a critical alert about it is\nopen, and in the gap a takeover leaves: from the moment the active server fell silent until the standby serves."
+      },
+      {
+        "k": "h",
+        "text": "Look into what happened"
+      },
+      {
+        "k": "md",
+        "text": "1. **Outages** lists each time a role was down, with how long and why.\n2. **Incidents** lists the warnings and critical alerts of the month, and how long each lasted.\n3. **Takeovers and switchovers** lists each one; click it to see what happened, step by step."
+      },
+      {
+        "k": "img",
+        "src": "availability-outages.png",
+        "alt": "Each outage, with why"
+      },
+      {
+        "k": "img",
+        "src": "availability-events.png",
+        "alt": "The takeovers and switchovers of the month"
+      },
+      {
+        "k": "note",
+        "text": "**Good to know:** each server keeps its record for a year. If the other server of the pair does not answer, the page\nsays so and shows this server's half only."
+      }
+    ]
+  },
+  {
     "id": "fabrix-for-phones-setup",
     "title": "Turn on Fabrix for your organization's phones",
     "summary": "Give everyone in your directory Fabrix on their phones and tablets, from your FBRX Server.",

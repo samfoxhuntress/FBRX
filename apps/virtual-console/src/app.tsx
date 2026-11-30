@@ -10,6 +10,7 @@ import { StoragePage } from './pages/storage';
 import { NetworksPage } from './pages/networks';
 import { HardwarePage } from './pages/hardware';
 import { AlertsPage } from './pages/alerts';
+import { AvailabilityPage } from './pages/availability';
 import { ServerPage } from './pages/server';
 import { AccessPage } from './pages/access';
 import { MeshAiPage } from './pages/mesh-ai';
@@ -129,6 +130,7 @@ function Console() {
     // Everyone's one account: always here.
     { id: 'directory', label: 'Directory', icon: 'users', section: 'Server' },
     { id: 'alerts', label: 'Alerts', icon: 'bell', section: 'Server' },
+    { id: 'availability', label: 'Availability', icon: 'activity', section: 'Server' },
     { id: 'hardware', label: 'Hardware map', icon: 'cpu', section: 'Server' },
     { id: 'server', label: 'Server & BIOS', icon: 'server', section: 'Server' },
     ...(app.has('ai') ? ([{ id: 'fabrix', label: 'Fabrix', icon: 'agent', section: 'Server' }] satisfies NavItem[]) : []),
@@ -171,6 +173,8 @@ function Console() {
         return <HardwarePage />;
       case 'alerts':
         return <AlertsPage />;
+      case 'availability':
+        return <AvailabilityPage />;
       case 'server':
         return <ServerPage tab={route.id} />;
       case 'fabrix':

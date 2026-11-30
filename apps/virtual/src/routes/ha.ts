@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HaSettingsSchema } from '@fbrx/shared';
+import { HaSettingsSchema, monthOf, type AvailabilityReport } from '@fbrx/shared';
 import { HA_SIGNED_TYPE, HA_WITNESS_SIGNATURE, HaWitnessError, peerCertificate } from '@fbrx/shared/node';
 import { audited, need, type VirtualContext } from '../context';
 import { VirtualError, badRequest } from '../errors';
+import { AvailabilityPartSchema, availabilityReport, reportPeriod, type AvailabilityPart } from '../availability';
 
 /**
  * High availability: the pair (pairing, its settings and third vote, switching over and handing back), and this
@@ -19,6 +20,25 @@ export async function haRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.get('/v1/ha', async (req) => {
     need(req, 'viewer');
     return ctx.ha.status();
+  });
+
+  /** The availability report for a month (2026-11; this month when none is given), both servers' when paired. */
+  app.get('/v1/availability', async (req): Promise<AvailabilityReport> => {
+    need(req, 'viewer');
+    const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(req.query);
+    const now = Date.now();
+    const m = month ?? monthOf(new Date(now));
+    if (!reportPeriod(m, now)) throw badRequest(`${m} has not begun`);
+    const parts: AvailabilityPart[] = [ctx.availability.part(m)];
+    let missing: string | null = null;
+    if (ctx.ha.pairNet()) {
+      try {
+        parts.push(AvailabilityPartSchema.parse(await ctx.ha.partnerAvailability(m)) as AvailabilityPart);
+      } catch (e) {
+        missing = `${ctx.ha.partnerName() ?? 'The other server'} did not send its half (${(e as Error).message}): this is ${ctx.ha.serverName()}'s alone.`;
+      }
+    }
+    return availabilityReport(m, now, parts, missing);
   });
 
   // ---------------------------------------------------------------------------------------------- pairing

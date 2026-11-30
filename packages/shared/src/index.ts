@@ -39,6 +39,7 @@ export * from './directory';
 export * from './remote';
 export * from './personality';
 export * from './ha';
+export * from './availability';
 export * from './fabrix-web';
 export * from './virtual';
 export * from './mesh-assist';

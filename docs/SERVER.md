@@ -674,6 +674,21 @@ work back to the primary by itself*. **End the pair** (on either server) leaves 
 keeps serving; the standby keeps its copy but serves nothing new until it restarts, so if both have the gate role,
 change the standby's gate addresses first.
 
+## Availability
+
+The **Availability** page (Server section) reports a month at a time: each role's uptime, its outages, every incident,
+and every takeover and switchover. Pick the month at the top; the current one runs up to now. Each server keeps its
+record for a year.
+
+* **A role is down** while its server is not running (a restart, a power cut), while a critical alert about it is open,
+  and in the gap a takeover leaves (from the moment the active server fell silent until the standby serves). Time on
+  standby, and time before the role was on the server, count neither way.
+* **In a pair** the report puts both servers' records together, so a role counts as up while either server serves it:
+  a takeover costs only its gap. When the other server does not answer, the page says so and shows this server's half.
+* **The bars** show each role's month: green up, red down (always wide enough to see; point at one for when, how long
+  and why), gray not recorded or on standby. Below them: each outage with why, the incidents (warnings and critical
+  alerts, with how long each lasted), and the takeovers and switchovers (click one for what happened, step by step).
+
 ## The hardware map
 
 *Hardware map* draws the server as it is wired: the processor sockets (NUMA nodes) with their cores on top, and the

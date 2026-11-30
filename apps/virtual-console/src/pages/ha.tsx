@@ -520,7 +520,7 @@ function ThirdVoteDialog({ onClose, reload }: { onClose: () => void; reload: () 
 
 // -------------------------------------------------------------------------------------------- history
 
-const KIND_WORDS: Record<HaEvent['kind'], string> = {
+export const KIND_WORDS: Record<HaEvent['kind'], string> = {
   paired: 'Paired',
   unpaired: 'Pair ended',
   takeover: 'Takeover',
@@ -533,7 +533,7 @@ const KIND_WORDS: Record<HaEvent['kind'], string> = {
   'both-active': 'Both served',
   'third-vote': 'Third vote',
 };
-const KIND_TONE: Partial<Record<HaEvent['kind'], 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
+export const KIND_TONE: Partial<Record<HaEvent['kind'], 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
 
 function History({ events }: { events: HaEvent[] }) {
   const [open, setOpen] = useState<HaEvent | null>(null);

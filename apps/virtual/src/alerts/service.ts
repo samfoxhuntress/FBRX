@@ -274,6 +274,11 @@ export class ServerAlerts {
     };
   }
 
+  /** The alerts that were open at some time in [from, to) (the availability report's incidents). */
+  between(from: Date, to: Date): FbrxAlert[] {
+    return this.o.db.all<Row>('SELECT * FROM server_alerts WHERE started_at < ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at', to.toISOString(), from.toISOString()).map((r) => this.v1(r));
+  }
+
   // ------------------------------------------------------------------------------------------ delivery
 
   private channelsFor(severity: Severity): ServerAlertChannel[] {

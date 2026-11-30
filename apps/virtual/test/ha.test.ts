@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { HaStatus, ServerAlertsList } from '@fbrx/shared';
+import type { AvailabilityReport, HaStatus, ServerAlertsList } from '@fbrx/shared';
 import { HaWitness, signHaRequest, type StoredLease } from '@fbrx/shared/node';
 import { loadConfig } from '../src/config';
 import { buildServer, type BuiltVirtual } from '../src/server';
@@ -255,6 +255,24 @@ describe('an FBRX Server pair', () => {
     expect([st(A), st(B)]).toEqual(['standby', 'active']);
     expect(stop()).toBe(0);
     expect((await alerts(B)).recent.some((r) => r.alert.rule === 'ha_switchover')).toBe(true);
+  });
+
+  it('reports the month: both servers’ halves, the switchovers, and the gap a takeover left', async () => {
+    const r = await A.call('GET', '/v1/availability');
+    expect(r.status).toBe(200);
+    const rep = r.body as AvailabilityReport;
+    expect(rep.partnerMissing).toBe(null);
+    expect(rep.servers).toHaveLength(2);
+    expect(rep.events.map((e) => e.kind)).toEqual(expect.arrayContaining(['takeover', 'switchover', 'handback']));
+    const dir = rep.roles.find((x) => x.role === 'directory')!;
+    expect(dir).toMatchObject({ label: 'FBRX directory' });
+    expect(dir.uptimePct).toBeGreaterThan(50);
+    // B noted the gap of its takeover (here A kept serving too, so the pair as a whole lost nothing).
+    const gap = B.s.ctx.availability.log.spans('b', new Date(Date.now() - 3600_000), new Date()).find((x) => x.state === 'down' && /fell silent/.test(x.why ?? ''));
+    expect(gap).toBeTruthy();
+    expect(Date.parse(gap!.to) - Date.parse(gap!.from)).toBeGreaterThan(300);
+    expect(Date.parse(gap!.to) - Date.parse(gap!.from)).toBeLessThan(5000);
+    expect((await A.call('GET', '/v1/availability?month=2999-01')).status).toBe(400);
   });
 
   it('ends the pair on either side, and the third vote key can be removed', async () => {

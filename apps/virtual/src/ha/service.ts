@@ -181,6 +181,10 @@ export interface HaServiceOptions {
   addressStatus?: (address: string) => HaStatus['address'];
   /** The pair's address changed, or the pair began or ended: it goes on or off this server. */
   onAddressChange?: () => void;
+  /** This server's half of the availability report for a month (the partner asks for it). */
+  availability?: (month: string) => unknown;
+  /** This server took over: nothing served from when the partner fell silent until now. */
+  onTakeover?: (silentSince: string, partner: string) => void;
   /** This server's own addresses for the gate changed (the gate applies again). */
   onGateChange?: () => void;
 }
@@ -202,7 +206,7 @@ const JoinSchema = z.object({
   key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
 
-const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream']) }).passthrough();
+const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability']) }).passthrough();
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -342,6 +346,17 @@ export class HaService {
     return this.o.db.all<{ id: number; at: string; kind: HaEventKind; text: string; steps: string }>('SELECT * FROM ha_events ORDER BY id DESC LIMIT ?', limit).map((e) => ({ ...e, steps: JSON.parse(e.steps) as HaStep[] }));
   }
 
+  /** What happened to the pair in [from, to), in order (the availability report). */
+  eventsBetween(from: Date, to: Date): HaEvent[] {
+    return this.o.db.all<{ id: number; at: string; kind: HaEventKind; text: string; steps: string }>('SELECT * FROM ha_events WHERE at >= ? AND at < ? ORDER BY id', from.toISOString(), to.toISOString()).map((e) => ({ ...e, steps: JSON.parse(e.steps) as HaStep[] }));
+  }
+
+  /** The partner's availability log and incidents for a month (its half of the report). */
+  partnerAvailability(month: string): Promise<unknown> {
+    if (!this.pair) return Promise.reject(new Error('Not paired'));
+    return this.peer('availability', { month }, 10_000);
+  }
+
   // ------------------------------------------------------------------------------------------- what it is
 
   /** Whether this server may change what the pair keeps: not paired, or the active one. */
@@ -362,6 +377,11 @@ export class HaService {
     const p = this.pair;
     if (!p) return null;
     return { pairId: p.pairId, partnerIp: p.partner.network.split(':')[0]!, partnerLink: p.partner.link?.split(':')[0] ?? null, myLink: p.settings.linkAddress };
+  }
+
+  /** This server's name, as the pair knows it. */
+  serverName(): string {
+    return this.o.name;
   }
 
   /** The pair's address (with its size), on whichever server serves; null: not paired, or none set. */
@@ -868,6 +888,8 @@ export class HaService {
       this.filesSent.clear();
       this.setState('active');
       steps.push(...(await this.o.roles.activate(reason).catch((e) => [{ at: iso(), text: `A role did not start: ${(e as Error).message}` }])));
+      // The gap a takeover leaves, for the availability report: from the partner's last word until serving here.
+      if (kind === 'takeover' && Number.isFinite(this.heard.at)) this.o.onTakeover?.(new Date(Date.now() - (mono() - this.heard.at)).toISOString(), p.partner.name);
       at(`${this.o.name} is serving`);
       this.aloneRaised = false;
       if (was === 'stopped') void this.o.alerts.clear('ha_stopped', undefined, { detail: `${this.o.name} reaches the third vote again and serves.`, steps }).catch(() => undefined);
@@ -1133,6 +1155,11 @@ export class HaService {
         }
         renameSync(tmp, f.path);
         return { ok: true };
+      }
+      case 'availability': {
+        const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }).parse(m);
+        if (!this.o.availability) throw notFound(`${this.o.name} keeps no availability log`);
+        return this.o.availability(month);
       }
       case 'stream': {
         if (this.state === 'active') throw conflict(`${this.o.name} is the active server: it does not take a copy`);

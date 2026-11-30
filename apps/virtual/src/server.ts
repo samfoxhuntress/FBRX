@@ -53,6 +53,7 @@ import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
 import { PairAddress, pairMac } from './ha/address';
+import { AvailabilityLog, availabilityPart, type AvailabilityPart } from './availability';
 import { haRoutes } from './routes/ha';
 import { fabrixWebRoutes } from './routes/fabrix-web';
 import { FabrixWeb } from './fabrix-web/service';
@@ -154,6 +155,20 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     status: (): ReturnType<NonNullable<ConstructorParameters<typeof HaService>[0]['gateStatus']>> => null,
     prepare: (): void => undefined,
   };
+  // Each role's state as it changes, for the availability report: standby while the pair's other server serves, down
+  // while a critical alert about it is open (and while this server is not running, noted when it starts again).
+  const availability = new AvailabilityLog({
+    db,
+    roles: () => [...new Set([...config.roles, 'directory'])],
+    probe: (role) => {
+      if (ha.pairNet() && !ha.serving()) return { state: 'standby' };
+      const open = alerts.list().open.find((r) => r.alert.severity === 'critical' && r.alert.source.role === role);
+      return open ? { state: 'down', why: open.alert.title } : { state: 'up' };
+    },
+    log: (level, msg) => app.log[level](msg),
+  });
+  const availabilityHalf = (month: string): AvailabilityPart =>
+    availabilityPart({ server: ha.serverName(), log: availability, alerts: (from, to) => alerts.between(from, to), events: (from, to) => ha.eventsBetween(from, to), month, now: Date.now() });
   // The pair's address: on the server that serves, where computers reach the shares (and Command) whichever it is.
   const pairAddress = new PairAddress({ run: config.ha.address === 'linux' ? runCommand : null, log: (level, msg) => app.log[level](msg) });
   // Addresses it must not be: the partner's, and the gate's gateway addresses (they move with the pair already).
@@ -189,8 +204,16 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {
-      activate: async (reason) => [...(await gateRole.activate(reason)), ...(await addressRole(true)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))],
-      deactivate: async (reason) => [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await addressRole(false)), ...(await gateRole.deactivate(reason))],
+      activate: async (reason) => {
+        const steps = [...(await gateRole.activate(reason)), ...(await addressRole(true)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))];
+        availability.sample();
+        return steps;
+      },
+      deactivate: async (reason) => {
+        const steps = [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await addressRole(false)), ...(await gateRole.deactivate(reason))];
+        availability.sample();
+        return steps;
+      },
     },
     files: [...(config.roles.includes('gate') && config.gate.mode === 'linux' ? [{ name: 'dhcp-leases', path: join(DEFAULT_PATHS.varDir, 'dnsmasq.leases') }] : []), ...(commandHa?.files() ?? [])],
     warnings: (witnessUrl, partner): string[] => [
@@ -199,6 +222,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ],
     gateStatus: () => gateRole.status(),
     addressStatus: (address): HaStatus['address'] => pairAddress.status(address, addressTaken()),
+    availability: (month): AvailabilityPart => availabilityHalf(month),
+    onTakeover: (since, partner): void => availability.gap(since, `${partner} fell silent, and nothing served until ${ha.serverName()} took over`),
     onAddressChange: (): void => void addressRole(ha.currentState() === 'active' && !!ha.pairNet()).then((steps) => steps.forEach((s) => app.log.info(`High availability: ${s.text}`))),
     onGateChange: () => void ctx.gate?.engine.applyRunning().catch((e) => app.log.warn(`FBRX Gate: ${(e as Error).message}`)),
     log: (level, msg) => app.log[level](msg),
@@ -228,6 +253,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     files: null,
     directory: new DirectoryService({ db, key, defaultName: hostname() }),
     ha,
+    availability: { log: availability, part: availabilityHalf },
     // Made below, once there is a context to give it.
     fabrixWeb: undefined as unknown as FabrixWeb,
     alerts,
@@ -537,6 +563,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   }
   ha.useCopy(copy);
   await ha.start();
+  availability.start();
   await authRoutes(app, ctx);
   await vmRoutes(app, ctx);
   await storageRoutes(app, ctx);
@@ -593,6 +620,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     async close() {
       clearInterval(timer);
       await ctx.fabrixWeb.close();
+      availability.stop();
       ctx.ha.stop();
       ctx.alerts.stop();
       ctx.time?.stop();

@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
+import type { AvailabilityLog, AvailabilityPart } from './availability';
 import type { ServerAlerts } from './alerts/service';
 import type { VirtualRole, VirtualUser } from '@fbrx/shared';
 import type { Db } from '@fbrx/shared/node';
@@ -51,6 +52,8 @@ export interface VirtualContext {
   directory: DirectoryService;
   /** High availability: this server and its partner as one pair (not paired: it serves on its own). */
   ha: HaService;
+  /** Each role's state as it changes (the availability report), and this server's half of a month's report. */
+  availability: { log: AvailabilityLog; part: (month: string) => AvailabilityPart };
   /** Fabrix on your network: the server's Fabrix page for phones and tablets, on a port of its own. */
   fabrixWeb: FabrixWeb;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */
