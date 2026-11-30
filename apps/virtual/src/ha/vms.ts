@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { HaCopyView } from '@fbrx/shared';
+import { type HaCopyView, VM_COPY_CONTINUOUS, type VmCopySchedule, vmCopyScheduleText } from '@fbrx/shared';
 import type { HaStream } from './service';
 
 /**
@@ -173,6 +173,8 @@ interface Sent {
   offline: string | null;
   /** Its own files as last sent (their stamps). */
   files?: Record<string, string>;
+  /** When its last round began (ms): the standby's copy is as of then. */
+  at?: number;
 }
 
 /** On the active server: how each machine's copy stands, for the page. */
@@ -183,6 +185,8 @@ interface Live {
   copiedAt: number | null;
   /** First seen without a current copy (ms). */
   waitingSince: number | null;
+  /** On a schedule: when its next round is due (ms); null when it is copied continuously. */
+  dueAt: number | null;
   full: boolean;
   error: string | null;
 }
@@ -192,6 +196,34 @@ class Absent extends Error {}
 class Interrupted extends Error {}
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+/** When, for the page: "at 13:00" today, else "on Tuesday at 02:00". */
+function clock(ms: number, now: number): string {
+  const d = new Date(ms);
+  const hm = `at ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return new Date(now).toDateString() === d.toDateString() ? hm : `on ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()]} ${hm}`;
+}
+
+/**
+ * When a running machine's next round is due on a schedule, after its last round at `last` (ms): null when it is
+ * copied continuously. At set times it is the first of them after `last`, on the server's own clock.
+ */
+export function nextCopyAt(s: VmCopySchedule, last: number | null, now = Date.now()): number | null {
+  if (s.mode === 'continuous') return null;
+  if (last === null) return now;
+  if (s.mode === 'every') return last + s.everyMin * 60_000;
+  const times = [...s.times].sort().map((t) => t.split(':').map(Number) as [number, number]);
+  const from = new Date(last);
+  for (let d = 0; d <= 8; d++) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + d);
+    if (!s.days.includes(day.getDay())) continue;
+    for (const [h, m] of times) {
+      const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
+      if (at > last) return at;
+    }
+  }
+  return null;
+}
 const isZero = (b: Buffer) => {
   for (let i = 0; i < b.length; i++) if (b[i] !== 0) return false;
   return true;
@@ -259,12 +291,21 @@ export class VmMirror implements HaStream {
       intervalMs?: number;
       /** Reads a machine's own file (its UEFI settings, its TPM state) with a stamp of when it last changed. */
       readFile?: (path: string) => Promise<{ data: Buffer; stamp: string }>;
+      /** When running machines are copied (the pair's setting): continuously unless it says otherwise. */
+      schedule?: () => VmCopySchedule;
     },
   ) {}
 
   private get every(): number {
     return this.o.intervalMs ?? 5000;
   }
+
+  private get schedule(): VmCopySchedule {
+    return this.o.schedule?.() ?? VM_COPY_CONTINUOUS;
+  }
+
+  /** A switchover is under way: every running machine gets a round now, whatever the schedule (since then, ms). */
+  private catchUpFrom: number | null = null;
 
   // ------------------------------------------------------------------------------------------- the active server
 
@@ -388,12 +429,25 @@ export class VmMirror implements HaStream {
     for (const id of [...this.live.keys()]) if (!ids.has(id)) this.live.delete(id);
     const sent = this.sent();
     for (const id of Object.keys(sent)) if (!ids.has(id)) delete sent[id];
+    const schedule = this.schedule;
+    const catchUp = this.catchUpFrom;
     for (const vm of vms) {
       if (!this.active && !this.final) return;
       if (this.holds.has(vm.id)) continue;
+      // On a schedule a running machine waits for its next round (unless a switchover or the last pass needs it now).
+      const rec = this.sentOf(vm.id);
+      const live = this.liveOf(vm);
+      const due = nextCopyAt(schedule, rec.at ?? null);
+      live.dueAt = vm.running ? due : null;
+      if (vm.running && due !== null && Date.now() < due && catchUp === null && !this.final) {
+        // Its own files (UEFI settings, TPM) wait for the round too, so they match its disks.
+        if (rec.delivered && rec.at) live.copiedAt ??= rec.at;
+        continue;
+      }
       this.copying = vm.id;
       try {
         await this.syncVm(vm);
+        live.dueAt = vm.running ? nextCopyAt(schedule, rec.at ?? null) : null;
         await this.syncFiles(vm);
         this.liveOf(vm).error = null;
       } catch (e) {
@@ -410,6 +464,12 @@ export class VmMirror implements HaStream {
         this.copying = null;
       }
     }
+    if (catchUp !== null && this.caughtUpSince(catchUp)) this.catchUpFrom = null;
+  }
+
+  /** Every running machine copied in a round that began at `from` or later (stopped ones as they were left). */
+  private caughtUpSince(from: number): boolean {
+    return [...this.live.values()].every((l) => !l.error && !l.full && l.copiedAt !== null && (!l.running || l.copiedAt >= from));
   }
 
   private check(vm: SourceVm) {
@@ -419,7 +479,7 @@ export class VmMirror implements HaStream {
   private liveOf(vm: SourceVm): Live {
     let l = this.live.get(vm.id);
     if (!l) {
-      l = { name: vm.name, running: vm.running, copiedAt: null, waitingSince: Date.now(), full: false, error: null };
+      l = { name: vm.name, running: vm.running, copiedAt: null, waitingSince: Date.now(), dueAt: null, full: false, error: null };
       this.live.set(vm.id, l);
     }
     l.name = vm.name;
@@ -477,6 +537,7 @@ export class VmMirror implements HaStream {
         await attempt(false);
       }
       rec.offline = stamp;
+      rec.at = Date.parse(at);
       this.saveSent();
       live.copiedAt = Date.parse(at);
       live.waitingSince = null;
@@ -509,6 +570,7 @@ export class VmMirror implements HaStream {
       await read.end().catch(() => undefined);
     }
     rec.delivered = next;
+    rec.at = Date.parse(at);
     this.saveSent();
     live.copiedAt = Date.parse(at);
     live.waitingSince = null;
@@ -627,22 +689,34 @@ export class VmMirror implements HaStream {
     const now = Date.now();
     const late = [...this.live].filter(([, l]) => !this.current(l, now));
     const state: HaCopyView['state'] = !this.contacted && this.live.size === 0 ? 'waiting' : late.some(([, l]) => l.full) ? 'full-copy' : late.length ? 'copying' : 'caught-up';
-    // A machine FBRX itself is working on (a snapshot, a backup) is not "falling behind" meanwhile.
-    const ages = late.filter(([id]) => !this.holds.has(id)).map(([, l]) => now - (l.copiedAt ?? l.waitingSince ?? now));
+    // A machine FBRX itself is working on (a snapshot, a backup) is not "falling behind" meanwhile. On a schedule a
+    // machine is behind from when its round was due, not from its last copy.
+    const ages = late.filter(([id]) => !this.holds.has(id)).map(([, l]) => now - Math.min(now, (l.running && l.dueAt !== null ? l.dueAt : null) ?? l.copiedAt ?? l.waitingSince ?? now));
     const problems = [...this.live.values()].filter((l) => l.error).map((l) => `${l.name}: ${l.error}`);
-    return { ...base, state, behind: late.length, behindMs: ages.length ? Math.max(...ages) : null, currentAt: null, ...(problems.length ? { problems } : {}) };
+    const s = this.schedule;
+    const dues = [...this.live.values()].filter((l) => l.running && l.dueAt !== null).map((l) => l.dueAt!);
+    const next = dues.length ? Math.max(now, Math.min(...dues)) : null;
+    const note = s.mode === 'continuous' ? undefined : `Running machines are copied ${vmCopyScheduleText(s)}${next !== null ? `; the next round ${next <= now + 5000 ? 'is now' : clock(next, now)}` : ''}.`;
+    return { ...base, state, behind: late.length, behindMs: ages.length ? Math.max(...ages) : null, currentAt: null, ...(problems.length ? { problems } : {}), ...(note ? { note } : {}) };
   }
 
-  /** A machine's copy is current: copied, and (running) within a few rounds. */
+  /**
+   * A machine's copy is current: copied, and (running) within a few rounds, or on a schedule until its next round is
+   * late by as much.
+   */
   private current(l: Live, now: number): boolean {
     if (l.error || l.full || l.copiedAt === null) return false;
-    return !l.running || now - l.copiedAt <= Math.max(3 * this.every, 15_000);
+    const grace = Math.max(3 * this.every, 15_000);
+    if (!l.running) return true;
+    return l.dueAt === null ? now - l.copiedAt <= grace : now < l.dueAt + grace;
   }
 
   caughtUp(): boolean {
     if (!this.active || this.absent || !this.o.source) return true;
     const now = Date.now();
-    return this.contacted && [...this.live.values()].every((l) => this.current(l, now));
+    if (!this.contacted || ![...this.live.values()].every((l) => this.current(l, now))) return false;
+    // During a switchover's catch-up, a round since it began.
+    return this.catchUpFrom === null || this.caughtUpSince(this.catchUpFrom);
   }
 
   /**
@@ -674,6 +748,8 @@ export class VmMirror implements HaStream {
   /** A round on every machine now, until they are all current or the time is up. */
   async flush(timeoutMs: number): Promise<boolean> {
     if (!this.active || !this.o.source) return true;
+    // On a schedule, a switchover sends every running machine now (it goes on after a refusal, for the next try).
+    if (this.schedule.mode !== 'continuous') this.catchUpFrom ??= Date.now();
     for (const until = Date.now() + timeoutMs; Date.now() < until; ) {
       // A pass under way may have begun before the last changes: a new one after it.
       if (this.running) await this.running;

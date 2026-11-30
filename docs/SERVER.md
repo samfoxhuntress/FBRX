@@ -679,6 +679,16 @@ snapshot, or FBRX Time backs a machine up, that machine's copy waits a moment. A
 (where BitLocker keeps its keys) go with it. A standby without the `virtual` role is left out of the copy, and the page
 says so.
 
+**Copying on a schedule.** Continuously is the default. **Settings → Copy the virtual machines** can instead copy the
+running machines **every so many minutes** or **at set times** on the days you pick (the server's own clock), for
+example at 02:00 on weekdays, to keep the copying off the network during the day. Each round still sends only what
+changed since the one before. Under **What the standby has**, the virtual machines' row says the schedule and when the
+next round is; a round that is late is shown and raises the alert as before. On a schedule, a **takeover** starts each
+machine from its last copy, so what changed since is not on the other server. A **switchover** (and **hand back**, and
+updating the pair) still sends every machine first: it can take longer, and if it is not done in a few seconds the
+switchover asks you to try again once it has caught up. A machine that is off goes once as it was left, whatever the
+schedule. The file shares and everything else are always copied as they change.
+
 **When the standby takes over,** it starts the machines that were running on the other server, from their copies: each
 as it was a few seconds before (like after a power cut, so a machine checks its disks as it would then). Machines that
 were off stay off. They start in their **Order on a takeover** (on each machine's **Settings**, once the server is in a

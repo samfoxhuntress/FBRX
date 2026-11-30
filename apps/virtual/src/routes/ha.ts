@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HaSettingsSchema, monthOf, type AvailabilityReport } from '@fbrx/shared';
+import { HaSettingsPatchSchema, monthOf, type AvailabilityReport } from '@fbrx/shared';
 import { HA_SIGNED_TYPE, HA_WITNESS_SIGNATURE, HaWitnessError, peerCertificate } from '@fbrx/shared/node';
 import { audited, need, type VirtualContext } from '../context';
 import { VirtualError, badRequest, conflict } from '../errors';
@@ -107,7 +107,7 @@ export async function haRoutes(app: FastifyInstance, ctx: VirtualContext) {
 
   app.put('/v1/ha/settings', async (req) => {
     need(req, 'admin');
-    const i = HaSettingsSchema.partial().parse(req.body);
+    const i = HaSettingsPatchSchema.parse(req.body);
     return audited(ctx, req, 'ha.settings', null, () => ctx.ha.setSettings(i), i);
   });
 

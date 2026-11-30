@@ -98,6 +98,39 @@ export const HA_EVENT_WORDS: Record<HaEventKind, string> = {
 };
 export const HA_EVENT_TONE: Partial<Record<HaEventKind, 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
 
+/**
+ * When the running virtual machines' disks are copied to the standby: continuously (a few seconds behind, the
+ * default), every so many minutes, or at set times on set days (the server's own clock). A takeover starts each machine
+ * from its last copy; a switchover sends everything first, whatever the schedule. A machine that is off goes once as
+ * it was left.
+ */
+export const VmCopyScheduleSchema = z
+  .object({
+    mode: z.enum(['continuous', 'every', 'times']),
+    /** For every: how many minutes apart. */
+    everyMin: z.number().int().min(1).max(1440),
+    /** For times: the times of day (HH:MM, 24-hour). */
+    times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'a time like 02:00')).max(24),
+    /** For times: the days of the week (0 Sunday to 6 Saturday). */
+    days: z.array(z.number().int().min(0).max(6)).max(7),
+  })
+  .refine((v) => v.mode !== 'times' || (v.times.length > 0 && v.days.length > 0), { message: 'Copying at set times needs at least one time and one day' });
+export type VmCopySchedule = z.infer<typeof VmCopyScheduleSchema>;
+export const VM_COPY_CONTINUOUS: VmCopySchedule = { mode: 'continuous', everyMin: 15, times: ['02:00'], days: [0, 1, 2, 3, 4, 5, 6] };
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The schedule in words ("every 15 minutes", "at 02:00 and 13:00 on weekdays"). */
+export function vmCopyScheduleText(s: VmCopySchedule): string {
+  if (s.mode === 'continuous') return 'continuously, a few seconds behind';
+  if (s.mode === 'every') return s.everyMin % 60 === 0 ? `every ${s.everyMin === 60 ? 'hour' : `${s.everyMin / 60} hours`}` : `every ${s.everyMin} minute${s.everyMin === 1 ? '' : 's'}`;
+  const times = [...s.times].sort();
+  const at = times.length === 1 ? times[0] : `${times.slice(0, -1).join(', ')} and ${times.at(-1)}`;
+  const d = [...new Set(s.days)].sort();
+  const days = d.length === 7 ? 'every day' : d.join() === '1,2,3,4,5' ? 'on weekdays' : d.join() === '0,6' ? 'at weekends' : `on ${d.map((x) => DAY_NAMES[x]).join(', ')}`;
+  return `at ${at} ${days}`;
+}
+
 export const HaSettingsSchema = z.object({
   /** How long without a word before the standby takes over, in milliseconds (up to an hour). */
   takeoverMs: z.number().int().min(600).max(HA_TAKEOVER_MAX_MS),
@@ -110,10 +143,24 @@ export const HaSettingsSchema = z.object({
    * computers reach the file shares (and FBRX Command) there whichever server serves. Null: none.
    */
   address: z.string().trim().max(64).nullable().default(null),
+  /** When the running virtual machines are copied (continuously unless set otherwise). */
+  vmCopy: VmCopyScheduleSchema.default(VM_COPY_CONTINUOUS),
 });
 export type HaSettings = z.infer<typeof HaSettingsSchema>;
 
-export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null, address: null };
+/**
+ * A change to some of the settings: only what it names (HaSettingsSchema.partial() would fill in the defaults of the
+ * others, and saving the takeover time would take the pair's address away).
+ */
+export const HaSettingsPatchSchema = z.object({
+  takeoverMs: HaSettingsSchema.shape.takeoverMs.optional(),
+  autoHandBack: z.boolean().optional(),
+  linkAddress: HaSettingsSchema.shape.linkAddress.optional(),
+  address: z.string().trim().max(64).nullable().optional(),
+  vmCopy: VmCopyScheduleSchema.optional(),
+});
+
+export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null, address: null, vmCopy: VM_COPY_CONTINUOUS };
 
 /** How a role's copy stands: on the active server how far behind the standby is, on the standby how current it is. */
 export interface HaCopyView {
@@ -131,6 +178,8 @@ export interface HaCopyView {
   currentAt: string | null;
   /** What keeps parts of it from being copied (a virtual machine and why), for the page. */
   problems?: string[];
+  /** How it is copied, when that is worth saying (the virtual machines on a schedule, and the next round). */
+  note?: string;
 }
 
 export interface HaStatus {

@@ -39,6 +39,18 @@ When the standby takes over, a database or a directory may need to be running be
 
 ![A machine's order on a takeover, and the wait after it](img/ha-vm-order.png)
 
+## Optional: copy on a schedule, and wait before taking over
+
+On the active server, open **High availability**, then **Settings**:
+
+1. **Copy the virtual machines**: keep **Continuously**, or pick **Every…** (minutes) or **At set times** (times like
+   `02:00, 13:00` and the days). Click **Save**. A takeover then starts each machine from its last copy; a switchover
+   still sends everything first.
+2. **Take over after**: how long the active server can be silent before the standby takes over by itself. A few
+   **minutes** rides out a restart of the active server without moving the machines. Click **Save**.
+
+![When the machines are copied, and how long before a takeover](img/ha-vm-schedule.png)
+
 ## Try it
 
 1. On the active server, open **High availability** and click **Switch over**.

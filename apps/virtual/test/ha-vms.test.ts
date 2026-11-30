@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { MemoryVmDisks, VM_BLOCK, VmMirror, holes, overlap, withCopyHolds, type VmStore } from '../src/ha/vms';
+import type { VmCopySchedule } from '@fbrx/shared';
+import { MemoryVmDisks, VM_BLOCK, VmMirror, holes, nextCopyAt, overlap, withCopyHolds, type VmStore } from '../src/ha/vms';
 
 const mirrors: VmMirror[] = [];
 afterEach(() => {
@@ -15,7 +16,7 @@ const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const MB = 1024 * 1024;
 
 /** Two servers: the active one sends straight into the standby's mirror (as over the pair's link). */
-function pair(o: { standbyRole?: boolean } = {}) {
+function pair(o: { standbyRole?: boolean; schedule?: VmCopySchedule } = {}) {
   const src = new MemoryVmDisks();
   const dst = new MemoryVmDisks();
   const standbyStore = memoryStore();
@@ -29,6 +30,7 @@ function pair(o: { standbyRole?: boolean } = {}) {
     store: memoryStore(),
     intervalMs: 60_000,
     log: (_l, m) => log.push(m),
+    schedule: o.schedule ? () => o.schedule! : undefined,
     send: async (p) => {
       const op = JSON.parse(JSON.stringify(p)) as { kind: string; data?: string };
       if (downAfter !== null && downAfter-- <= 0) throw new Error('the standby is away');
@@ -323,6 +325,53 @@ describe('High availability: virtual machines copied to the standby', () => {
     files.set('/swtpm/web/tpm2-00.permall', Buffer.from('tpm-2'));
     expect(await active.flush(5000)).toBe(true);
     expect(got.at(-1)).toEqual(['tpm', 'tpm-2']);
+  });
+
+  it('copies running machines on a schedule, and everything at once for a switchover', async () => {
+    const p = pair({ schedule: { mode: 'every', everyMin: 60, times: [], days: [] } });
+    p.src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 8 * MB }] });
+    p.src.write(ID, 'vda', 0, pattern(MB, 1));
+    const tick = () => (p.active as unknown as { tick(): Promise<void> }).tick();
+    p.active.setActive(true);
+    await tick();
+    // The first round goes at once: the standby needs a copy.
+    expect(p.copy()!.equals(p.disk())).toBe(true);
+    // A change waits for the next round, and the copy is not "behind" meanwhile.
+    p.src.write(ID, 'vda', 2 * MB, Buffer.from('later'));
+    await tick();
+    expect(p.copy()!.equals(p.disk())).toBe(false);
+    expect(p.active.view()).toMatchObject({ state: 'caught-up', behind: 0, note: expect.stringMatching(/^Running machines are copied every hour; the next round (on \w+ )?at \d\d:\d\d\.$/) });
+    expect(p.active.caughtUp()).toBe(true);
+    // A switchover sends it now, whatever the schedule.
+    expect(await p.active.flush(5000)).toBe(true);
+    expect(p.copy()!.equals(p.disk())).toBe(true);
+    p.src.write(ID, 'vda', 3 * MB, Buffer.from('again'));
+    await tick();
+    expect(p.copy()!.equals(p.disk())).toBe(false);
+    // Its hour is up: the next pass copies it.
+    (p.active as unknown as { sent(): Record<string, { at?: number }> }).sent()[ID]!.at = Date.now() - 61 * 60_000;
+    await tick();
+    expect(p.copy()!.equals(p.disk())).toBe(true);
+    // A machine that is off goes as it was left, whatever the schedule.
+    p.src.write(ID, 'vda', 4 * MB, Buffer.from('shut down'));
+    p.src.vms.get(ID)!.running = false;
+    await tick();
+    expect(p.copy()!.equals(p.disk())).toBe(true);
+  });
+
+  it('works out when a scheduled round is due', () => {
+    const at = (d: number, h: number, m = 0) => new Date(2026, 10, d, h, m).getTime();
+    const every: VmCopySchedule = { mode: 'every', everyMin: 15, times: [], days: [] };
+    expect(nextCopyAt({ ...every, mode: 'continuous' }, at(30, 9))).toBeNull();
+    expect(nextCopyAt(every, null, at(30, 9))).toBe(at(30, 9));
+    expect(nextCopyAt(every, at(30, 9))).toBe(at(30, 9, 15));
+    // 30 November 2026 is a Monday: at 02:00 and 13:00 on weekdays.
+    const times: VmCopySchedule = { mode: 'times', everyMin: 15, times: ['13:00', '02:00'], days: [1, 2, 3, 4, 5] };
+    expect(nextCopyAt(times, at(30, 9))).toBe(at(30, 13));
+    // At 13:00 itself: the next is Tuesday 1 December at 02:00.
+    expect(nextCopyAt(times, at(30, 13))).toBe(new Date(2026, 11, 1, 2).getTime());
+    // Friday after 13:00: next Monday at 02:00.
+    expect(nextCopyAt(times, new Date(2026, 11, 4, 14).getTime())).toBe(new Date(2026, 11, 7, 2).getTime());
   });
 
   it('works out the areas to clear', () => {

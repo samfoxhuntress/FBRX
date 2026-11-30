@@ -165,6 +165,18 @@ describe('an FBRX Server pair', () => {
     expect((await A.call('POST', '/v1/users', { username: 'robin', password: 'a long password', role: 'viewer' })).status).toBe(200);
   });
 
+  it('keeps when the virtual machines are copied on both servers', async () => {
+    const r = await A.call<HaStatus>('PUT', '/v1/ha/settings', { vmCopy: { mode: 'times', everyMin: 15, times: ['02:00'], days: [1, 2, 3, 4, 5] } });
+    expect(r.status).toBe(200);
+    expect(B.s.ctx.ha.vmCopySchedule()).toMatchObject({ mode: 'times', times: ['02:00'], days: [1, 2, 3, 4, 5] });
+    expect((await A.call('PUT', '/v1/ha/settings', { vmCopy: { mode: 'times', everyMin: 15, times: [], days: [1] } })).status).toBe(400);
+    // Other settings leave it as it is.
+    expect((await A.call('PUT', '/v1/ha/settings', { autoHandBack: false })).status).toBe(200);
+    expect(B.s.ctx.ha.vmCopySchedule().mode).toBe('times');
+    expect((await A.call('PUT', '/v1/ha/settings', { vmCopy: { mode: 'continuous', everyMin: 15, times: ['02:00'], days: [0, 1, 2, 3, 4, 5, 6] } })).status).toBe(200);
+    expect(B.s.ctx.ha.vmCopySchedule().mode).toBe('continuous');
+  });
+
   it('takes over when the active one stops answering, then the primary comes back as the standby', async () => {
     const stop = watchBoth();
     const cut = Date.now();
@@ -275,6 +287,9 @@ describe('an FBRX Server pair', () => {
     expect(A.s.ctx.ha.status().settings.address).toBe('10.99.0.20/24');
     expect(B.s.ctx.ha.status().address).toMatchObject({ address: '10.99.0.20/24', here: false, problem: expect.stringMatching(/No port of this server has an address in 10\.99\.0\.0\/24/) });
     expect(A.s.ctx.ha.status().settings.autoHandBack).toBe(true);
+    // Saving another setting leaves it where it is.
+    expect((await B.call('PUT', '/v1/ha/settings', { takeoverMs: 600 })).status).toBe(200);
+    expect(A.s.ctx.ha.status().settings.address).toBe('10.99.0.20/24');
     expect((await B.call('PUT', '/v1/ha/settings', { address: null })).status).toBe(200);
     expect(A.s.ctx.ha.status().settings.address).toBe(null);
     // B serves now (after the last test); with hand back by itself, A gets the work back once it has been the

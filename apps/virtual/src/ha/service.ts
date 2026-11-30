@@ -22,6 +22,9 @@ import {
   type HaPath,
   type HaPreference,
   type HaSettings,
+  type VmCopySchedule,
+  VM_COPY_CONTINUOUS,
+  VmCopyScheduleSchema,
   type HaState,
   type HaStatus,
   type HaStep,
@@ -474,6 +477,11 @@ export class HaService {
     return (this.o.copy?.caughtUp() ?? true) && (this.o.streams ?? []).every((st) => st.caughtUp());
   }
 
+  /** When the running virtual machines are copied (the pair's setting). */
+  vmCopySchedule(): VmCopySchedule {
+    return this.pair?.settings.vmCopy ?? VM_COPY_CONTINUOUS;
+  }
+
   /** A role's own copy, to the partner (the standby). */
   async toPartner(stream: string, payload: object, timeoutMs = 30_000): Promise<unknown> {
     if (!this.pair) throw conflict('This server is not in a pair');
@@ -739,7 +747,7 @@ export class HaService {
     p.settings = next;
     this.save();
     if (moved) this.o.onAddressChange?.();
-    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack, address: next.address }, linkAddress: next.linkAddress }).catch((e) => {
+    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack, address: next.address, vmCopy: next.vmCopy }, linkAddress: next.linkAddress }).catch((e) => {
       throw conflict(`Saved here, but ${p.partner.name} did not take it: ${(e as Error).message}`);
     });
     return this.status();
@@ -1274,13 +1282,13 @@ export class HaService {
       case 'config': {
         const c = z
           .object({
-            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean(), address: z.string().max(64).nullable().optional() }).optional(),
+            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean(), address: z.string().max(64).nullable().optional(), vmCopy: VmCopyScheduleSchema.optional() }).optional(),
             linkAddress: z.string().max(64).nullable().optional(),
             witness: z.object({ url: z.string().url(), fingerprint: z.string().nullable(), id: z.string(), secret: z.string() }).nullable().optional(),
           })
           .parse(m);
         const was = p.settings.address ?? null;
-        if (c.settings) p.settings = { ...p.settings, ...c.settings, address: c.settings.address === undefined ? was : c.settings.address };
+        if (c.settings) p.settings = { ...p.settings, ...c.settings, address: c.settings.address === undefined ? was : c.settings.address, vmCopy: c.settings.vmCopy ?? p.settings.vmCopy ?? VM_COPY_CONTINUOUS };
         if (c.linkAddress !== undefined) p.partner.link = c.linkAddress && isIPv4(c.linkAddress) ? `${c.linkAddress}:${p.partner.network.split(':')[1]}` : null;
         if (c.witness !== undefined) p.witness = c.witness ? { ...c.witness, secret: sealString(this.o.key, c.witness.secret, 'ha.witness.client') } : null;
         this.save();

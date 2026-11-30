@@ -267,6 +267,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
         store: vmStore,
         send: (payload, timeoutMs) => ha.toPartner('vms', payload, timeoutMs),
         log: (level, msg) => app.log[level](msg),
+        schedule: () => ha.vmCopySchedule(),
         readFile: async (path) => {
           const st = statSync(path);
           return { data: readFileSync(path), stamp: `${st.size}:${st.mtimeMs}` };

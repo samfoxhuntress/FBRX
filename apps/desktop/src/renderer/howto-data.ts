@@ -491,6 +491,23 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "h",
+        "text": "Optional: copy on a schedule, and wait before taking over"
+      },
+      {
+        "k": "md",
+        "text": "On the active server, open **High availability**, then **Settings**:"
+      },
+      {
+        "k": "md",
+        "text": "1. **Copy the virtual machines**: keep **Continuously**, or pick **Every…** (minutes) or **At set times** (times like\n   `02:00, 13:00` and the days). Click **Save**. A takeover then starts each machine from its last copy; a switchover\n   still sends everything first.\n2. **Take over after**: how long the active server can be silent before the standby takes over by itself. A few\n   **minutes** rides out a restart of the active server without moving the machines. Click **Save**."
+      },
+      {
+        "k": "img",
+        "src": "ha-vm-schedule.png",
+        "alt": "When the machines are copied, and how long before a takeover"
+      },
+      {
+        "k": "h",
         "text": "Try it"
       },
       {

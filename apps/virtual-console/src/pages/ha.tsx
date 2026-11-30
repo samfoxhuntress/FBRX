@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, HA_TAKEOVER_MAX_MS, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
+import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, HA_TAKEOVER_MAX_MS, VmCopyScheduleSchema, type VmCopySchedule, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
 import { Badge, Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, KeyValue, Modal, Page, Select, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
@@ -309,6 +309,11 @@ function Copy({ s }: { s: HaStatus }) {
               return (
                 <>
                   <Status tone={tone}>{text}</Status>
+                  {active && c.note && (
+                    <div className="fx-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      {c.note}
+                    </div>
+                  )}
                   {active && c.problems?.map((p) => (
                     <div key={p} className="fx-muted" style={{ fontSize: 12, marginTop: 4 }}>
                       {p}
@@ -485,6 +490,7 @@ function Settings({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
             )}
           </div>
         </Field>
+        {s.copy.some((c) => c.name === 'vms') && <VmCopyField s={s} save={save} busy={busy === 'save'} />}
         <Toggle
           checked={s.settings.autoHandBack}
           disabled={!app.can('admin')}
@@ -503,6 +509,72 @@ function Settings({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
         </Field>
       </div>
     </Card>
+  );
+}
+
+const DAYS = [
+  { d: 1, l: 'Mon' },
+  { d: 2, l: 'Tue' },
+  { d: 3, l: 'Wed' },
+  { d: 4, l: 'Thu' },
+  { d: 5, l: 'Fri' },
+  { d: 6, l: 'Sat' },
+  { d: 0, l: 'Sun' },
+];
+
+/** When the running virtual machines are copied: continuously, every so many minutes, or at set times. */
+function VmCopyField({ s, save, busy }: { s: HaStatus; save: (patch: Record<string, unknown>, done: string) => void; busy: boolean }) {
+  const app = useApp();
+  const was = s.settings.vmCopy;
+  const [mode, setMode] = useState<VmCopySchedule['mode']>(was.mode);
+  const [every, setEvery] = useState(String(was.everyMin));
+  const [times, setTimes] = useState(was.times.join(', '));
+  const [days, setDays] = useState<number[]>(was.days);
+  const next = { mode, everyMin: Number(every), times: times.split(/[\s,]+/).filter(Boolean), days: [...days].sort() };
+  const check = VmCopyScheduleSchema.safeParse(next);
+  const same = JSON.stringify(check.success ? check.data : null) === JSON.stringify({ ...was, days: [...was.days].sort() });
+  const admin = app.can('admin');
+  return (
+    <Field
+      label="Copy the virtual machines"
+      help="Continuously keeps the standby a few seconds behind. On a schedule, a takeover starts each machine from its last copy, while a switchover still sends everything first. A machine that is off goes once as it was left."
+      error={check.success ? undefined : check.error.issues[0]?.message}
+    >
+      <div className="fx-actions" style={{ flexWrap: 'wrap' }}>
+        <Select
+          value={mode}
+          disabled={!admin}
+          style={{ width: 170 }}
+          onChange={(e) => setMode(e.target.value as VmCopySchedule['mode'])}
+          options={[
+            { value: 'continuous', label: 'Continuously' },
+            { value: 'every', label: 'Every…' },
+            { value: 'times', label: 'At set times' },
+          ]}
+        />
+        {mode === 'every' && (
+          <>
+            <Input value={every} inputMode="numeric" style={{ width: 80 }} disabled={!admin} onChange={(e) => setEvery(e.target.value)} />
+            <span className="fx-muted">minutes</span>
+          </>
+        )}
+        {mode === 'times' && (
+          <>
+            <Input value={times} placeholder="02:00, 13:00" style={{ width: 140 }} disabled={!admin} onChange={(e) => setTimes(e.target.value)} />
+            {DAYS.map((x) => (
+              <Button key={x.d} size="sm" variant={days.includes(x.d) ? 'primary' : 'ghost'} disabled={!admin} onClick={() => setDays(days.includes(x.d) ? days.filter((d) => d !== x.d) : [...days, x.d])}>
+                {x.l}
+              </Button>
+            ))}
+          </>
+        )}
+        {admin && (
+          <Button size="sm" disabled={!check.success || same} loading={busy} onClick={() => check.success && save({ vmCopy: check.data }, 'Saved on both servers')}>
+            Save
+          </Button>
+        )}
+      </div>
+    </Field>
   );
 }
 
