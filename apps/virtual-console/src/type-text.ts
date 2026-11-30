@@ -75,9 +75,9 @@ type Sender = { sendKey(keysym: number, code: string | null, down?: boolean): vo
  * key that does not (and at the end, whatever happened). Stops early when `signal` aborts; resolves with how many keys
  * were typed.
  */
-export async function typeKeys(rfb: Sender, keys: KeyStroke[], o: { signal?: AbortSignal; onProgress?: (done: number) => void; pace?: Partial<typeof PACE> } = {}): Promise<number> {
+export async function typeKeys(rfb: Sender, keys: KeyStroke[], o: { signal?: AbortSignal; onProgress?: (done: number) => void; pace?: Partial<typeof PACE>; wait?: (ms: number) => Promise<unknown> } = {}): Promise<number> {
   const pace = { ...PACE, ...o.pace };
-  const wait = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+  const wait = (ms: number) => (ms > 0 ? (o.wait ? o.wait(ms) : new Promise((r) => setTimeout(r, ms))) : Promise.resolve());
   let shift = false;
   const setShift = (down: boolean) => {
     if (down === shift) return;

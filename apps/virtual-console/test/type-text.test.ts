@@ -48,14 +48,11 @@ describe('pasting into a virtual machine', () => {
   });
 
   it('types at a pace the machine can take: a breath every few dozen keys and after each line', async () => {
-    const at: number[] = [];
-    const t0 = Date.now();
-    const rfb = { sendKey: (_: number, code: string | null, down?: boolean) => void (down && code !== 'ShiftLeft' && at.push(Date.now() - t0)) };
-    await typeKeys(rfb, keysFor('abcd\nef').keys, { pace: { keyMs: 5, everyKeys: 3, pauseMs: 60, lineMs: 40 } });
-    const gaps = at.slice(1).map((t, i) => t - at[i]!);
-    // a→b, b→c: one key apart; c→d: the breath after three keys; Enter→e: the line's pause.
-    expect(gaps[0]).toBeLessThan(40);
-    expect(gaps[2]).toBeGreaterThanOrEqual(60);
-    expect(gaps[4]).toBeGreaterThanOrEqual(38);
+    // The keys and the waits between them, in order (not timed: a busy machine stretches every wait).
+    const seen: Array<string | number> = [];
+    const rfb = { sendKey: (_: number, code: string | null, down?: boolean) => void (down && code !== 'ShiftLeft' && seen.push(code === 'Enter' ? 'Enter' : 'key')) };
+    await typeKeys(rfb, keysFor('abcd\nef').keys, { pace: { keyMs: 5, everyKeys: 3, pauseMs: 60, lineMs: 40 }, wait: async (ms) => void seen.push(ms) });
+    // A key's wait after each; the breath after every third key; the line's pause after Enter.
+    expect(seen).toEqual(['key', 5, 'key', 5, 'key', 5, 60, 'key', 5, 'Enter', 40, 'key', 5, 60, 'key', 5]);
   });
 });
