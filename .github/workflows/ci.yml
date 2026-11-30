@@ -75,8 +75,9 @@ jobs:
       - name: FBRX Gate as a real router, FBRX MiniDome listening to it, and Prefer Mesh marking (network namespaces)
         # As root: namespaces, nftables, dnsmasq, tc and conntrack (FBRX MiniDome listening to the gate). VLANs and cake
         # are used where the runner's kernel has them. Then a high-availability pair of gates: the active one pulled in
-        # the middle of a download, the standby taking over with the open connections conntrackd kept in step.
-        run: sudo -E env "PATH=$PATH" npx vitest run packages/gate/test/netns.integration.test.ts packages/gate/test/ha-netns.integration.test.ts packages/core/test/mesh-network.test.ts
+        # the middle of a download, the standby taking over with the open connections conntrackd kept in step. And the
+        # pair's own address of FBRX Server, moving from one server to the other while a client reaches it.
+        run: sudo -E env "PATH=$PATH" npx vitest run packages/gate/test/netns.integration.test.ts packages/gate/test/ha-netns.integration.test.ts packages/core/test/mesh-network.test.ts apps/virtual/test/ha-address.netns.integration.test.ts
       - name: FBRX Virtual against the real hypervisor
         # As root, like FBRX Server, against libvirt's system hypervisor (after the build, so root leaves no files in
         # the way). Software emulation keeps it independent of the runner's KVM.
