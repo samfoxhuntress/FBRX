@@ -275,8 +275,8 @@ export class HaService {
   private holdUntil = 0;
   /** Looking for the cable: when last, whether now, and what was found (for the page). */
   private cableLook: { at: number; busy: boolean; problem: string | null } = { at: -Infinity, busy: false, problem: null };
-  /** Which way each request to the partner went (for the tests). */
-  readonly pathsUsed = { cable: 0, network: 0 };
+  /** Which way each kind of request to the partner went last (for the tests). */
+  readonly pathsUsed: Record<string, 'cable' | 'network'> = {};
   private nextTry = 0;
   private partnerStandbySince: number | null = null;
   /** Since when both have been the standby (nobody serving). */
@@ -1347,7 +1347,7 @@ export class HaService {
     if (BULK_OPS.has(op) && path !== 'network' && this.linkAddress()) {
       if (cable) {
         try {
-          this.pathsUsed.cable++;
+          this.pathsUsed[op] = 'cable';
           return await this.peerAt<T>(cable, op, payload, timeoutMs);
         } catch (e) {
           if (path === 'cable-only') throw e;
@@ -1355,11 +1355,11 @@ export class HaService {
       } else if (path === 'cable-only') throw new Error(`the cable between ${this.o.name} and ${p.partner.name} is down: copying waits for it (Settings, Copy over)`);
     }
     try {
-      this.pathsUsed.network++;
+      this.pathsUsed[op] = 'network';
       return await this.peerAt<T>(p.partner.url, op, payload, timeoutMs);
     } catch (e) {
       if (!cable || !EITHER_PATH_OPS.has(op) || e instanceof PeerAnswer) throw e;
-      this.pathsUsed.cable++;
+      this.pathsUsed[op] = 'cable';
       return this.peerAt<T>(cable, op, payload, timeoutMs);
     }
   }

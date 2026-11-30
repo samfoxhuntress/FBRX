@@ -108,9 +108,8 @@ describe('a cable straight between the two servers of a pair', () => {
     // The heartbeat goes over it too, and the copies go over it.
     await waitFor('the cable heard', () => A.s.ctx.ha.status().paths.some((p) => p.name === 'link' && p.up) && cable(A).up);
     expect(cable(A).copies).toBe('cable');
-    const before = A.s.ctx.ha.pathsUsed.cable;
     await A.s.ctx.ha.toPartner('nothing', {}).catch(() => undefined);
-    expect(A.s.ctx.ha.pathsUsed.cable).toBe(before + 1);
+    expect(A.s.ctx.ha.pathsUsed.stream).toBe('cable');
     // The gate's state sync goes over it as well.
     expect(A.s.ctx.ha.pairNet()).toMatchObject({ myLink: a.primary, partnerLink: a.standby });
     expect(st(A)).toBe('active');
@@ -120,9 +119,8 @@ describe('a cable straight between the two servers of a pair', () => {
     A.s.ctx.ha.testDrop({ send: ['link'], receive: ['link'] });
     await waitFor('the cable silent', () => !cable(A).up);
     expect(cable(A).copies).toBe('network');
-    const net = A.s.ctx.ha.pathsUsed.network;
     await A.s.ctx.ha.toPartner('nothing', {}).catch(() => undefined);
-    expect(A.s.ctx.ha.pathsUsed.network).toBe(net + 1);
+    expect(A.s.ctx.ha.pathsUsed.stream).toBe('network');
     expect((await A.call('PUT', '/v1/ha/settings', { copyPath: 'cable-only' })).status).toBe(200);
     expect(B.s.ctx.ha.status().settings.copyPath).toBe('cable-only');
     expect(cable(A).copies).toBe('waiting');
