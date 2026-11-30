@@ -220,7 +220,7 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
     return {
       extents: async (t) => {
         // With the backup's bitmap, the changed areas read as "not data"; without, the areas that hold data.
-        const out = await this.run('qemu-img', ['map', '--output=json', '--image-opts', since ? `${nbd(t)},x-dirty-bitmap=qemu:dirty-bitmap:backup-${t}` : nbd(t)], 600_000);
+        const out = await this.run('qemu-img', ['map', '--output=json', '--image-opts', since ? `${nbd(t)},x-dirty-bitmap=qemu:dirty-bitmap:backup-${t}` : nbd(t)], 180_000);
         const entries = JSON.parse(out) as MapEntry[];
         return since ? areas(entries, (e) => !e.data) : areas(entries, (e) => e.data && !e.zero);
       },
@@ -244,7 +244,8 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
         // Read-only and without taking the image's lock (qemu-nbd has no --force-share): the machine can still be
         // started meanwhile, and a copy that saw it start is not used.
         const opts = `driver=${d.format},file.driver=file,file.filename=${d.path.replace(/,/g, ',,')},file.locking=off`;
-        const s = await QemuNbd.start(this.sock(`offline-${vm.id}-${d.target}`), ['--read-only', ...(since ?? []).flatMap((b) => ['--bitmap', b]), '--image-opts', opts]);
+        // Several clients at once (qemu-nbd takes one by default): the reader below, and qemu-img asking what changed.
+        const s = await QemuNbd.start(this.sock(`offline-${vm.id}-${d.target}`), ['--read-only', '--shared=4', ...(since ?? []).flatMap((b) => ['--bitmap', b]), '--image-opts', opts]);
         served.set(d.target, s);
         clients.set(d.target, await NbdClient.open({ path: s.socket }, ''));
       }
@@ -256,9 +257,9 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
       extents: async (t) => {
         const s = served.get(t)!;
         const opts = `driver=nbd,server.type=unix,server.path=${s.socket}`;
-        if (!since) return areas(JSON.parse(await this.run('qemu-img', ['map', '--output=json', '--image-opts', opts], 600_000)) as MapEntry[], (e) => e.data && !e.zero);
+        if (!since) return areas(JSON.parse(await this.run('qemu-img', ['map', '--output=json', '--image-opts', opts], 180_000)) as MapEntry[], (e) => e.data && !e.zero);
         const lists: Extent[][] = [];
-        for (const b of since) lists.push(areas(JSON.parse(await this.run('qemu-img', ['map', '--output=json', '--image-opts', `${opts},x-dirty-bitmap=qemu:dirty-bitmap:${b}`], 600_000)) as MapEntry[], (e) => !e.data));
+        for (const b of since) lists.push(areas(JSON.parse(await this.run('qemu-img', ['map', '--output=json', '--image-opts', `${opts},x-dirty-bitmap=qemu:dirty-bitmap:${b}`], 180_000)) as MapEntry[], (e) => !e.data));
         return merge(lists);
       },
       read: (t, offset, length) => clients.get(t)!.read(offset, length),
