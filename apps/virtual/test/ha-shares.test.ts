@@ -156,7 +156,8 @@ describe.skipIf(process.platform === 'win32')('High availability: the file share
     setRole(true);
     await until(() => existsSync(join(b, 'Office', 'x.txt')), 5000);
     expect(await active.flush(3000)).toBe(true);
-    expect(active.view().state).toBe('caught-up');
+    // The pump that copied it may still be finishing; the state follows within a moment.
+    await until(() => active.view().state === 'caught-up', 5000);
   }, 20_000);
 
   it('does nothing when this server is not the active one', async () => {

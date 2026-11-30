@@ -62,11 +62,26 @@ describe.skipIf(!enabled)('virtual machines in a pair: what the hypervisor allow
 
   it('reports checkpoints, pull backups and snapshots together', async () => {
     step('versions', virsh('version'));
-    const vm = await hv.createVm({ name, os: 'linux', cpus: 1, memoryMb: 256, diskGb: 1, network: { kind: 'network', source: 'default' }, firmware: 'bios', startNow: true }, null);
+    const made = await hv.createVm({ name, os: 'linux', cpus: 1, memoryMb: 256, diskGb: 1, network: { kind: 'network', source: 'default' }, firmware: 'bios', startNow: false }, null);
+    // The probe writes as the guest would, with qemu-io in the monitor, which finds a disk by its device's id: a virtio
+    // disk's id is on the PCI device, not on the one that holds the disk, so the probe's disk goes on SATA (sdc).
+    const xml = virsh('dumpxml', name).out.replace(/(<disk type='file' device='disk'>[\s\S]*?)<target dev='vda' bus='virtio'\/>\s*(<alias[^>]*\/>\s*)?<address type='pci'[^>]*\/>/, "$1<target dev='sdc' bus='sata'/>");
+    writeFileSync(join(dir, 'domain.xml'), xml);
+    step('the disk on SATA (redefined)', virsh('define', join(dir, 'domain.xml')));
+    step('start it', virsh('start', name));
+    const vm = await hv.getVm(made.id);
     const disk = vm.disks.find((d) => d.device === 'disk')!;
     const t = disk.target;
     const path = disk.path ?? '';
-    step(`machine running, disk ${t} at ${disk.path}`, { ok: true, out: '' });
+    const blocks = tryRun('virsh', ['-c', uri, 'qemu-monitor-command', name, '{"execute":"query-block"}']);
+    let qdev = 'sata0-0-2';
+    try {
+      const found = (JSON.parse(blocks.out) as { return: Array<{ qdev?: string; inserted?: { file?: string } }> }).return.find((b) => b.inserted?.file === path);
+      if (found?.qdev) qdev = found.qdev;
+    } catch {
+      /* the default above */
+    }
+    step(`machine running, disk ${t} (device ${qdev}) at ${disk.path}`, { ok: !qdev.startsWith('/'), out: '' });
     const snap = async (what: string, fn: () => Promise<void>) => step(what, await fn().then(() => ({ ok: true, out: '' }), (e: Error) => ({ ok: false, out: e.message })));
 
     // 1. A checkpoint on a running machine with no snapshots.
@@ -77,8 +92,8 @@ describe.skipIf(!enabled)('virtual machines in a pair: what the hypervisor allow
     // bitmap; FBRX's NBD client reads them and writes them into a copy served by qemu-nbd (as on the standby).
     const pattern = 0xab;
     const wrote = [
-      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d virtio-disk0 "write -P 0x${pattern.toString(16)} 1M 64k"`),
-      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d virtio-disk0 "write -P 0x${pattern.toString(16)} 512M 4k"`),
+      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d ${qdev} "write -P 0x${pattern.toString(16)} 1M 64k"`),
+      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d ${qdev} "write -P 0x${pattern.toString(16)} 512M 4k"`),
     ];
     step('the guest writes 64 KiB at 1 MiB and 4 KiB at 512 MiB (qemu-io in the monitor)', { ok: wrote.every((w) => w.ok && !/error/i.test(w.out)), out: wrote.map((w) => w.out).join(' | ') });
     const port = 10_800 + (process.pid % 500);
