@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
-import { Badge, Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, KeyValue, Modal, Page, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
+import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, HA_TAKEOVER_MAX_MS, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
+import { Badge, Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, KeyValue, Modal, Page, Select, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
 
@@ -449,20 +449,37 @@ function UpdateCard({ s }: { s: HaStatus }) {
 
 function Settings({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
   const app = useApp();
-  const [takeover, setTakeover] = useState(String(s.settings.takeoverMs / 1000));
+  // In minutes when it is whole minutes (a restart to ride out), else in seconds.
+  const inMinutes = s.settings.takeoverMs >= 60_000 && s.settings.takeoverMs % 60_000 === 0;
+  const [takeover, setTakeover] = useState(String(s.settings.takeoverMs / (inMinutes ? 60_000 : 1000)));
+  const [unit, setUnit] = useState<'s' | 'min'>(inMinutes ? 'min' : 's');
   const [link, setLink] = useState(s.settings.linkAddress ?? '');
   const { run, busy } = useAction();
-  const secs = Number(takeover);
-  const bad = !Number.isFinite(secs) || secs < 0.6 || secs > 30;
+  const ms = Math.round(Number(takeover) * (unit === 'min' ? 60_000 : 1000));
+  const bad = !Number.isFinite(ms) || ms < 600 || ms > HA_TAKEOVER_MAX_MS;
   const save = (patch: Record<string, unknown>, done: string) => void run('save', () => api('PUT', '/v1/ha/settings', patch).then(reload), done);
   return (
     <Card title="Settings" subtitle="Both servers use the same, apart from each one’s dedicated link address.">
       <div className="fx-form">
-        <Field label="Take over after" help="How long without a word from the active server before the standby takes over, in seconds (0.6 to 30). Shorter is quicker; longer rides out a busy network." error={bad ? 'Between 0.6 and 30 seconds' : undefined}>
+        <Field
+          label="Take over after"
+          help="How long the active server can be silent before the standby takes over by itself: from 0.6 seconds to 60 minutes. A second suits a gate; a few minutes rides out a restart of the active server without moving the virtual machines. Meanwhile nothing runs what was on it."
+          error={bad ? 'Between 0.6 seconds and 60 minutes' : undefined}
+        >
           <div className="fx-actions">
             <Input value={takeover} inputMode="decimal" style={{ width: 100 }} disabled={!app.can('admin')} onChange={(e) => setTakeover(e.target.value)} />
+            <Select
+              value={unit}
+              disabled={!app.can('admin')}
+              style={{ width: 120 }}
+              onChange={(e) => setUnit(e.target.value as 's' | 'min')}
+              options={[
+                { value: 's', label: 'seconds' },
+                { value: 'min', label: 'minutes' },
+              ]}
+            />
             {app.can('admin') && (
-              <Button size="sm" disabled={bad || Math.round(secs * 1000) === s.settings.takeoverMs} loading={busy === 'save'} onClick={() => save({ takeoverMs: Math.round(secs * 1000) }, 'Saved on both servers')}>
+              <Button size="sm" disabled={bad || ms === s.settings.takeoverMs} loading={busy === 'save'} onClick={() => save({ takeoverMs: ms }, 'Saved on both servers')}>
                 Save
               </Button>
             )}

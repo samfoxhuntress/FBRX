@@ -614,9 +614,13 @@ talk only over HTTPS that both check. What the standby kept before is replaced b
 takes the primary's key, so passwords sealed on one open on the other.
 
 **Who serves.** The two hear each other several times a second, on the network and on a **dedicated link** (a cable
-between the two) when you give each its address there. When the standby hears nothing for the **takeover time** (a
-second unless you change it) it takes over. Takeovers, a partner gone quiet, and a standby falling behind are
-[alerts](#alerts), each with what happened step by step, so they reach FBRX Command's incident report.
+between the two) when you give each its address there. When the standby hears nothing for the **takeover time** it
+takes over by itself. It is a second unless you change it (**Settings → Take over after**, from 0.6 seconds to 60
+minutes): a second suits a pair of gates; a few minutes rides out a restart of the active server without moving its
+virtual machines, while the page on the standby counts down. Meanwhile nothing runs what was on the silent server, so
+with the gate role a long takeover time is a long network outage, and the page says so. Takeovers, a partner gone
+quiet, and a standby falling behind are [alerts](#alerts), each with what happened step by step, so they reach FBRX
+Command's incident report.
 
 **The third vote.** If the network between the two breaks while both still run, each could think the other is gone.
 A **third vote** prevents that: FBRX Command, or a third FBRX Server (**High availability → Be a third vote → Make a

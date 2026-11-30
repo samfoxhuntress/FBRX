@@ -13,6 +13,8 @@ export const HA_HEARTBEAT_PORT = 9454;
 export const HA_HEARTBEAT_MS = 200;
 /** How long without a word before the standby takes over (adjustable). */
 export const HA_TAKEOVER_MS = 1000;
+/** The longest takeover time: an hour, to ride out the active server's restart without moving the work. */
+export const HA_TAKEOVER_MAX_MS = 3_600_000;
 
 /** Which one the pair prefers to serve: the primary, unless it is down. */
 export type HaPreference = 'primary' | 'standby';
@@ -97,8 +99,8 @@ export const HA_EVENT_WORDS: Record<HaEventKind, string> = {
 export const HA_EVENT_TONE: Partial<Record<HaEventKind, 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
 
 export const HaSettingsSchema = z.object({
-  /** How long without a word before the standby takes over, in milliseconds. */
-  takeoverMs: z.number().int().min(600).max(30_000),
+  /** How long without a word before the standby takes over, in milliseconds (up to an hour). */
+  takeoverMs: z.number().int().min(600).max(HA_TAKEOVER_MAX_MS),
   /** Hand the work back to the primary by itself once it is back and has caught up. */
   autoHandBack: z.boolean(),
   /** This server's address on a dedicated link to its partner (a cable between the two), when there is one. */
@@ -159,6 +161,8 @@ export interface HaStatus {
   witnessKeys: Array<{ id: string; label: string; createdAt: string; lastUsedAt: string | null }>;
   events: HaEvent[];
   lastDrill: HaEvent | null;
+  /** On the standby while the active server is silent and the takeover time has not run out: how long is left (ms). */
+  takeoverIn?: number | null;
   /** What could go wrong with this setup, in words. */
   warnings: string[];
 }

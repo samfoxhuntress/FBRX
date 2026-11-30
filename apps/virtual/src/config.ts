@@ -90,7 +90,7 @@ export interface VirtualConfig {
    * address: whether the pair's address goes on this system's ports ("linux", on FBRX Server) or is pretended
    * ("simulated": development, demos, tests). FBRX_V_HA_ADDRESS sets it.
    */
-  ha: { heartbeatPort: number; bind: string; heartbeatMs: number; handBackAfterMs: number; address: 'linux' | 'simulated' };
+  ha: { heartbeatPort: number; bind: string; heartbeatMs: number; handBackAfterMs: number; hearMs: number; address: 'linux' | 'simulated' };
 }
 
 function hasVirsh(): boolean {
@@ -183,6 +183,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       bind: env.FBRX_V_HA_BIND ?? '0.0.0.0',
       heartbeatMs: Math.min(1000, Math.max(20, Number(env.FBRX_V_HA_BEAT_MS ?? HA_HEARTBEAT_MS) || HA_HEARTBEAT_MS)),
       handBackAfterMs: Math.max(1000, Number(env.FBRX_V_HA_HANDBACK_MS ?? 60_000) || 60_000),
+      hearMs: Math.min(30_000, Math.max(600, Number(env.FBRX_V_HA_HEAR_MS ?? 30_000) || 30_000)),
       address: env.FBRX_V_HA_ADDRESS === 'linux' || env.FBRX_V_HA_ADDRESS === 'simulated' ? env.FBRX_V_HA_ADDRESS : process.platform === 'linux' && existsSync(resolve(env.FBRX_V_SYS_ROOT ?? '/', 'etc/fbrx-server-release')) ? 'linux' : 'simulated',
     },
     ...overrides,

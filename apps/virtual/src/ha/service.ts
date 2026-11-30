@@ -162,6 +162,8 @@ export interface HaServiceOptions {
   heartbeatMs?: number;
   /** How long the primary has been back as the standby before the work is handed back by itself. */
   handBackAfterMs?: number;
+  /** At most this long without a word and the partner still counts as heard (HEAR_MS; tests make it shorter). */
+  hearMs?: number;
   /** The roles' data, copied to the standby. */
   copy?: HaCopy;
   /** The roles' own copies (the file shares), alongside. */
@@ -220,7 +222,14 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const mono = () => performance.now();
 const plainIp = (a: string) => a.replace(/^::ffff:/, '');
-const seconds = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+const seconds = (ms: number) => (ms >= 120_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`);
+
+/**
+ * At most this long without a word and the partner still counts as heard. The takeover time can be longer (minutes,
+ * to ride out a restart): the partner is then silent for a while before the standby takes over, and the third vote's
+ * lease stays this short.
+ */
+const HEAR_MS = 30_000;
 
 export class HaService {
   private pair: StoredPair | null = null;
@@ -288,9 +297,14 @@ export class HaService {
     return this.pair?.settings.takeoverMs ?? HA_DEFAULT_SETTINGS.takeoverMs;
   }
 
-  /** The lease asked of the third vote: as long as the takeover time, renewed four times within it. */
+  /** How long without a word before the partner is not heard: the takeover time, up to HEAR_MS. */
+  private get hearMs() {
+    return Math.min(this.takeoverMs, this.o.hearMs ?? HEAR_MS);
+  }
+
+  /** The lease asked of the third vote: as long as the partner counts as heard, renewed four times within it. */
   private get leaseMs() {
-    return this.takeoverMs;
+    return this.hearMs;
   }
 
   // ------------------------------------------------------------------------------------------- lifecycle
@@ -467,12 +481,18 @@ export class HaService {
   }
 
   private hears(now = mono()): boolean {
-    return now - this.heard.at < this.takeoverMs;
+    return now - this.heard.at < this.hearMs;
   }
 
   /** The partner hears this server too (both ways), as its last heartbeat says. */
   private mutual(now = mono()): boolean {
     return this.hears(now) && !!this.heard.beat?.h;
+  }
+
+  /** On the standby, while the active server is silent but the takeover time has not run out: how long is left. */
+  private takeoverIn(now = mono()): number | null {
+    const silent = now - this.heard.at;
+    return this.pair && this.state === 'standby' && Number.isFinite(silent) && !this.hears(now) && silent < this.takeoverMs ? this.takeoverMs - silent : null;
   }
 
   status(): HaStatus {
@@ -481,8 +501,8 @@ export class HaService {
     const ago = (t: number) => (Number.isFinite(t) ? iso(Date.now() - (now - t)) : null);
     const paths: HaPath[] = p
       ? [
-          ...(p.partner.link ? [{ name: 'link' as const, address: p.partner.link, up: now - this.heard.path.link < this.takeoverMs, lastHeardAt: ago(this.heard.path.link) }] : []),
-          { name: 'network' as const, address: p.partner.network, up: now - this.heard.path.network < this.takeoverMs, lastHeardAt: ago(this.heard.path.network) },
+          ...(p.partner.link ? [{ name: 'link' as const, address: p.partner.link, up: now - this.heard.path.link < this.hearMs, lastHeardAt: ago(this.heard.path.link) }] : []),
+          { name: 'network' as const, address: p.partner.network, up: now - this.heard.path.network < this.hearMs, lastHeardAt: ago(this.heard.path.network) },
         ]
       : [];
     const warnings: string[] = [];
@@ -490,7 +510,9 @@ export class HaService {
       if (!p.witness && !p.partner.link) warnings.push('There is no third vote and no dedicated link: if the network between the two breaks while both run, both serve. Add a third vote (FBRX Command or another FBRX Server).');
       else if (!p.witness) warnings.push('There is no third vote: the standby takes over only when both paths are silent, and if both break while the primary still runs, both serve. Add a third vote.');
       if (p.partner.version !== this.o.version) warnings.push(`The two run different FBRX Server versions (${this.o.version} here, ${p.partner.version} on ${p.partner.name}): update the older one.`);
-      if (!this.hears(now) && this.state !== 'starting') warnings.push(`${p.partner.name} is not answering.`);
+      const waiting = this.takeoverIn(now);
+      if (!this.hears(now) && this.state !== 'starting') warnings.push(waiting !== null ? `${p.partner.name} is not answering: ${this.o.name} takes over in ${seconds(waiting)} unless it answers by then.` : `${p.partner.name} is not answering.`);
+      if (this.takeoverMs > HEAR_MS && this.o.gateStatus?.()) warnings.push(`The takeover time is ${seconds(this.takeoverMs)}: when the active server stops, the networks behind FBRX Gate are down that long.`);
       if (p.witness && this.state === 'active' && this.lease.error) warnings.push(`The third vote does not answer: ${this.lease.error}`);
       for (const v of this.copyViews()) if (v.state === 'absent') warnings.push(`${p.partner.name} does not have ${v.label}: nothing of it is copied, and a takeover leaves it out.`);
       warnings.push(...(this.o.warnings?.(p.witness?.url ?? null, p.partner.name) ?? []));
@@ -524,6 +546,7 @@ export class HaService {
       code: !p && code && Date.parse(code.expiresAt) > Date.now() && code.tries > 0 ? { expiresAt: code.expiresAt } : null,
       witnessKeys: this.keys().map(({ secret: _s, ...k }) => k),
       events,
+      takeoverIn: this.takeoverIn(now),
       lastDrill: ((e) => (e ? { ...e, steps: JSON.parse(e.steps) as HaStep[] } : null))(this.o.db.get<{ id: number; at: string; kind: HaEventKind; text: string; steps: string }>("SELECT * FROM ha_events WHERE kind IN ('switchover', 'handback') ORDER BY id DESC LIMIT 1")),
       warnings,
     };
@@ -818,16 +841,18 @@ export class HaService {
     switch (this.state) {
       case 'starting': {
         if (partnerActive) await this.demote('starting', `${p.partner.name} is active`);
-        else if (hears && (p.preference === 'primary' || b?.st === 'stopped' || now - this.startedAt > 3 * this.takeoverMs)) await this.tryActive('start', `${this.o.name} started and ${p.partner.name} was not serving`);
-        else if (!hears && now - this.startedAt >= 1.5 * this.takeoverMs) await this.tryActive('takeover', `${p.partner.name} did not answer when ${this.o.name} started`);
+        else if (hears && (p.preference === 'primary' || b?.st === 'stopped' || now - this.startedAt > 3 * this.hearMs)) await this.tryActive('start', `${this.o.name} started and ${p.partner.name} was not serving`);
+        else if (!hears && now - this.startedAt >= this.takeoverMs + this.hearMs / 2) await this.tryActive('takeover', `${p.partner.name} did not answer when ${this.o.name} started`);
         break;
       }
       case 'standby': {
         if (switching || now < this.nextTry) break;
         const none = this.noneServingSince === null ? 0 : now - this.noneServingSince;
-        if (!hears) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${p.partner.link ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
-        else if (b?.st === 'stopped') await this.tryActive('takeover', `${p.partner.name} stopped serving`);
-        else if (none > (p.preference === 'primary' ? 2 : 4) * this.takeoverMs && now >= this.holdUntil) await this.tryActive('start', 'Neither server was serving');
+        if (!hears) {
+          // Silent for the whole takeover time (which can be minutes, to ride out the active server's restart).
+          if (silent === null || silent >= this.takeoverMs) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${p.partner.link ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
+        } else if (b?.st === 'stopped') await this.tryActive('takeover', `${p.partner.name} stopped serving`);
+        else if (none > (p.preference === 'primary' ? 2 : 4) * this.hearMs && now >= this.holdUntil) await this.tryActive('start', 'Neither server was serving');
         break;
       }
       case 'active': {
@@ -872,7 +897,7 @@ export class HaService {
   private async watchPartner(now: number, hears: boolean) {
     const p = this.pair!;
     const silent = now - this.heard.at;
-    if (!hears && !this.aloneRaised && silent >= Math.max(ALONE_ALERT_MS, 3 * this.takeoverMs)) {
+    if (!hears && !this.aloneRaised && silent >= Math.max(ALONE_ALERT_MS, 3 * this.hearMs)) {
       this.aloneRaised = true;
       this.event('partner-lost', `${p.partner.name} is not answering: the pair runs on ${this.o.name} alone`);
       void this.o.alerts.raise({ rule: 'ha_partner_lost', role: 'ha', severity: 'warning', title: `The pair runs on one server: ${p.partner.name} is not answering`, detail: `${this.o.name} serves; if it stops too, nothing takes over.`, yours: `Find out why ${p.partner.name} stopped (power, network, an update). Once it is back it catches up as the standby by itself.` }).catch(() => undefined);
@@ -905,13 +930,13 @@ export class HaService {
         } catch (e) {
           // Without the third vote nothing is taken over: better none serving than two.
           if (this.state === 'starting') this.setState('standby');
-          this.nextTry = mono() + this.takeoverMs;
+          this.nextTry = mono() + this.hearMs;
           this.o.log('warn', `High availability: not taking over: the third vote did not answer (${(e as Error).message})`);
           return false;
         }
         if (!a.granted) {
           if (this.state === 'starting') this.setState('standby');
-          this.nextTry = mono() + Math.min(a.remainingMs + 50, this.takeoverMs);
+          this.nextTry = mono() + Math.min(a.remainingMs + 50, this.hearMs);
           return false;
         }
         p.term = a.term;
@@ -960,7 +985,7 @@ export class HaService {
       this.setState('stopped');
       this.o.copy?.becomeStandby();
       const steps = await this.o.roles.deactivate(reason).catch((e) => [{ at: iso(), text: `A role did not stop: ${(e as Error).message}` }]);
-      this.nextTry = mono() + this.takeoverMs;
+      this.nextTry = mono() + this.hearMs;
       this.event('stopped', reason, steps);
       void this.o.alerts.raise({ rule: 'ha_stopped', role: 'ha', severity: 'critical', title: `${this.o.name} stopped serving`, detail: reason, yours: `Check the network around ${this.o.name}, ${this.pair?.partner.name} and the third vote.`, steps }).catch(() => undefined);
     } finally {
@@ -1111,7 +1136,7 @@ export class HaService {
     if (this.state !== 'active') throw conflict(`${this.o.name} is ${HA_STATE_NAMES[this.state].toLowerCase()}: nothing to hand over`);
     // Just after a change the partner's next heartbeat may still be on its way: wait for it a moment.
     const ready = () => this.mutual() && this.heard.beat?.st === 'standby';
-    for (const until = mono() + 2 * this.takeoverMs; !ready() && mono() < until; ) await new Promise((r) => setTimeout(r, this.heartbeatMs));
+    for (const until = mono() + 2 * this.hearMs; !ready() && mono() < until; ) await new Promise((r) => setTimeout(r, this.heartbeatMs));
     if (!ready()) throw conflict(`${p.partner.name} is not ready to take over (it has to be heard as the standby)`);
     // And it has everything: nothing is lost by switching over.
     const copied = () => this.copiedAll();
@@ -1154,7 +1179,7 @@ export class HaService {
       return this.status();
     } finally {
       this.busy = false;
-      this.switchingUntil = mono() + 2 * this.takeoverMs;
+      this.switchingUntil = mono() + 2 * this.hearMs;
     }
   }
 
@@ -1234,7 +1259,7 @@ export class HaService {
         this.switchingUntil = mono() + 30_000;
         const mine = [...steps];
         const ok = await this.tryActive(kind, kind === 'handback' ? `${p.partner.name} handed the work back` : `${p.partner.name} switched over to ${this.o.name}`, mine);
-        this.switchingUntil = mono() + 2 * this.takeoverMs;
+        this.switchingUntil = mono() + 2 * this.hearMs;
         if (!ok) throw conflict('the third vote did not give it the pair');
         this.event(kind, kind === 'handback' ? `${p.partner.name} handed the work back to ${this.o.name}` : `${p.partner.name} switched over to ${this.o.name}`, mine);
         void this.o.alerts.clear('ha_takeover', undefined, { detail: `The work moved to ${this.o.name}.`, steps: mine }).catch(() => undefined);

@@ -77,6 +77,7 @@ async function node(name: string): Promise<Node> {
     FBRX_V_HA_BIND: '127.0.0.1',
     FBRX_V_HA_BEAT_MS: '50',
     FBRX_V_HA_HANDBACK_MS: '1500',
+    FBRX_V_HA_HEAR_MS: '600',
     FBRX_V_SYS_ROOT: join(dir, 'no-sysfs'),
     FBRX_V_ADMIN_USER: 'sam',
     FBRX_V_ADMIN_PASSWORD: 'correct horse battery',
@@ -198,6 +199,37 @@ describe('an FBRX Server pair', () => {
     const hb = A.s.ctx.ha.events().find((e) => e.kind === 'handback')!;
     expect(hb.steps.map((s) => s.text).join(' | ')).toMatch(/handed the work back to .* is serving/);
     expect(A.s.ctx.ha.status().lastDrill?.kind).toBe('handback');
+  });
+
+  it('with a takeover time of minutes, rides out a short silence and takes over only once it has run out', async () => {
+    // Longer than the partner counts as heard (600 ms here, 30 s on a real server).
+    expect((await A.call('PUT', '/v1/ha/settings', { takeoverMs: 3000 })).status).toBe(200);
+    const stop = watchBoth();
+    // A restart of the active server that is over before the takeover time.
+    A.s.ctx.ha.testDrop({ send: ['network', 'link'], receive: ['network', 'link'] });
+    await sleep(1500);
+    expect([st(A), st(B)]).toEqual(['active', 'standby']);
+    const waiting = B.s.ctx.ha.status();
+    expect(waiting.takeoverIn).toBeGreaterThan(0);
+    expect(waiting.takeoverIn).toBeLessThan(2000);
+    expect(waiting.warnings.join(' ')).toMatch(/is not answering: .* takes over in \d\.\d s unless it answers by then/);
+    A.s.ctx.ha.testDrop({});
+    await sleep(800);
+    expect([st(A), st(B)]).toEqual(['active', 'standby']);
+    expect(B.s.ctx.ha.status().takeoverIn).toBeNull();
+    // Silent for longer: B takes over once the time has run out, not before.
+    const cut = Date.now();
+    A.s.ctx.ha.testDrop({ send: ['network', 'link'], receive: ['network', 'link'] });
+    await waitFor('B to take over', () => st(B) === 'active', 8000);
+    expect(Date.now() - cut).toBeGreaterThanOrEqual(2900);
+    expect(B.s.ctx.ha.events().find((e) => e.kind === 'takeover')!.steps[0]!.text).toMatch(/nothing heard on the network for 3\.\d s/);
+    A.s.ctx.ha.testDrop({});
+    await waitFor('A to step back', () => st(A) === 'standby' && st(B) === 'active');
+    stop();
+    // Back as before for the next tests: A serves, the shortest takeover time.
+    expect((await A.call('POST', '/v1/ha/handback')).status).toBe(200);
+    await waitFor('A active again', () => st(A) === 'active' && st(B) === 'standby');
+    expect((await A.call('PUT', '/v1/ha/settings', { takeoverMs: 600 })).status).toBe(200);
   });
 
   it('with a third vote, never has two active servers: a broken link is not a takeover, a cut-off primary stops', async () => {

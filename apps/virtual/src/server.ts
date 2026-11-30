@@ -214,6 +214,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     alerts,
     heartbeatMs: config.ha.heartbeatMs,
     handBackAfterMs: config.ha.handBackAfterMs,
+    hearMs: config.ha.hearMs,
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {
