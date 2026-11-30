@@ -20,6 +20,7 @@ import type { FilesService } from './files/service';
 import type { DirectoryService } from './directory/service';
 import type { HaService } from './ha/service';
 import type { VmMirror } from './ha/vms';
+import type { PairUpdate } from './ha/update';
 import type { FabrixWeb } from './fabrix-web/service';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
@@ -55,6 +56,8 @@ export interface VirtualContext {
   directory: DirectoryService;
   /** High availability: this server and its partner as one pair (not paired: it serves on its own). */
   ha: HaService;
+  /** Updating both servers of a pair, one after the other (on an installed FBRX Server). */
+  pairUpdate?: PairUpdate | null;
   /** Each role's state as it changes (the availability report), and this server's half of a month's report. */
   availability: { log: AvailabilityLog; part: (month: string) => AvailabilityPart; push: () => Promise<void> };
   /** Fabrix on your network: the server's Fabrix page for phones and tablets, on a port of its own. */

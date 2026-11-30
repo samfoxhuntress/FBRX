@@ -228,6 +228,7 @@ function Pair({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
       {s.copy.length > 0 && <Copy s={s} />}
       {s.gate && <GateCard s={s} reload={reload} />}
       <AddressCard s={s} reload={reload} />
+      <UpdateCard s={s} />
       <Settings s={s} reload={reload} />
       <ThirdVote s={s} reload={reload} />
       {app.can('admin') && (
@@ -388,6 +389,60 @@ function AddressCard({ s, reload }: { s: HaStatus; reload: () => Promise<void> }
           </div>
         </Field>
       </div>
+    </Card>
+  );
+}
+
+interface PairUpdateView {
+  available: boolean;
+  here: string;
+  there: string | null;
+  state: 'idle' | 'running' | 'done' | 'failed';
+  target: string | null;
+  steps: Array<{ at: string; text: string }>;
+}
+
+/** Both servers updated with no downtime: the standby first, a switchover, then the other. */
+function UpdateCard({ s }: { s: HaStatus }) {
+  const app = useApp();
+  const u = usePoll<PairUpdateView>('/v1/ha/update', 3000);
+  const { run, busy } = useAction();
+  const { confirm, dialog } = useConfirm();
+  const v = u.data;
+  if (!v?.available) return null;
+  const p = s.partner!;
+  const active = s.me.state === 'active';
+  const start = async () => {
+    if (!(await confirm({ title: 'Update both servers?', body: `${p.name} is updated first and comes back as the standby. Then the work moves to it (virtual machines restart there), and ${s.me.name} is updated in turn.`, confirmLabel: 'Update both' }))) return;
+    await run('update', () => api('POST', '/v1/ha/update').then(() => u.reload()), 'Updating the pair: follow it here');
+  };
+  return (
+    <Card title="Update both servers" subtitle="With no downtime: the standby first, then a switchover, then the other.">
+      {dialog}
+      <KeyValue
+        items={[
+          [s.me.name, `FBRX Server ${v.here}`],
+          [p.name, v.there ? `FBRX Server ${v.there}` : 'Not known yet'],
+        ]}
+      />
+      {v.steps.length > 0 && (
+        <ol className="av-steps" style={{ marginTop: 12 }}>
+          {v.steps.map((x, i) => (
+            <li key={i}>
+              <span className="fx-muted">{new Date(x.at).toLocaleTimeString()}</span> {x.text}
+            </li>
+          ))}
+        </ol>
+      )}
+      {v.state === 'failed' && <Callout tone="warning">The update stopped: the steps above say where. The server that serves goes on serving.</Callout>}
+      {app.can('admin') && active && (
+        <div className="fx-actions" style={{ marginTop: 12 }}>
+          <Button disabled={v.state === 'running' || !p.heard} loading={busy === 'update' || v.state === 'running'} onClick={() => void start()}>
+            {v.state === 'running' ? 'Updating…' : 'Look for an update and install it on both'}
+          </Button>
+        </div>
+      )}
+      {!active && <p className="fx-muted" style={{ marginBottom: 0 }}>Start it on {p.name}, the server that serves.</p>}
     </Card>
   );
 }

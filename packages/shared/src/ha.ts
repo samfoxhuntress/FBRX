@@ -64,7 +64,7 @@ export interface HaWitnessView {
   error: string | null;
 }
 
-export type HaEventKind = 'paired' | 'unpaired' | 'takeover' | 'switchover' | 'handback' | 'stopped' | 'resumed' | 'partner-lost' | 'partner-back' | 'both-active' | 'third-vote';
+export type HaEventKind = 'paired' | 'unpaired' | 'takeover' | 'switchover' | 'handback' | 'stopped' | 'resumed' | 'partner-lost' | 'partner-back' | 'both-active' | 'third-vote' | 'update';
 
 export interface HaStep {
   at: string;
@@ -92,6 +92,7 @@ export const HA_EVENT_WORDS: Record<HaEventKind, string> = {
   'partner-back': 'Partner back',
   'both-active': 'Both served',
   'third-vote': 'Third vote',
+  update: 'Update',
 };
 export const HA_EVENT_TONE: Partial<Record<HaEventKind, 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
 

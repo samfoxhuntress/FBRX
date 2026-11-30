@@ -826,6 +826,13 @@ sudo fbrx-server update rollback  # back to the version before the last update
 * **rollback** puts the kept version back, its databases included (changes made in the console since the update go
   back with them).
 
+**A pair updates with no downtime.** On the server that serves, open **High availability** and click **Look for an
+update and install it on both** (under **Update both servers**): both servers get the newest version ready, the
+standby is updated first and comes back as the standby, the work is switched over to it, then the other server is
+updated in turn (with **hand back by itself** on, it gets the work back a little later). The card shows each step; if
+one fails, the update stops and the server that serves goes on serving. `update commit` on its own refuses to update
+the server that serves a pair (the other server would take over while it restarts): use the card, or switch over first.
+
 `fbrx-server status` says when an update is ready. A server installed before `update` existed (FBRX Server 0.1.0)
 updates by hand once, then with these commands from then on:
 

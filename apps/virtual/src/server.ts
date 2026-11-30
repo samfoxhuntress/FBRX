@@ -53,6 +53,8 @@ import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
 import { AiMirror } from './ha/ai';
+import { LinuxUpdater, PairUpdate, type ServerUpdater } from './ha/update';
+import { DEFAULT_UPDATE_PATHS } from './server-update';
 import { LibvirtVmDisks, LibvirtVmHost } from './ha/vm-disks';
 import { VmRole, withPairAutostart } from './ha/vm-role';
 import { VmMirror, withCopyHolds } from './ha/vms';
@@ -102,6 +104,8 @@ export interface BuiltVirtual {
 
 export interface BuildOptions {
   hypervisor?: Hypervisor;
+  /** This server's own updates (tests; by default FBRX Server's, on an installed one). */
+  updater?: ServerUpdater | null;
   /** Talks to the management controller with this instead of HTTPS (tests). */
   bmcFetch?: typeof fetch;
   /** Talks to the server's FBRX core with this (tests). */
@@ -193,7 +197,12 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       return [{ at: new Date().toISOString(), text: `File server: the shares could not be ${on ? 'offered' : 'withdrawn'} (${(e as Error).message})` }];
     }
   };
+  // FBRX Server updating itself, on an installed server: the pair updates the standby first, then the other.
+  const updater = opts.updater !== undefined ? opts.updater : existsSync(DEFAULT_UPDATE_PATHS.releaseFile) ? new LinuxUpdater() : null;
   const ha = new HaService({
+    updates: updater ? async (step) => (step === 'check' ? updater.check() : (await updater.commit(), null)) : undefined,
+    // fbrx-server reads it: it does not update the server that serves a pair by itself (the pair update does).
+    onState: updater ? (state, partner) => writeFileSync('/run/fbrx-ha-state', `STATE=${state}\nPARTNER=${(partner ?? '').replace(/[^\w.-]/g, '')}\n`) : undefined,
     db,
     key,
     name: hostname(),
@@ -285,6 +294,22 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     vmRole?.start();
   }
   const ctx: VirtualContext = {
+    pairUpdate: updater
+      ? new PairUpdate({
+          pair: {
+            name: () => ha.serverName(),
+            partnerName: () => ha.partnerName(),
+            state: () => ha.currentState(),
+            partnerHello: () => ha.partnerHello(),
+            partnerUpdate: (step) => ha.partnerUpdate(step),
+            switchover: (by) => ha.switchover(by, 'switchover'),
+            event: (text, steps) => ha.note('update', text, steps),
+          },
+          updater,
+          store: vmStore,
+          log: (level, msg) => app.log[level](msg),
+        })
+      : null,
     config,
     version,
     db,

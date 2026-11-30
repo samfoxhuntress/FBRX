@@ -121,8 +121,14 @@ update() {
       next="$(staged_value VERSION)"
       now="$(version_now)"
       if [ -z "$bundle" ] || [ ! -f "$bundle/install.sh" ]; then echo "Nothing is ready to install: sudo fbrx-server update check first." >&2; exit 1; fi
+      # The server that serves a high-availability pair is updated last, by the pair update (the standby first, then a
+      # switchover): updating it by itself would stop the work while the other server takes over.
+      if [ -r /run/fbrx-ha-state ] && grep -q '^STATE=active$' /run/fbrx-ha-state && grep -q '^PARTNER=.' /run/fbrx-ha-state && [ "${1:-}" != "--serving" ] && [ "${2:-}" != "--serving" ]; then
+        echo "This server serves its pair with $(sed -n 's/^PARTNER=//p' /run/fbrx-ha-state). Update both from the console (High availability, Update both servers): $(sed -n 's/^PARTNER=//p' /run/fbrx-ha-state) is updated first, then the work moves to it. Or switch over first. (--serving updates it anyway.)" >&2
+        exit 1
+      fi
       echo "Installing FBRX Server $next (this server runs $now). Virtual machines keep running; the console restarts."
-      [ "${1:-}" = "--yes" ] || [ ! -t 0 ] || { read -r -p "Go ahead? [y/N] " answer; [[ "$answer" =~ ^[Yy] ]] || exit 1; }
+      [ "${1:-}" = "--yes" ] || [ "${2:-}" = "--yes" ] || [ ! -t 0 ] || { read -r -p "Go ahead? [y/N] " answer; [[ "$answer" =~ ^[Yy] ]] || exit 1; }
       echo "Keeping $now aside (programs, settings and databases) so it can come back"
       systemctl stop fbrx-virtual.service 2>/dev/null || true
       systemctl stop fbrx-core.service 2>/dev/null || true

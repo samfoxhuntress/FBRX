@@ -166,6 +166,10 @@ export interface HaServiceOptions {
   copy?: HaCopy;
   /** The roles' own copies (the file shares), alongside. */
   streams?: HaStream[];
+  /** Its state as it changes (for fbrx-server, which refuses to update the server that serves a pair by itself). */
+  onState?: (state: HaState, partner: string | null) => void;
+  /** This server's own update, asked by the active server updating the pair: check (the version ready), commit. */
+  updates?: (step: 'check' | 'commit') => Promise<string | null>;
   /**
    * The standby takes its primary's key when paired, so what one sealed (a mail password, a NAS sign-in) the other
    * opens. The server seals its own few secrets (its management controller's) with it first, then changes the key.
@@ -209,7 +213,7 @@ const JoinSchema = z.object({
   key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
 
-const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability', 'hold']) }).passthrough();
+const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability', 'hold', 'update']) }).passthrough();
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -344,6 +348,26 @@ export class HaService {
     return openString(this.o.key, this.pair!.secret, 'ha.pair');
   }
 
+  /** An event of the pair from outside (its update). */
+  note(kind: HaEventKind, text: string, steps: HaStep[] = []): void {
+    this.event(kind, text, steps);
+  }
+
+  /** The partner's state and version, asked now (its version noted for the page). */
+  async partnerHello(): Promise<{ state: string; version: string }> {
+    const r = await this.peer<{ state: string; version?: string }>('hello', {}, 5_000);
+    const p = this.pair;
+    if (p && r.version && p.partner.version !== r.version) {
+      p.partner.version = r.version;
+      this.save();
+    }
+    return { state: r.state, version: r.version ?? p?.partner.version ?? '' };
+  }
+
+  partnerUpdate(step: 'check' | 'commit'): Promise<{ version: string | null }> {
+    return this.peer<{ version: string | null }>('update', { step }, step === 'check' ? 15 * 60_000 : 60_000);
+  }
+
   private event(kind: HaEventKind, text: string, steps: HaStep[] = []): void {
     this.o.db.run('INSERT INTO ha_events (at, kind, text, steps) VALUES (?, ?, ?, ?)', iso(), kind, text.slice(0, 500), JSON.stringify(steps.slice(-50)));
     this.o.db.run(`DELETE FROM ha_events WHERE id NOT IN (SELECT id FROM ha_events ORDER BY id DESC LIMIT ${KEEP_EVENTS})`);
@@ -417,6 +441,11 @@ export class HaService {
     if (s !== this.state) {
       this.state = s;
       this.since = Date.now();
+    }
+    try {
+      this.o.onState?.(s, this.pair?.partner.name ?? null);
+    } catch {
+      /* only a note for fbrx-server */
     }
     // The roles' own copies run while this server is the active one of a pair.
     for (const st of this.o.streams ?? []) st.setActive(s === 'active' && !!this.pair);
@@ -1139,7 +1168,14 @@ export class HaService {
     if (m.pair !== p.pairId || m.from !== p.partner.nodeId) throw forbidden('Not from this server’s partner');
     switch (m.op) {
       case 'hello':
-        return { ok: true, state: this.state };
+        return { ok: true, state: this.state, version: this.o.version };
+      case 'update': {
+        // The active server updating the pair: this one (the standby) gets the update ready, then installs it.
+        if (this.state === 'active') throw conflict(`${this.o.name} serves: it is updated last`);
+        if (!this.o.updates) throw conflict(`${this.o.name} cannot update itself from here`);
+        const { step } = z.object({ step: z.enum(['check', 'commit']) }).parse(m);
+        return { version: await this.o.updates(step) };
+      }
       case 'file': {
         if (this.state === 'active') throw conflict(`${this.o.name} is the active server: it keeps its own files`);
         const { name, data } = z.object({ name: z.string().max(40), data: z.string().max(16 * 1024 * 1024) }).parse(m);

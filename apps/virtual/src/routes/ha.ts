@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { HaSettingsSchema, monthOf, type AvailabilityReport } from '@fbrx/shared';
 import { HA_SIGNED_TYPE, HA_WITNESS_SIGNATURE, HaWitnessError, peerCertificate } from '@fbrx/shared/node';
 import { audited, need, type VirtualContext } from '../context';
-import { VirtualError, badRequest } from '../errors';
+import { VirtualError, badRequest, conflict } from '../errors';
 import { monthReport, reportPeriod } from '../availability';
 
 /**
@@ -80,6 +80,24 @@ export async function haRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.post('/v1/ha/switchover', async (req) => {
     const u = need(req, 'admin');
     return audited(ctx, req, 'ha.switchover', null, () => ctx.ha.switchover(u.name || u.username, 'switchover'));
+  });
+
+  // Both servers updated with no downtime: the standby, a switchover, then the other.
+  app.get('/v1/ha/update', async (req) => {
+    need(req, 'viewer');
+    return { available: !!ctx.pairUpdate, here: ctx.version, there: ctx.ha.status().partner?.version ?? null, ...(ctx.pairUpdate?.status() ?? { state: 'idle', target: null, steps: [] }) };
+  });
+
+  app.post('/v1/ha/update', async (req) => {
+    const u = need(req, 'admin');
+    if (!ctx.pairUpdate) throw conflict('This console cannot update FBRX Server (it is not an installed FBRX Server)');
+    return audited(ctx, req, 'ha.update', null, async () => {
+      try {
+        return ctx.pairUpdate!.start(u.name || u.username);
+      } catch (e) {
+        throw conflict((e as Error).message);
+      }
+    });
   });
 
   app.post('/v1/ha/handback', async (req) => {
