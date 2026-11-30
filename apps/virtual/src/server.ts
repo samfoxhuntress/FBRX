@@ -52,6 +52,7 @@ import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
+import { AiMirror } from './ha/ai';
 import { LibvirtVmDisks, LibvirtVmHost } from './ha/vm-disks';
 import { VmRole, withPairAutostart } from './ha/vm-role';
 import { VmMirror, withCopyHolds } from './ha/vms';
@@ -452,6 +453,10 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     time.start();
   }
 
+  // The AI role in a pair: the standby keeps the active server's model downloaded and loaded.
+  const aiCopy = config.roles.includes('ai') ? new AiMirror({ core: ctx.core, send: (payload, timeoutMs) => ha.toPartner('ai', payload, timeoutMs), log: (level, msg) => app.log[level](msg) }) : null;
+  if (aiCopy) ha.useStream(aiCopy);
+
   // The file server: the files role.
   if (config.roles.includes('files')) {
     const linux = config.files.mode === 'linux';
@@ -702,6 +707,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       ctx.ha.stop();
       vmCopy?.stop();
       vmRole?.stop();
+      aiCopy?.stop();
       ctx.alerts.stop();
       ctx.time?.stop();
       ctx.files?.stop();

@@ -683,6 +683,12 @@ database to be ready before the machines that need it). A machine whose first co
 and the takeover's steps say so. **Switch over** and **hand back** shut each machine down, send the other server each
 as it was left, and start it there: nothing is lost, and each is back within about a minute.
 
+**The AI in a pair.** With the `ai` role on both servers, the standby downloads the model the active server uses and
+keeps it loaded, so after a takeover Fabrix answers at once rather than after a long download. Under **What** the
+standby **has**, **AI** shows how far the download is; it does not hold up a switchover. A model added by hand (not from
+the list of models) has to be added on the standby too, and the page says so. Each server's other AI settings stay its
+own.
+
 **Starting with the server, in a pair.** Machines that **start with the server** are started by the server that serves,
 not by each server as it boots: otherwise a server coming back after a takeover would start the same machines a second
 time. The switch on each machine works as before; when the pair ends, the server that was serving starts them with
