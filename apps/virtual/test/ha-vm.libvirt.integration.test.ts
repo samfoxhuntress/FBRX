@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LibvirtHypervisor } from '../src/drivers/libvirt';
 import { IMAGES_POOL, ISOS_POOL } from '../src/drivers/types';
+import { NbdClient } from '../src/ha/nbd';
 
 /**
  * What the hypervisor allows for copying a virtual machine's disk to the pair's standby (high availability, chunk 6):
@@ -71,16 +72,53 @@ describe.skipIf(!enabled)('virtual machines in a pair: what the hypervisor allow
     // 1. A checkpoint on a running machine with no snapshots.
     step('checkpoint on a running machine with no snapshots', virsh('checkpoint-create-as', name, 'cp1'));
 
-    // 2. A pull backup of what changed since it, over NBD on local TCP (QEMU may not write in a temporary folder).
+    // 2. The guest writes after cp1 (as a running machine does), then a pull backup of what changed since cp1, over NBD
+    // on local TCP (QEMU may not bind a socket in a temporary folder). The changed areas come from the backup's dirty
+    // bitmap; FBRX's NBD client reads them and writes them into a copy served by qemu-nbd (as on the standby).
+    const pattern = 0xab;
+    const wrote = [
+      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d virtio-disk0 "write -P 0x${pattern.toString(16)} 1M 64k"`),
+      virsh('qemu-monitor-command', name, '--hmp', `qemu-io -d virtio-disk0 "write -P 0x${pattern.toString(16)} 512M 4k"`),
+    ];
+    step('the guest writes 64 KiB at 1 MiB and 4 KiB at 512 MiB (qemu-io in the monitor)', { ok: wrote.every((w) => w.ok && !/error/i.test(w.out)), out: wrote.map((w) => w.out).join(' | ') });
     const port = 10_800 + (process.pid % 500);
     writeFileSync(join(dir, 'backup.xml'), `<domainbackup mode='pull'><incremental>cp1</incremental><server transport='tcp' name='127.0.0.1' port='${port}'/><disks><disk name='${t}' backup='yes' type='file'><scratch file='${join(dir, 'scratch.qcow2')}'/></disk></disks></domainbackup>`);
     writeFileSync(join(dir, 'cp2.xml'), `<domaincheckpoint><name>cp2</name><disks><disk name='${t}' checkpoint='bitmap'/></disks></domaincheckpoint>`);
     const began = step('pull backup since cp1 over TCP (and checkpoint cp2)', virsh('backup-begin', name, join(dir, 'backup.xml'), join(dir, 'cp2.xml')));
     if (began.ok) {
-      step('the backup job', virsh('domjobinfo', name));
       const nbd = `driver=nbd,server.type=inet,server.host=127.0.0.1,server.port=${port},export=${t}`;
-      step('changed extents (qemu-img map with the dirty bitmap)', tryRun('qemu-img', ['map', '--output=json', '--image-opts', `${nbd},x-dirty-bitmap=qemu:dirty-bitmap:backup-${t}`]));
-      step('read the disk over NBD', tryRun('qemu-img', ['convert', '-f', 'raw', '-O', 'raw', '--image-opts', `driver=raw,file.${nbd.replace(/,/g, ',file.')}`, join(dir, 'copy.raw')]));
+      const map = step('changed areas (qemu-img map with the dirty bitmap)', tryRun('qemu-img', ['map', '--output=json', '--image-opts', `${nbd},x-dirty-bitmap=qemu:dirty-bitmap:backup-${t}`]));
+      // With x-dirty-bitmap, qemu-img map reports the bitmap's dirty areas as not data ("data": false).
+      let dirty: Array<{ start: number; length: number }> = [];
+      try {
+        dirty = (JSON.parse(map.out) as Array<{ start: number; length: number; data: boolean }>).filter((e) => !e.data);
+      } catch {
+        /* reported above */
+      }
+      step(`the dirty areas: ${dirty.map((d) => `${d.start}+${d.length}`).join(', ') || 'none'}`, { ok: dirty.some((d) => d.start <= 1 << 20 && d.start + d.length >= (1 << 20) + 65536) && dirty.some((d) => d.start <= 512 << 20 && d.start + d.length >= (512 << 20) + 4096), out: '' });
+      // The standby's side: an empty copy of the same size, served by qemu-nbd.
+      const copy = join(dir, 'copy.qcow2');
+      const sock = join(dir, 'copy.sock');
+      step('an empty copy (qemu-img create)', tryRun('qemu-img', ['create', '-q', '-f', 'qcow2', copy, '1G']));
+      step('qemu-nbd serves it', tryRun('qemu-nbd', ['--fork', '--persistent', '--pid-file', join(dir, 'qemu-nbd.pid'), '--socket', sock, '--format', 'qcow2', '--cache', 'none', '--aio', 'native', copy]));
+      try {
+        const src = await NbdClient.open({ host: '127.0.0.1', port }, t);
+        const dst = await NbdClient.open({ path: sock }, '');
+        let moved = 0;
+        for (const d of dirty) {
+          await dst.write(d.start, await src.read(d.start, d.length));
+          moved += d.length;
+        }
+        await dst.flush();
+        const back = await dst.read(1 << 20, 65536);
+        const far = await dst.read(512 << 20, 4096);
+        step(`FBRX's NBD client copied ${moved} bytes (export of ${src.size} bytes)`, { ok: back.every((b) => b === pattern) && far.every((b) => b === pattern), out: `at 1 MiB: ${back[0]?.toString(16)}, at 512 MiB: ${far[0]?.toString(16)}` });
+        await src.close();
+        await dst.close();
+      } catch (e) {
+        step("FBRX's NBD client copied the changed areas", { ok: false, out: (e as Error).message });
+      }
+      tryRun('sh', ['-c', `kill $(cat ${join(dir, 'qemu-nbd.pid')}) 2>/dev/null || true`]);
       step('end the backup job', virsh('domjobabort', name));
     }
     step('checkpoints now', virsh('checkpoint-list', name, '--name'));
