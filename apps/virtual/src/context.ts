@@ -19,6 +19,7 @@ import type { TimeService } from './time/service';
 import type { FilesService } from './files/service';
 import type { DirectoryService } from './directory/service';
 import type { HaService } from './ha/service';
+import type { VmMirror } from './ha/vms';
 import type { FabrixWeb } from './fabrix-web/service';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
@@ -46,6 +47,8 @@ export interface VirtualContext {
   time: TimeService | null;
   /** The file server (the files role): shares, priority for its traffic, backups to another device. */
   files: FilesService | null;
+  /** In a pair: the virtual machines' disks copied to the standby (with libvirt). */
+  vmCopy?: VmMirror | null;
   /** The server's alerts (FBRX Alert v1): e-mail, a signed webhook and syslog. */
   alerts: ServerAlerts;
   /** The FBRX directory: everyone's one account on this server, and the same accounts on every computer that joins. */

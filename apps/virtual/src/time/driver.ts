@@ -184,7 +184,18 @@ export class LibvirtTimeDriver implements TimeDriver {
   readonly kind = 'libvirt' as const;
   private readonly virsh: VirshRunner;
 
-  constructor(private readonly opts: { uri: string; virsh?: VirshRunner; facts: (image: TimeImage) => ImageFacts }) {
+  constructor(
+    private readonly opts: {
+      uri: string;
+      virsh?: VirshRunner;
+      facts: (image: TimeImage) => ImageFacts;
+      /**
+       * In a high-availability pair: the machine's copy to the standby is held while its disks change underneath
+       * (the overlay added, then merged back), not for the whole backup.
+       */
+      hold?: <T>(vmId: string, fn: () => Promise<T>) => Promise<T>;
+    },
+  ) {
     this.virsh = opts.virsh ?? virshRunner(opts.uri);
   }
 
@@ -220,6 +231,7 @@ export class LibvirtTimeDriver implements TimeDriver {
     mkdirSync(dir, { recursive: true });
     const domainXml = await this.virsh(['dumpxml', vm.id, '--inactive']).catch(() => null);
     const live = vm.state === 'running' || vm.state === 'paused';
+    const held = <T>(fn: () => Promise<T>) => (this.opts.hold ? this.opts.hold(vm.id, fn) : fn());
     let consistency: TimeImage['consistency'] = live ? 'crash' : 'offline';
     const snap = `fbrx-time-${Date.now()}`;
     const overlays = disks.map((d) => ({ target: d.target, path: `${d.path}.${snap}` }));
@@ -227,12 +239,14 @@ export class LibvirtTimeDriver implements TimeDriver {
       // A moment in time: new writes go to an overlay while the disks underneath are copied, then they are merged back.
       const spec = overlays.flatMap((o) => ['--diskspec', `${o.target},snapshot=external,file=${o.path}`]);
       const base = ['snapshot-create-as', vm.id, snap, '--disk-only', '--atomic', '--no-metadata'];
-      try {
-        await this.virsh([...base, '--quiesce', ...spec]);
-        consistency = 'quiesced';
-      } catch {
-        await this.virsh([...base, ...spec]);
-      }
+      await held(async () => {
+        try {
+          await this.virsh([...base, '--quiesce', ...spec]);
+          consistency = 'quiesced';
+        } catch {
+          await this.virsh([...base, ...spec]);
+        }
+      });
     }
     const out: TimeDiskFile[] = [];
     try {
@@ -246,14 +260,16 @@ export class LibvirtTimeDriver implements TimeDriver {
     } finally {
       if (live) {
         const failed: string[] = [];
-        for (const o of overlays) {
-          try {
-            await this.virsh(['blockcommit', vm.id, o.target, '--active', '--pivot', '--wait'], { timeoutMs: 6 * 3600_000 });
-            if (existsSync(o.path)) unlinkSync(o.path);
-          } catch {
-            failed.push(o.path);
+        await held(async () => {
+          for (const o of overlays) {
+            try {
+              await this.virsh(['blockcommit', vm.id, o.target, '--active', '--pivot', '--wait'], { timeoutMs: 6 * 3600_000 });
+              if (existsSync(o.path)) unlinkSync(o.path);
+            } catch {
+              failed.push(o.path);
+            }
           }
-        }
+        });
         if (failed.length) throw new VirtualError(500, `The copy is made, but ${vm.name} still writes to ${failed.join(', ')}: merge it back with virsh blockcommit ${vm.name} <disk> --active --pivot`);
       }
     }

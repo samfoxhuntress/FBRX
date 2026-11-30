@@ -52,6 +52,8 @@ import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
+import { LibvirtVmDisks } from './ha/vm-disks';
+import { VmMirror, withCopyHolds } from './ha/vms';
 import { PairAddress, pairMac } from './ha/address';
 import { AvailabilityLog, availabilityPart, monthReport, type AvailabilityPart } from './availability';
 import { haRoutes } from './routes/ha';
@@ -234,11 +236,37 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       writeMasterKey(config.dataDir, k);
     },
   });
+  // In a pair the virtual machines' disks are copied to the standby a few seconds behind, with their definitions; FBRX's
+  // own snapshots and backups hold a machine's copy for their moment.
+  const vmCopy =
+    config.driver === 'libvirt'
+      ? (() => {
+          const disks = new LibvirtVmDisks({ uri: config.libvirtUri, imagesDir: config.imagesDir, workDir: join(config.dataDir, 'ha-vms') });
+          return new VmMirror({
+            source: disks,
+            target: disks,
+            store: {
+              get: <T>(k: string): T | null => {
+                const r = db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k);
+                return r ? (JSON.parse(r.value) as T) : null;
+              },
+              put: (k: string, v: unknown) => db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)),
+            },
+            send: (payload, timeoutMs) => ha.toPartner('vms', payload, timeoutMs),
+            log: (level, msg) => app.log[level](msg),
+          });
+        })()
+      : null;
+  if (vmCopy) {
+    ha.useStream(vmCopy);
+    void vmCopy.recover();
+  }
   const ctx: VirtualContext = {
     config,
     version,
     db,
-    hv,
+    hv: vmCopy ? withCopyHolds(hv, () => vmCopy) : hv,
+    vmCopy,
     auth: new Auth(db, config.sessionHours),
     audit: new Audit(db),
     isos: new IsoLibrary(config.isosDir, config.maxUploadBytes, () => hv.refreshPool(ISOS_POOL).catch(() => undefined)),
@@ -376,7 +404,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   // FBRX Time: the time role.
   if (config.roles.includes('time')) {
     let time: TimeService | null = null;
-    const driver = opts.timeDriver ?? (config.time.mode === 'libvirt' ? new LibvirtTimeDriver({ uri: config.libvirtUri, facts: (img) => time!.factsOf(img) }) : new SimulatedTimeDriver({ delayMs: 1500 }));
+    const driver = opts.timeDriver ?? (config.time.mode === 'libvirt' ? new LibvirtTimeDriver({ uri: config.libvirtUri, facts: (img) => time!.factsOf(img), hold: vmCopy ? (id, fn) => vmCopy.hold(id, fn) : undefined }) : new SimulatedTimeDriver({ delayMs: 1500 }));
     time = new TimeService({
       db,
       hv,
@@ -650,6 +678,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       clearTimeout(pushFirst);
       availability.stop();
       ctx.ha.stop();
+      vmCopy?.stop();
       ctx.alerts.stop();
       ctx.time?.stop();
       ctx.files?.stop();
