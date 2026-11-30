@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { hostname, userInfo } from 'node:os';
 import { Kernel, toCoreError } from '@fbrx/core';
 import { MANAGED_PREFERENCES_DOMAIN, TIER_NAMES, expandMacro, notificationDelivery, notificationKind, provisioningFromPreferences, shouldNotify, type NotificationEvent } from '@fbrx/shared';
-import { APP_ICON, APP_NAME, FLAVOR, SIDE_APP } from './flavor';
+import { APP_ICON, APP_NAME, APP_USER_MODEL_ID, FLAVOR, SIDE_APP } from './flavor';
 import { createElectronPlatform, openExternalSafe, systemNotification, useRememberedKeyring } from './platform';
 import { ElectronUpdateController } from './updater';
 import { ClipHistory } from './clip-history';
@@ -65,7 +65,7 @@ if (!primary) {
     } else showWindow();
   });
 }
-app.setAppUserModelId('com.fbrx.os');
+app.setAppUserModelId(APP_USER_MODEL_ID);
 
 // Voice input: the speech engine (ONNX Runtime) and the downloaded Whisper models are served to the app's own pages
 // from fbrx-voice://ort/… and fbrx-voice://models/…, never from the internet.

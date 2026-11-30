@@ -12,7 +12,11 @@ roadmap doc (see `ROADMAP.md`) or fixed and removed from here.
 
 ## Fixed, waiting for a release
 
-Nothing: everything fixed went out in FBRX OS 2.6.1 (below).
+* **Windows taskbar: FBRX Digger and FBRX View grouped under FBRX Endpoint's button** (Sam, 2026-11-30). Every app set
+  Endpoint's Windows app identity (com.fbrx.os); each now sets its installer's own (com.fbrx.digger, com.fbrx.view), so
+  each has its own taskbar button and pinned shortcut. Goes out with the next FBRX OS, FBRX Digger and FBRX View.
+* **Digger said it needs Ultra on a Black Hole Edition computer** (Sam, 2026-11-30): Sam's Digger was older than 1.4.0,
+  which reads the edition FBRX Endpoint 2.5.0 and later share with the family's apps. To check once Digger is updated.
 
 ## Released
 
