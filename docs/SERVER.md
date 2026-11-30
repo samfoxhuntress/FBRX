@@ -692,7 +692,8 @@ own.
 **Starting with the server, in a pair.** Machines that **start with the server** are started by the server that serves,
 not by each server as it boots: otherwise a server coming back after a takeover would start the same machines a second
 time. The switch on each machine works as before; when the pair ends, the server that was serving starts them with
-itself again.
+itself again. The standby runs no virtual machines: one left running there (its console restarted while the other
+server took over) is shut down.
 
 **The pair's address.** Give the pair an address of its own, with its size (**The pair's address** on the page, on
 either server: both take it), in a network both servers are on and that nobody else uses. It is always on the server
