@@ -26,6 +26,12 @@ export const SIDE_APP = FLAVOR !== 'os';
 
 export const APP_NAME = FLAVOR === 'digger' ? DIGGER_NAME : FLAVOR === 'view' ? VIEW_NAME : PRODUCT_NAME;
 
+/**
+ * The app's identity on Windows (its AppUserModelID): the appId of its electron-builder file, which its installer gives
+ * its shortcuts. Each app needs its own, or the taskbar stacks FBRX Digger and FBRX View under FBRX Endpoint's button.
+ */
+export const APP_USER_MODEL_ID = FLAVOR === 'digger' ? 'com.fbrx.digger' : FLAVOR === 'view' ? 'com.fbrx.view' : 'com.fbrx.os';
+
 /** The window and tray icon in the app's assets. */
 export const APP_ICON = FLAVOR === 'digger' ? 'digger-icon.png' : FLAVOR === 'view' ? 'view-icon.png' : 'icon.png';
 

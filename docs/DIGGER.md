@@ -171,4 +171,7 @@ Unsigned builds show *Windows protected your PC* (More info → Run anyway) or, 
 Privacy & Security → **Open Anyway** the first time. `SHA256SUMS.txt` in the release lists every file's checksum.
 
 Digger tells you when a new version is out (Settings → Updates): it reads the `digger` entry of `release.json` and
-links to the new release.
+links to the new release. If Digger says it comes with Ultra while FBRX Endpoint already runs Ultra or Black Hole
+Edition, the copy may be too old to follow Endpoint (Digger before 1.4.0 does not follow Endpoint's support mode): the
+locked screen then offers the newer version. On Windows, Digger and FBRX View have their own taskbar buttons, apart
+from FBRX Endpoint's.

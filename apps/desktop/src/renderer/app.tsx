@@ -216,6 +216,10 @@ function DiggerLocked() {
     if (tier && atLeast(tier, 'ultra')) location.reload();
   }, [tier]);
   const pro = tier === 'basic';
+  // An older copy may not follow everything FBRX Endpoint shares (Digger before 1.4.0 missed Endpoint's support mode and
+  // developer unlock), and the locked screen hides Settings → Updates: offer the newer version here.
+  const release = useCore('release.status', undefined, ['release.changed']);
+  const newer = release.data?.state === 'available' && release.data.latest ? release.data.latest : null;
   return (
     <div className="digger-locked">
       <div className="digger-locked-card">
@@ -228,9 +232,20 @@ function DiggerLocked() {
             ? `FBRX Endpoint on this computer runs ${TIER_SHORT.basic}. ${SIDE.name} opens with ${TIER_SHORT.ultra} or ${TIER_SHORT.blackhole}: change your edition in FBRX Endpoint (Settings → Edition) and ${SIDE.name} opens by itself.`
             : `${SIDE.name} runs at the edition of FBRX Endpoint on this computer. Install FBRX Endpoint and sign in to your FBRX account with ${TIER_SHORT.ultra} (or ${TIER_SHORT.blackhole}), and ${SIDE.name} opens by itself.`}
         </p>
+        {newer && (
+          <p>
+            This is {SIDE.name} {release.data?.currentVersion}. Version {newer.version} is out: if FBRX Endpoint already
+            runs {TIER_SHORT.ultra} or {TIER_SHORT.blackhole} here, install it and {SIDE.name} opens.
+          </p>
+        )}
         <div className="digger-locked-actions">
+          {newer && (
+            <Button variant="primary" icon="download" onClick={() => openExternal(newer.download)}>
+              Get {SIDE.name} {newer.version}
+            </Button>
+          )}
           {!pro && (
-            <Button variant="primary" icon="download" onClick={() => openExternal('https://github.com/samfoxhuntress/FBRX/releases')}>
+            <Button variant={newer ? 'ghost' : 'primary'} icon="download" onClick={() => openExternal('https://github.com/samfoxhuntress/FBRX/releases')}>
               Get FBRX Endpoint
             </Button>
           )}
