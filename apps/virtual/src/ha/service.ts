@@ -28,6 +28,7 @@ import {
   type HaState,
   type HaStatus,
   type HaStep,
+  type HaCableView,
 } from '@fbrx/shared';
 import {
   HA_SIGNED_TYPE,
@@ -46,6 +47,7 @@ import {
 import type { ServerAlerts } from '../alerts/service';
 import { badRequest, conflict, forbidden, notFound, unauthorized } from '../errors';
 import { Heartbeat, type Beat, type HaPathName } from './heartbeat';
+import { cableAddresses, type CablePort, type CablePorts } from './cable';
 import type { CopyAck, CopyBatch, HaCopy } from './copy';
 
 /**
@@ -70,6 +72,14 @@ import type { CopyAck, CopyBatch, HaCopy } from './copy';
 const KEY = { pair: 'ha.pair', code: 'ha.code', keys: 'ha.witness.keys', leases: 'ha.witness.leases', gate: 'ha.gate' } as const;
 /** Files the active server keeps the standby's copy of (DHCP's leases) are looked at this often. */
 const FILES_EVERY_MS = 1000;
+/** How often the primary looks for a cable between the two (while there is none, or it has gone quiet). */
+const CABLE_EVERY_MS = 10_000;
+/** Silent this long on the cable it found: it looks again (the cable moved to another port, or was pulled). */
+const CABLE_LOST_MS = 30_000;
+/** What goes over the cable when there is one: the copies. */
+const BULK_OPS = new Set(['copy', 'file', 'stream']);
+/** Asked again over the cable when the network does not answer: harmless twice. */
+const EITHER_PATH_OPS = new Set(['hello', 'config', 'availability', 'cable']);
 const CODE_MS = 30 * 60_000;
 const KEEP_EVENTS = 300;
 /** The standby's code is valid for this long, for this many tries. */
@@ -107,6 +117,8 @@ interface StoredPair {
   settings: HaSettings;
   partner: Partner;
   witness: { url: string; fingerprint: string | null; id: string; secret: string } | null;
+  /** The cable between the two that they found by themselves: each one's port and address on it. */
+  cable?: { port: string; partnerPort: string; mine: string; theirs: string; prefix: number; speedMbps: number | null } | null;
 }
 
 interface StoredCode {
@@ -167,6 +179,8 @@ export interface HaServiceOptions {
   handBackAfterMs?: number;
   /** At most this long without a word and the partner still counts as heard (HEAR_MS; tests make it shorter). */
   hearMs?: number;
+  /** This server's free network ports, to find a cable straight to the partner (null: never). */
+  cable?: CablePorts | null;
   /** The roles' data, copied to the standby. */
   copy?: HaCopy;
   /** The roles' own copies (the file shares), alongside. */
@@ -218,7 +232,7 @@ const JoinSchema = z.object({
   key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
 
-const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability', 'hold', 'update']) }).passthrough();
+const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream', 'availability', 'hold', 'update', 'cable']) }).passthrough();
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -233,6 +247,9 @@ const seconds = (ms: number) => (ms >= 120_000 ? `${Math.round(ms / 60_000)} min
  * lease stays this short.
  */
 const HEAR_MS = 30_000;
+
+/** The partner answered with an error (as opposed to not answering): it is not asked again another way. */
+class PeerAnswer extends Error {}
 
 export class HaService {
   private pair: StoredPair | null = null;
@@ -256,6 +273,10 @@ export class HaService {
    * meanwhile is expected, and does not make this server start by itself. Silence still does.
    */
   private holdUntil = 0;
+  /** Looking for the cable: when last, whether now, and what was found (for the page). */
+  private cableLook: { at: number; busy: boolean; problem: string | null } = { at: -Infinity, busy: false, problem: null };
+  /** Which way each request to the partner went (for the tests). */
+  readonly pathsUsed = { cable: 0, network: 0 };
   private nextTry = 0;
   private partnerStandbySince: number | null = null;
   /** Since when both have been the standby (nobody serving). */
@@ -322,6 +343,9 @@ export class HaService {
       this.o.copy?.becomeStandby();
       await this.o.roles.deactivate('Starting: waiting to hear the partner', { starting: true }).catch(() => undefined);
       await this.hb.start();
+      // The cable's address after a restart (it does not outlive one).
+      const c = this.pair.cable;
+      if (c && this.o.cable) await this.o.cable.assign(c.port, `${c.mine}/${c.prefix}`).catch((e) => this.o.log('warn', `High availability: the cable's address did not go back on ${c.port} (${(e as Error).message})`));
     }
     const every = (ms: number, fn: () => void) => {
       const t = setInterval(fn, ms);
@@ -425,7 +449,7 @@ export class HaService {
   pairNet(): { pairId: string; partnerIp: string; partnerLink: string | null; myLink: string | null } | null {
     const p = this.pair;
     if (!p) return null;
-    return { pairId: p.pairId, partnerIp: p.partner.network.split(':')[0]!, partnerLink: p.partner.link?.split(':')[0] ?? null, myLink: p.settings.linkAddress };
+    return { pairId: p.pairId, partnerIp: p.partner.network.split(':')[0]!, partnerLink: p.cable?.theirs ?? p.partner.link?.split(':')[0] ?? null, myLink: p.cable?.mine ?? p.settings.linkAddress };
   }
 
   /** This server's name, as the pair knows it. */
@@ -509,13 +533,13 @@ export class HaService {
     const ago = (t: number) => (Number.isFinite(t) ? iso(Date.now() - (now - t)) : null);
     const paths: HaPath[] = p
       ? [
-          ...(p.partner.link ? [{ name: 'link' as const, address: p.partner.link, up: now - this.heard.path.link < this.hearMs, lastHeardAt: ago(this.heard.path.link) }] : []),
+          ...(this.linkAddress() ? [{ name: 'link' as const, address: this.linkAddress()!, up: now - this.heard.path.link < this.hearMs, lastHeardAt: ago(this.heard.path.link) }] : []),
           { name: 'network' as const, address: p.partner.network, up: now - this.heard.path.network < this.hearMs, lastHeardAt: ago(this.heard.path.network) },
         ]
       : [];
     const warnings: string[] = [];
     if (p) {
-      if (!p.witness && !p.partner.link) warnings.push('There is no third vote and no dedicated link: if the network between the two breaks while both run, both serve. Add a third vote (FBRX Command or another FBRX Server).');
+      if (!p.witness && !this.linkAddress()) warnings.push('There is no third vote and no dedicated link: if the network between the two breaks while both run, both serve. Add a third vote (FBRX Command or another FBRX Server).');
       else if (!p.witness) warnings.push('There is no third vote: the standby takes over only when both paths are silent, and if both break while the primary still runs, both serve. Add a third vote.');
       if (p.partner.version !== this.o.version) warnings.push(`The two run different FBRX Server versions (${this.o.version} here, ${p.partner.version} on ${p.partner.name}): update the older one.`);
       const waiting = this.takeoverIn(now);
@@ -555,6 +579,7 @@ export class HaService {
       witnessKeys: this.keys().map(({ secret: _s, ...k }) => k),
       events,
       takeoverIn: this.takeoverIn(now),
+      cable: p ? this.cableView(now) : null,
       lastDrill: ((e) => (e ? { ...e, steps: JSON.parse(e.steps) as HaStep[] } : null))(this.o.db.get<{ id: number; at: string; kind: HaEventKind; text: string; steps: string }>("SELECT * FROM ha_events WHERE kind IN ('switchover', 'handback') ORDER BY id DESC LIMIT 1")),
       warnings,
     };
@@ -702,6 +727,7 @@ export class HaService {
   private leave(text: string) {
     const p = this.pair!;
     const wasActive = this.state === 'active';
+    if (p.cable && this.o.cable) void this.o.cable.clear(`${p.cable.mine}/${p.cable.prefix}`).catch(() => undefined);
     if (p.witness && wasActive) void this.witnessCall(true).catch(() => undefined);
     this.pair = null;
     this.save();
@@ -747,7 +773,8 @@ export class HaService {
     p.settings = next;
     this.save();
     if (moved) this.o.onAddressChange?.();
-    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack, address: next.address, vmCopy: next.vmCopy }, linkAddress: next.linkAddress }).catch((e) => {
+    if ((next.cable === 'off' || next.linkAddress) && p.cable) await this.dropCable();
+    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack, address: next.address, vmCopy: next.vmCopy, cable: next.cable, copyPath: next.copyPath }, linkAddress: next.linkAddress }).catch((e) => {
       throw conflict(`Saved here, but ${p.partner.name} did not take it: ${(e as Error).message}`);
     });
     return this.status();
@@ -798,7 +825,8 @@ export class HaService {
     const secret = this.secret();
     const base = { p: p.pairId, n: p.nodeId, b: this.boot, s: ++this.seq, t: p.term, st: this.state, pr: p.preference, h: this.hears(), ts: Date.now() };
     if (!this.dropped.send.has('network')) this.hb.send({ ...base, pa: 'network' }, p.partner.network, secret);
-    if (p.partner.link && !this.dropped.send.has('link')) this.hb.send({ ...base, pa: 'link' }, p.partner.link, secret);
+    const link = this.linkTarget();
+    if (link && !this.dropped.send.has('link')) this.hb.send({ ...base, pa: 'link' }, link, secret);
   }
 
   private onBeat(b: Beat) {
@@ -829,6 +857,11 @@ export class HaService {
     const p = this.pair;
     if (!p || this.busy) return;
     const now = mono();
+    // The network is how the two agree on the cable: the partner has to be heard on it.
+    if (p.preference === 'primary' && this.o.cable && now - this.heard.path.network < this.hearMs && now - this.cableLook.at >= Math.min(CABLE_EVERY_MS, 10 * this.hearMs)) {
+      this.cableLook.at = now;
+      void this.seekCable().catch((e) => this.o.log('warn', `High availability: looking for the cable: ${(e as Error).message}`));
+    }
     const hears = this.hears(now);
     const b = this.heard.beat;
     const switching = now < this.switchingUntil;
@@ -858,7 +891,7 @@ export class HaService {
         const none = this.noneServingSince === null ? 0 : now - this.noneServingSince;
         if (!hears) {
           // Silent for the whole takeover time (which can be minutes, to ride out the active server's restart).
-          if (silent === null || silent >= this.takeoverMs) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${p.partner.link ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
+          if (silent === null || silent >= this.takeoverMs) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${this.linkAddress() ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
         } else if (b?.st === 'stopped') await this.tryActive('takeover', `${p.partner.name} stopped serving`);
         else if (none > (p.preference === 'primary' ? 2 : 4) * this.hearMs && now >= this.holdUntil) await this.tryActive('start', 'Neither server was serving');
         break;
@@ -1202,6 +1235,8 @@ export class HaService {
     switch (m.op) {
       case 'hello':
         return { ok: true, state: this.state, version: this.o.version };
+      case 'cable':
+        return this.cableStep(m);
       case 'update': {
         // The active server updating the pair: this one (the standby) gets the update ready, then installs it.
         if (this.state === 'active') throw conflict(`${this.o.name} serves: it is updated last`);
@@ -1282,13 +1317,13 @@ export class HaService {
       case 'config': {
         const c = z
           .object({
-            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean(), address: z.string().max(64).nullable().optional(), vmCopy: VmCopyScheduleSchema.optional() }).optional(),
+            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean(), address: z.string().max(64).nullable().optional(), vmCopy: VmCopyScheduleSchema.optional(), cable: z.enum(['auto', 'off']).optional(), copyPath: z.enum(['cable-first', 'cable-only', 'network']).optional() }).optional(),
             linkAddress: z.string().max(64).nullable().optional(),
             witness: z.object({ url: z.string().url(), fingerprint: z.string().nullable(), id: z.string(), secret: z.string() }).nullable().optional(),
           })
           .parse(m);
         const was = p.settings.address ?? null;
-        if (c.settings) p.settings = { ...p.settings, ...c.settings, address: c.settings.address === undefined ? was : c.settings.address, vmCopy: c.settings.vmCopy ?? p.settings.vmCopy ?? VM_COPY_CONTINUOUS };
+        if (c.settings) p.settings = { ...p.settings, ...c.settings, address: c.settings.address === undefined ? was : c.settings.address, vmCopy: c.settings.vmCopy ?? p.settings.vmCopy ?? VM_COPY_CONTINUOUS, cable: c.settings.cable ?? p.settings.cable ?? 'auto', copyPath: c.settings.copyPath ?? p.settings.copyPath ?? 'cable-first' };
         if (c.linkAddress !== undefined) p.partner.link = c.linkAddress && isIPv4(c.linkAddress) ? `${c.linkAddress}:${p.partner.network.split(':')[1]}` : null;
         if (c.witness !== undefined) p.witness = c.witness ? { ...c.witness, secret: sealString(this.o.key, c.witness.secret, 'ha.witness.client') } : null;
         this.save();
@@ -1301,13 +1336,184 @@ export class HaService {
     }
   }
 
+  /**
+   * A request to the partner. The copies go over the cable when there is one (as the settings say); the rest over the
+   * network, and over the cable too when the network does not answer and asking twice does no harm.
+   */
   private async peer<T = unknown>(op: string, payload: object = {}, timeoutMs = 10_000): Promise<T> {
     const p = this.pair!;
+    const cable = this.cableUrl();
+    const path = p.settings.copyPath ?? 'cable-first';
+    if (BULK_OPS.has(op) && path !== 'network' && this.linkAddress()) {
+      if (cable) {
+        try {
+          this.pathsUsed.cable++;
+          return await this.peerAt<T>(cable, op, payload, timeoutMs);
+        } catch (e) {
+          if (path === 'cable-only') throw e;
+        }
+      } else if (path === 'cable-only') throw new Error(`the cable between ${this.o.name} and ${p.partner.name} is down: copying waits for it (Settings, Copy over)`);
+    }
+    try {
+      this.pathsUsed.network++;
+      return await this.peerAt<T>(p.partner.url, op, payload, timeoutMs);
+    } catch (e) {
+      if (!cable || !EITHER_PATH_OPS.has(op) || e instanceof PeerAnswer) throw e;
+      this.pathsUsed.cable++;
+      return this.peerAt<T>(cable, op, payload, timeoutMs);
+    }
+  }
+
+  private async peerAt<T = unknown>(url: string, op: string, payload: object = {}, timeoutMs = 10_000): Promise<T> {
+    const p = this.pair!;
     const body = JSON.stringify({ pair: p.pairId, from: p.nodeId, op, ...payload });
-    const r = await this.https(`${p.partner.url}/v1/ha/peer`, { method: 'POST', headers: { 'content-type': HA_SIGNED_TYPE, [HA_WITNESS_SIGNATURE]: signHaRequest(body, this.secret()) }, body, signal: AbortSignal.timeout(timeoutMs) }, p.partner.fingerprint);
+    const r = await this.https(`${url}/v1/ha/peer`, { method: 'POST', headers: { 'content-type': HA_SIGNED_TYPE, [HA_WITNESS_SIGNATURE]: signHaRequest(body, this.secret()) }, body, signal: AbortSignal.timeout(timeoutMs) }, p.partner.fingerprint);
     const j = (await r.json().catch(() => null)) as (T & { error?: { message: string } }) | null;
-    if (!r.ok) throw new Error(j?.error?.message ?? `${p.partner.name} answered ${r.status}`);
+    if (!r.ok) throw new PeerAnswer(j?.error?.message ?? `${p.partner.name} answered ${r.status}`);
     return j as T;
+  }
+
+  // ------------------------------------------------------------------------------------------- the cable
+
+  /** The partner's heartbeat on the cable or the dedicated link (host:port), as written on the page. */
+  private linkAddress(): string | null {
+    const p = this.pair;
+    if (!p) return null;
+    return p.cable ? `${p.cable.theirs}:${p.partner.network.split(':')[1]}` : p.partner.link;
+  }
+
+  /** Where the heartbeat goes on the cable from here (null: not now). */
+  private linkTarget(): string | null {
+    const p = this.pair;
+    if (!p?.cable) return p?.partner.link ?? null;
+    const host = this.o.cable?.route(p.cable.theirs) ?? null;
+    return host ? `${host}:${p.partner.network.split(':')[1]}` : null;
+  }
+
+  /** The partner's console over the cable, while it is heard there. */
+  private cableUrl(): string | null {
+    const p = this.pair;
+    if (!p || mono() - this.heard.path.link >= this.hearMs) return null;
+    const host = p.cable ? (this.o.cable?.route(p.cable.theirs) ?? null) : p.partner.link?.split(':')[0];
+    return host ? `https://${host}:${new URL(p.partner.url).port || 443}` : null;
+  }
+
+  private cableView(now: number): HaCableView {
+    const p = this.pair!;
+    const up = now - this.heard.path.link < this.hearMs;
+    const path = p.settings.copyPath ?? 'cable-first';
+    const copies: HaCableView['copies'] = path === 'network' || !this.linkAddress() ? 'network' : up ? 'cable' : path === 'cable-only' ? 'waiting' : 'network';
+    if (p.settings.linkAddress) return { state: 'manual', port: null, partnerPort: null, speedMbps: null, address: p.settings.linkAddress, up, copies, problem: null };
+    if (p.settings.cable === 'off' || !this.o.cable) return { state: 'off', port: null, partnerPort: null, speedMbps: null, address: null, up: false, copies: 'network', problem: this.o.cable ? null : 'This server cannot look for a cable (it is not on FBRX Server’s own system)' };
+    const c = p.cable;
+    if (c) return { state: 'found', port: c.port, partnerPort: c.partnerPort, speedMbps: c.speedMbps, address: c.mine, up, copies, problem: up ? null : `Nothing heard over the cable on ${c.port}: is it still in?` };
+    return { state: this.cableLook.busy ? 'looking' : 'none', port: null, partnerPort: null, speedMbps: null, address: null, up: false, copies, problem: this.cableLook.problem };
+  }
+
+  /**
+   * On the primary: finds the cable between the two, with the partner's help over the network (see cable.ts). Only
+   * while there is none, or the one found has gone quiet.
+   */
+  private async seekCable(): Promise<void> {
+    const p = this.pair;
+    const ports = this.o.cable;
+    if (!p || !ports || p.settings.cable === 'off' || p.settings.linkAddress || this.cableLook.busy) return;
+    if (p.cable && mono() - this.heard.path.link < Math.min(CABLE_LOST_MS, 5 * this.hearMs)) return;
+    this.cableLook.busy = true;
+    try {
+      const mine = (await ports.free()).filter((x) => x.carrier);
+      const theirs = ((await this.peer<{ ports: CablePort[] }>('cable', { step: 'free' }, 15_000)).ports ?? []).filter((x) => x.carrier);
+      if (!mine.length || !theirs.length) {
+        if (p.cable) await this.dropCable();
+        this.cableLook.problem = !mine.length ? `No free port of ${this.o.name} has a cable in` : `No free port of ${p.partner.name} has a cable in`;
+        return;
+      }
+      const a = cableAddresses(p.pairId);
+      const [me, them] = [a.primary, a.standby];
+      // The port it was on first, then the others.
+      const order = <T extends { name: string }>(list: T[], first?: string) => [...list].sort((x, y) => Number(y.name === first) - Number(x.name === first));
+      for (const m of order(mine, p.cable?.port))
+        for (const t of order(theirs, p.cable?.partnerPort)) {
+          await ports.assign(m.name, `${me}/${a.prefix}`);
+          await this.peer('cable', { step: 'try', port: t.name, address: `${them}/${a.prefix}` });
+          if (await this.cableAnswers(them)) {
+            const speedMbps = m.speedMbps && t.speedMbps ? Math.min(m.speedMbps, t.speedMbps) : (m.speedMbps ?? t.speedMbps);
+            const found = { port: m.name, partnerPort: t.name, mine: me, theirs: them, prefix: a.prefix, speedMbps };
+            await this.peer('cable', { step: 'found', cable: { ...found, port: t.name, partnerPort: m.name, mine: them, theirs: me } });
+            const was = p.cable;
+            p.cable = found;
+            this.save();
+            this.cableLook.problem = null;
+            if (!was || was.port !== found.port) this.o.log('info', `High availability: found the cable to ${p.partner.name} (${m.name} here, ${t.name} there)`);
+            return;
+          }
+        }
+      await this.dropCable();
+      this.cableLook.problem = `A cable is in, but ${this.o.name} and ${p.partner.name} do not reach each other over it`;
+    } finally {
+      this.cableLook.busy = false;
+    }
+  }
+
+  /** The partner answers at its cable address (a few tries: the two learn each other's port first). */
+  private async cableAnswers(address: string): Promise<boolean> {
+    const p = this.pair!;
+    for (let i = 0; i < 3; i++) {
+      const host = this.o.cable?.route(address) ?? null;
+      if (host) {
+        const ok = await this.peerAt(`https://${host}:${new URL(p.partner.url).port || 443}`, 'hello', {}, 2500).then(
+          () => true,
+          () => false,
+        );
+        if (ok) return true;
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return false;
+  }
+
+  /** Takes the cable's address off both (it was pulled, or turned off). */
+  private async dropCable(): Promise<void> {
+    const p = this.pair;
+    if (!p) return;
+    const a = cableAddresses(p.pairId);
+    const mine = p.preference === 'primary' ? a.primary : a.standby;
+    await this.o.cable?.clear(`${mine}/${a.prefix}`).catch(() => undefined);
+    await this.peer('cable', { step: 'clear' }).catch(() => undefined);
+    if (p.cable) {
+      p.cable = null;
+      this.save();
+    }
+  }
+
+  /** On the partner of the one looking: its side of finding the cable. */
+  private async cableStep(m: Record<string, unknown>): Promise<unknown> {
+    const p = this.pair!;
+    const ports = this.o.cable;
+    const step = z.object({ step: z.enum(['free', 'try', 'found', 'clear']) }).parse(m).step;
+    const a = cableAddresses(p.pairId);
+    const mine = `${p.preference === 'primary' ? a.primary : a.standby}/${a.prefix}`;
+    if (step === 'free') return { ports: ports && p.settings.cable !== 'off' && !p.settings.linkAddress ? await ports.free() : [] };
+    if (!ports) throw conflict(`${this.o.name} cannot look for a cable`);
+    if (step === 'try') {
+      const { port, address } = z.object({ port: z.string().regex(/^[A-Za-z0-9._-]{1,15}$/), address: z.string() }).parse(m);
+      if (address !== mine) throw badRequest('That is not this server’s cable address');
+      await ports.assign(port, mine);
+      return { ok: true };
+    }
+    if (step === 'found') {
+      const { cable } = z.object({ cable: z.object({ port: z.string().max(15), partnerPort: z.string().max(15), mine: z.string().max(15), theirs: z.string().max(15), prefix: z.number().int(), speedMbps: z.number().nullable() }) }).parse(m);
+      if (`${cable.mine}/${cable.prefix}` !== mine) throw badRequest('That is not this server’s cable address');
+      p.cable = cable;
+      this.save();
+      return { ok: true };
+    }
+    await ports.clear(mine);
+    if (p.cable) {
+      p.cable = null;
+      this.save();
+    }
+    return { ok: true };
   }
 
   /** HTTPS to the partner or the third vote: pinned to the fingerprint trusted, or checked by the system's authorities. */

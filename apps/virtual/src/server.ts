@@ -72,6 +72,7 @@ import { troubleshootRoutes } from './routes/troubleshoot';
 import { TimeService } from './time/service';
 import { FilesService } from './files/service';
 import { LinuxFilesSystem, run as runCommand, SimulatedFilesSystem, type FilesSystem } from './files/system';
+import { LinuxCablePorts, type CablePorts } from './ha/cable';
 import { memoryNft } from './files/priority';
 import { LibvirtTimeDriver, SimulatedTimeDriver, type TimeDriver } from './time/driver';
 import { LinuxTimeCopier, SimulatedTimeCopier, type TimeCopier } from './time/copy-out';
@@ -106,6 +107,8 @@ export interface BuildOptions {
   hypervisor?: Hypervisor;
   /** This server's own updates (tests; by default FBRX Server's, on an installed one). */
   updater?: ServerUpdater | null;
+  /** This server's free ports, for a cable straight to its partner (tests: a pretend one; default: the system's). */
+  haCable?: CablePorts | null;
   /** Talks to the management controller with this instead of HTTPS (tests). */
   bmcFetch?: typeof fetch;
   /** Talks to the server's FBRX core with this (tests). */
@@ -215,6 +218,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     heartbeatMs: config.ha.heartbeatMs,
     handBackAfterMs: config.ha.handBackAfterMs,
     hearMs: config.ha.hearMs,
+    // On FBRX Server's own system the pair finds a cable between the two by itself.
+    cable: opts.haCable !== undefined ? opts.haCable : config.ha.address === 'linux' ? new LinuxCablePorts({ run: runCommand, log: (level, msg) => app.log[level](msg) }) : null,
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {

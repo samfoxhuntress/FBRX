@@ -296,6 +296,57 @@ export const HOWTOS: Howto[] = [
     ]
   },
   {
+    "id": "ha-cable",
+    "title": "Copy over a cable between the two servers of a pair",
+    "summary": "Plug a cable straight between the two FBRX Servers of a high-availability pair and they find it by themselves, then copy over it instead of your network.",
+    "product": "FBRX Server",
+    "audience": "administrators",
+    "edition": "blackhole",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "The two servers of a pair copy everything to the standby: the virtual machines' disks, the files in the shares and the\nrest. With a network cable straight between them, that copying stays off your network, and the two still hear each\nother if the network between them breaks."
+      },
+      {
+        "k": "h",
+        "text": "Before you start"
+      },
+      {
+        "k": "md",
+        "text": "* Pair the two servers (**High availability** in the console's menu).\n* Each needs a free network port: one with nothing set up on it (no address of its own, not in a bridge)."
+      },
+      {
+        "k": "h",
+        "text": "Plug it in"
+      },
+      {
+        "k": "md",
+        "text": "1. Plug a network cable into the free port of each server.\n2. On either server, open **High availability**, then **Settings**. Within a few seconds **Cable between the two** shows\n   the port on each server and the speed, and that the copies go over it. In **The pair**, the two are joined by\n   **Cable** and **Network**."
+      },
+      {
+        "k": "img",
+        "src": "ha-cable.png",
+        "alt": "The cable found, and the copies going over it"
+      },
+      {
+        "k": "h",
+        "text": "Choose what the copies go over"
+      },
+      {
+        "k": "md",
+        "text": "In **Copy over**, pick:"
+      },
+      {
+        "k": "md",
+        "text": "* **The cable, else the network**: while the cable is down, the copies take the network (the default).\n* **The cable only**: while it is down, copying waits; the page says the standby is behind.\n* **The network**: the cable carries only the heartbeat."
+      },
+      {
+        "k": "note",
+        "text": "**Good to know:** no addresses to type: the two give each end of the cable an address of their own (in 169.254.0.0/16)\nand put it back after a restart. Pulled out or moved to other ports, the cable is looked for again. Turn off **Find a\ncable straight between the two by itself** to keep FBRX from using free ports."
+      }
+    ]
+  },
+  {
     "id": "directory-one-account",
     "title": "Give everyone one account with the FBRX directory",
     "summary": "Add people once on your FBRX Server, choose what each may do, and give them accounts on your computers.",

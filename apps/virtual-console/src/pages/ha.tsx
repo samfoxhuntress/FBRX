@@ -93,7 +93,6 @@ function PairDialog({ onClose, reload }: { onClose: () => void; reload: () => Pr
   const [address, setAddress] = useState('');
   const [cert, setCert] = useState<{ fingerprint: string; subject: string } | null>(null);
   const [code, setCode] = useState('');
-  const [link, setLink] = useState('');
   const { run, busy } = useAction();
   return (
     <Modal
@@ -104,7 +103,7 @@ function PairDialog({ onClose, reload }: { onClose: () => void; reload: () => Pr
         <>
           <Button onClick={onClose}>Cancel</Button>
           {cert ? (
-            <Button variant="primary" loading={busy === 'pair'} disabled={code.replace(/[^a-z0-9]/gi, '').length < 10} onClick={() => void run('pair', () => api('POST', '/v1/ha/pair', { address, fingerprint: cert.fingerprint, code, linkAddress: link.trim() || null }).then(() => (onClose(), reload())), 'Paired: the standby is catching up')}>
+            <Button variant="primary" loading={busy === 'pair'} disabled={code.replace(/[^a-z0-9]/gi, '').length < 10} onClick={() => void run('pair', () => api('POST', '/v1/ha/pair', { address, fingerprint: cert.fingerprint, code }).then(() => (onClose(), reload())), 'Paired: the standby is catching up')}>
               Pair
             </Button>
           ) : (
@@ -127,9 +126,9 @@ function PairDialog({ onClose, reload }: { onClose: () => void; reload: () => Pr
             <Field label="Pairing code">
               <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-FGHJK" autoComplete="off" />
             </Field>
-            <Field label="This server on a dedicated link (optional)" help="When a cable joins the two servers directly: this server’s address on it. The heartbeat goes both ways then, so one broken path is not a takeover.">
-              <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="10.99.0.1" />
-            </Field>
+            <p className="fx-muted" style={{ margin: 0, fontSize: 13 }}>
+              A cable straight between the two (a free port on each) is found by itself once they are paired: the copies go over it.
+            </p>
           </>
         )}
       </div>
@@ -204,7 +203,7 @@ function Pair({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
           <ServerBox name={me.name} here state={me.state} preference={me.preference} />
           <div className="ha-paths">
             {s.paths.map((path) => (
-              <PathLine key={path.name} path={path} />
+              <PathLine key={path.name} path={path} cable={s.cable?.state === 'found'} />
             ))}
           </div>
           <ServerBox name={p.name} state={p.heard ? p.state : null} preference={p.preference} lastHeardAt={p.lastHeardAt} url={p.url} />
@@ -270,12 +269,12 @@ function ServerBox({ name, here, state, preference, lastHeardAt, url }: { name: 
   );
 }
 
-function PathLine({ path }: { path: HaPath }) {
+function PathLine({ path, cable }: { path: HaPath; cable?: boolean }) {
   return (
     <div className={`ha-path ${path.up ? 'is-up' : 'is-down'}`} title={`${path.address}${path.lastHeardAt ? ` · last heard ${timeAgo(path.lastHeardAt)}` : ''}`}>
       <span className="ha-path-line" />
       <small>
-        {path.name === 'link' ? 'Dedicated link' : 'Network'} · {path.up ? 'heard' : 'silent'}
+        {path.name === 'link' ? (cable ? 'Cable' : 'Dedicated link') : 'Network'} · {path.up ? 'heard' : 'silent'}
       </small>
     </div>
   );
@@ -459,12 +458,13 @@ function Settings({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
   const [takeover, setTakeover] = useState(String(s.settings.takeoverMs / (inMinutes ? 60_000 : 1000)));
   const [unit, setUnit] = useState<'s' | 'min'>(inMinutes ? 'min' : 's');
   const [link, setLink] = useState(s.settings.linkAddress ?? '');
+  const [byHand, setByHand] = useState(false);
   const { run, busy } = useAction();
   const ms = Math.round(Number(takeover) * (unit === 'min' ? 60_000 : 1000));
   const bad = !Number.isFinite(ms) || ms < 600 || ms > HA_TAKEOVER_MAX_MS;
   const save = (patch: Record<string, unknown>, done: string) => void run('save', () => api('PUT', '/v1/ha/settings', patch).then(reload), done);
   return (
-    <Card title="Settings" subtitle="Both servers use the same, apart from each one’s dedicated link address.">
+    <Card title="Settings" subtitle="Both servers use the same, apart from a link’s addresses set by hand.">
       <div className="fx-form">
         <Field
           label="Take over after"
@@ -497,18 +497,75 @@ function Settings({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
           onChange={(on) => save({ autoHandBack: on }, on ? 'The work goes back to the primary by itself' : 'Handing back is up to you')}
           label="Hand the work back to the primary by itself, once it is back and has been ready for a minute"
         />
-        <Field label="This server on a dedicated link" help="Its address on a cable straight to the other server, when there is one; empty when there is none.">
-          <div className="fx-actions">
-            <Input value={link} placeholder="10.99.0.1" style={{ width: 180 }} disabled={!app.can('admin')} onChange={(e) => setLink(e.target.value)} />
-            {app.can('admin') && (
-              <Button size="sm" disabled={(link.trim() || null) === s.settings.linkAddress} loading={busy === 'save'} onClick={() => save({ linkAddress: link.trim() || null }, 'Saved: the heartbeat goes on the link too')}>
-                Save
-              </Button>
-            )}
+        <CableField s={s} save={save} busy={busy === 'save'} />
+        {(byHand || s.settings.linkAddress) && (
+          <Field label="This server on a dedicated link, by hand" help="Its address on a link to the other server that FBRX does not find by itself (through a switch of its own, say); empty to let FBRX find a cable.">
+            <div className="fx-actions">
+              <Input value={link} placeholder="10.99.0.1" style={{ width: 180 }} disabled={!app.can('admin')} onChange={(e) => setLink(e.target.value)} />
+              {app.can('admin') && (
+                <Button size="sm" disabled={(link.trim() || null) === s.settings.linkAddress} loading={busy === 'save'} onClick={() => save({ linkAddress: link.trim() || null }, link.trim() ? 'Saved: the heartbeat and the copies go on the link too' : 'Saved: FBRX looks for a cable by itself')}>
+                  Save
+                </Button>
+              )}
+            </div>
+          </Field>
+        )}
+        {!byHand && !s.settings.linkAddress && app.can('admin') && (
+          <div>
+            <Button size="sm" variant="ghost" onClick={() => setByHand(true)}>
+              Set a link’s addresses by hand…
+            </Button>
           </div>
-        </Field>
+        )}
       </div>
     </Card>
+  );
+}
+
+/** The cable straight between the two: found (where), looked for, or off; and what the copies go over. */
+function CableField({ s, save, busy }: { s: HaStatus; save: (patch: Record<string, unknown>, done: string) => void; busy: boolean }) {
+  const app = useApp();
+  const c = s.cable;
+  if (!c) return null;
+  const partner = s.partner?.name ?? 'the other server';
+  const speed = (mbps: number | null) => (mbps ? (mbps >= 1000 ? ` · ${mbps / 1000} Gbit/s` : ` · ${mbps} Mbit/s`) : '');
+  const where =
+    c.state === 'found'
+      ? `${c.port} here, ${c.partnerPort} on ${partner}${speed(c.speedMbps)}`
+      : c.state === 'manual'
+        ? `Set by hand: ${c.address}`
+        : c.state === 'looking'
+          ? 'Looking for it…'
+          : c.state === 'off'
+            ? 'Not looked for'
+            : (c.problem ?? 'None found: plug a cable into a free port of each server, and they find it by themselves within seconds');
+  const tone = c.state === 'found' || c.state === 'manual' ? (c.up ? 'good' : 'warning') : 'neutral';
+  const copies = c.copies === 'cable' ? 'the copies go over it' : c.copies === 'waiting' ? 'the copies wait for it' : 'the copies go over the network';
+  return (
+    <Field label="Cable between the two" help={c.state === 'found' || c.state === 'manual' || c.state === 'off' ? (c.problem ?? undefined) : undefined}>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <div>
+          <Status tone={tone}>{c.state === 'found' || c.state === 'manual' ? `${where} · ${copies}` : where}</Status>
+        </div>
+        {c.state !== 'manual' && (
+          <Toggle checked={s.settings.cable !== 'off'} disabled={!app.can('admin') || busy} onChange={(on) => save({ cable: on ? 'auto' : 'off' }, on ? 'FBRX looks for a cable between the two' : 'The cable is not used')} label="Find a cable straight between the two by itself (a free port on each)" />
+        )}
+        <div className="fx-actions">
+          <span>Copy over</span>
+          <Select
+            value={s.settings.copyPath}
+            disabled={!app.can('admin') || busy}
+            style={{ width: 360 }}
+            onChange={(e) => save({ copyPath: e.target.value }, 'Saved on both servers')}
+            options={[
+              { value: 'cable-first', label: 'The cable, else the network' },
+              { value: 'cable-only', label: 'The cable only (copying waits while it is down)' },
+              { value: 'network', label: 'The network' },
+            ]}
+          />
+        </div>
+      </div>
+    </Field>
   );
 }
 

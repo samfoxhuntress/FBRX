@@ -145,6 +145,13 @@ export const HaSettingsSchema = z.object({
   address: z.string().trim().max(64).nullable().default(null),
   /** When the running virtual machines are copied (continuously unless set otherwise). */
   vmCopy: VmCopyScheduleSchema.default(VM_COPY_CONTINUOUS),
+  /** Find a cable straight between the two by itself (auto), or not (off). */
+  cable: z.enum(['auto', 'off']).default('auto'),
+  /**
+   * What the copies go over: the cable when there is one, else the network (cable-first); the cable only, copying
+   * waiting while it is down (cable-only); or the network.
+   */
+  copyPath: z.enum(['cable-first', 'cable-only', 'network']).default('cable-first'),
 });
 export type HaSettings = z.infer<typeof HaSettingsSchema>;
 
@@ -158,9 +165,11 @@ export const HaSettingsPatchSchema = z.object({
   linkAddress: HaSettingsSchema.shape.linkAddress.optional(),
   address: z.string().trim().max(64).nullable().optional(),
   vmCopy: VmCopyScheduleSchema.optional(),
+  cable: z.enum(['auto', 'off']).optional(),
+  copyPath: z.enum(['cable-first', 'cable-only', 'network']).optional(),
 });
 
-export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null, address: null, vmCopy: VM_COPY_CONTINUOUS };
+export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null, address: null, vmCopy: VM_COPY_CONTINUOUS, cable: 'auto', copyPath: 'cable-first' };
 
 /** How a role's copy stands: on the active server how far behind the standby is, on the standby how current it is. */
 export interface HaCopyView {
@@ -212,8 +221,25 @@ export interface HaStatus {
   lastDrill: HaEvent | null;
   /** On the standby while the active server is silent and the takeover time has not run out: how long is left (ms). */
   takeoverIn?: number | null;
+  /** A cable straight between the two: found (and on which ports), being looked for, none, off, or set by hand. */
+  cable?: HaCableView | null;
   /** What could go wrong with this setup, in words. */
   warnings: string[];
+}
+
+export interface HaCableView {
+  state: 'found' | 'looking' | 'none' | 'off' | 'manual';
+  /** This server's port with the cable, and the other server's. */
+  port: string | null;
+  partnerPort: string | null;
+  speedMbps: number | null;
+  /** This server's address on it. */
+  address: string | null;
+  /** Heard over it just now. */
+  up: boolean;
+  /** Where the copies go now: over the cable, over the network, or waiting for the cable. */
+  copies: 'cable' | 'network' | 'waiting';
+  problem: string | null;
 }
 
 /** What a heartbeat carries (signed with the pair's secret). */

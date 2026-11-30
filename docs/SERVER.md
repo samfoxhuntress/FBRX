@@ -613,8 +613,8 @@ standby shows next to its code, and type the code. Both must run the same FBRX S
 talk only over HTTPS that both check. What the standby kept before is replaced by the primary's copy, and the standby
 takes the primary's key, so passwords sealed on one open on the other.
 
-**Who serves.** The two hear each other several times a second, on the network and on a **dedicated link** (a cable
-between the two) when you give each its address there. When the standby hears nothing for the **takeover time** it
+**Who serves.** The two hear each other several times a second, on the network and on a **cable** straight between the
+two when there is one (below). When the standby hears nothing for the **takeover time** it
 takes over by itself. It is a second unless you change it (**Settings → Take over after**, from 0.6 seconds to 60
 minutes): a second suits a pair of gates; a few minutes rides out a restart of the active server without moving its
 virtual machines, while the page on the standby counts down. Meanwhile nothing runs what was on the silent server, so
@@ -631,6 +631,17 @@ never serve at once. Without a third vote the page says what that risks. For a p
 your own network (not on the internet beyond the gate), so the standby can still reach it when the gate is down. And
 not FBRX Command on the pair itself: it would stop with the active server. In FBRX Command, **Alerts → High
 availability: third vote** makes the key ([ADMIN_CONSOLE.md](ADMIN_CONSOLE.md#alerts)).
+
+**A cable between the two.** Plug a network cable into a free port of each server (one with nothing set up on it) and
+the two find it by themselves within seconds, with no addresses to type: they agree over the network which ports it
+joins, and give each end an address of the pair's own (in 169.254.0.0/16, used by nothing else). **Settings → Cable
+between the two** then shows its ports and speed. The heartbeat goes over it too, so one broken path is not a takeover,
+and the copies go over it instead of the network: the virtual machines' disks, the files in the shares and the rest.
+**Copy over** chooses: **the cable, else the network** (the default: while the cable is down the copies take the
+network), **the cable only** (while it is down copying waits, and the page and the alerts say the standby is behind),
+or **the network**. Pulled out or moved to other ports, the cable is looked for again. Turn **Find a cable straight
+between the two by itself** off to keep FBRX from bringing up and using free ports. For a link the two cannot find
+(through a switch of its own, say), **Set a link's addresses by hand** takes each server's address on it, as before.
 
 **What is copied.** Each change is copied to the standby as it is made, role by role, and the page shows how far behind
 each is: everyone's accounts (the directory) and where alerts go, FBRX Gate (its configuration and every commit),
