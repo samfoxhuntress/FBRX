@@ -229,8 +229,10 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
     };
     try {
       for (const d of vm.disks) {
-        // Read-only and without taking the image's lock: the machine can still be started meanwhile.
-        const s = await QemuNbd.start(this.sock(`offline-${vm.id}-${d.target}`), ['--read-only', '--force-share', '--format', d.format, ...(since ?? []).flatMap((b) => ['--bitmap', b]), d.path]);
+        // Read-only and without taking the image's lock (qemu-nbd has no --force-share): the machine can still be
+        // started meanwhile, and a copy that saw it start is not used.
+        const opts = `driver=${d.format},file.driver=file,file.filename=${d.path.replace(/,/g, ',,')},file.locking=off`;
+        const s = await QemuNbd.start(this.sock(`offline-${vm.id}-${d.target}`), ['--read-only', ...(since ?? []).flatMap((b) => ['--bitmap', b]), '--image-opts', opts]);
         served.set(d.target, s);
         clients.set(d.target, await NbdClient.open({ path: s.socket }, ''));
       }

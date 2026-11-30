@@ -61,7 +61,7 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
   async function readImage(file: string, offset: number, length: number): Promise<Buffer> {
     const sock = join(dir, 'look.sock');
     const pid = join(dir, 'look.pid');
-    sh('qemu-nbd', ['--fork', '--persistent', '--pid-file', pid, '--socket', sock, '--read-only', '--force-share', '--format', 'qcow2', file]);
+    sh('qemu-nbd', ['--fork', '--persistent', '--pid-file', pid, '--socket', sock, '--read-only', '--image-opts', `driver=qcow2,file.driver=file,file.filename=${file},file.locking=off`]);
     try {
       const c = await NbdClient.open({ path: sock }, '');
       const b = await c.read(offset, length);
@@ -131,6 +131,7 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
         return standby.receive(op);
       },
     });
+    active.setActive(true);
     const vm = (await src.list()).find((v) => v.id === id)!;
     expect(vm.disks.map((d) => [d.target, d.format, d.rel])).toEqual([['sdc', 'qcow2', `${name}.qcow2`]]);
     const copy = dst.path({ vm: id, target: 'sdc', rel: vm.disks[0]!.rel });
@@ -146,7 +147,9 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
     try {
       // 1. The first copy, then only a change.
       guest('write -P 0xab 1M 64k');
-      expect((await round('first copy')).ok).toBe(true);
+      const first = await round('first copy');
+      expect(first.ok).toBe(true);
+      expect(first.bytes).toBeGreaterThanOrEqual(65536);
       expect(await has(1 << 20, 65536, 0xab)).toBe(true);
       guest('write -P 0xcd 300M 4k');
       const second = await round('a change of 4 KiB');

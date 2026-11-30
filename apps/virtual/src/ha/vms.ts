@@ -98,6 +98,8 @@ export interface VmDiskTarget {
   apply(disk: TargetDisk): Promise<void>;
   discard(disk: TargetDisk): Promise<void>;
   remove(disk: TargetDisk): Promise<void>;
+  /** The machine as defined here (from a time this server served it), when it is off: deleted on the active server. */
+  forget?(vm: string): Promise<void>;
 }
 
 /** A disk's copy on the standby: the machine's id, its target, and where the active server keeps it. */
@@ -227,6 +229,8 @@ export class VmMirror implements HaStream {
   /** The machine a round is on now. */
   private copying: string | null = null;
   private nowDue = false;
+  /** A last pass after this server stopped serving (its machines are off): it still sends. */
+  private final = false;
   /** On the standby: one machine's requests in order (a round is not begun while the one before is applied). */
   private chains = new Map<string, Promise<unknown>>();
   /** On the standby: the round being received, per machine. */
@@ -370,7 +374,7 @@ export class VmMirror implements HaStream {
     const sent = this.sent();
     for (const id of Object.keys(sent)) if (!ids.has(id)) delete sent[id];
     for (const vm of vms) {
-      if (!this.active) return;
+      if (!this.active && !this.final) return;
       if (this.holds.has(vm.id)) continue;
       this.copying = vm.id;
       try {
@@ -393,7 +397,7 @@ export class VmMirror implements HaStream {
   }
 
   private check(vm: SourceVm) {
-    if (!this.active || this.holds.has(vm.id)) throw new Interrupted();
+    if ((!this.active && !this.final) || this.holds.has(vm.id)) throw new Interrupted();
   }
 
   private liveOf(vm: SourceVm): Live {
@@ -606,6 +610,32 @@ export class VmMirror implements HaStream {
     return this.contacted && [...this.live.values()].every((l) => this.current(l, now));
   }
 
+  /**
+   * After this server stopped serving and its machines are off (a switchover): one more pass, so the other server has
+   * each machine as it was left. False if a machine's copy did not go.
+   */
+  async finalPass(timeoutMs: number): Promise<boolean> {
+    if (!this.o.source) return true;
+    while (this.running) await this.running;
+    this.final = true;
+    this.live.clear();
+    this.lastDefs = '';
+    this.contacted = false;
+    try {
+      const done = this.pass();
+      const timer = new Promise<'late'>((r) => setTimeout(() => r('late'), timeoutMs).unref?.());
+      if ((await Promise.race([done.then(() => 'done' as const), timer])) === 'late') {
+        this.final = false;
+        await done.catch(() => undefined);
+        return false;
+      }
+      return !this.absent && [...this.live.values()].every((l) => !l.error && l.copiedAt !== null);
+    } finally {
+      this.final = false;
+      this.live.clear();
+    }
+  }
+
   /** A round on every machine now, until they are all current or the time is up. */
   async flush(timeoutMs: number): Promise<boolean> {
     if (!this.active || !this.o.source) return true;
@@ -632,7 +662,16 @@ export class VmMirror implements HaStream {
 
   /** After a restart: a round that was being applied is applied again; a stage left half-written is dropped. */
   recover(): Promise<void> {
-    return (this.recovered ??= (async () => {
+    return (this.recovered ??= this.settle());
+  }
+
+  /**
+   * Before this server starts the copies (a takeover): a round only half received is dropped, one being applied is
+   * applied, so each copy is the machine as it was at the end of its last whole round.
+   */
+  async settle(): Promise<void> {
+    for (const id of [...this.open.keys()]) await this.closeRound(id, false);
+    await (async () => {
       const t = this.o.target;
       if (!t) return;
       for (const c of Object.values(this.copies())) {
@@ -644,7 +683,7 @@ export class VmMirror implements HaStream {
         }
       }
       this.saveCopies();
-    })());
+    })();
   }
 
   /** A round that was being applied is applied (again: its stage was whole). */
@@ -708,9 +747,10 @@ export class VmMirror implements HaStream {
         const ids = new Set(m.vms.map((v) => v.id));
         for (const c of Object.values(copies)) {
           if (ids.has(c.id)) continue;
-          // Deleted on the active server: so is its copy.
+          // Deleted on the active server: so is its copy (and the machine here, from a time this server served it).
           await this.closeRound(c.id, false);
           for (const d of c.disks) await t.remove({ vm: c.id, target: d.target, rel: d.rel }).catch(() => undefined);
+          await t.forget?.(c.id).catch(() => undefined);
           delete copies[c.id];
         }
         for (const v of m.vms) {
