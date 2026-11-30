@@ -51,6 +51,7 @@ import { DirectoryService, fitName } from './directory/service';
 import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
+import { plainNames, ShareMirror, systemNames } from './ha/shares';
 import { haRoutes } from './routes/ha';
 import { fabrixWebRoutes } from './routes/fabrix-web';
 import { FabrixWeb } from './fabrix-web/service';
@@ -149,6 +150,16 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     status: (): ReturnType<NonNullable<ConstructorParameters<typeof HaService>[0]['gateStatus']>> => null,
     prepare: (): void => undefined,
   };
+  // The file server's half of a takeover: Samba offers the shares on the server that serves, and none on the standby.
+  const filesRole = async (on: boolean): Promise<Array<{ at: string; text: string }>> => {
+    if (!ctx.files) return [];
+    try {
+      await ctx.files.refresh();
+      return [{ at: new Date().toISOString(), text: on ? 'File server: the shares are offered here' : 'File server: the shares are no longer offered here' }];
+    } catch (e) {
+      return [{ at: new Date().toISOString(), text: `File server: the shares could not be ${on ? 'offered' : 'withdrawn'} (${(e as Error).message})` }];
+    }
+  };
   const ha = new HaService({
     db,
     key,
@@ -164,8 +175,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {
-      activate: async (reason) => [...(await gateRole.activate(reason)), ...((await commandHa?.activate()) ?? [])],
-      deactivate: async (reason) => [...((await commandHa?.deactivate()) ?? []), ...(await gateRole.deactivate(reason))],
+      activate: async (reason) => [...(await gateRole.activate(reason)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))],
+      deactivate: async (reason) => [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await gateRole.deactivate(reason))],
     },
     files: [...(config.roles.includes('gate') && config.gate.mode === 'linux' ? [{ name: 'dhcp-leases', path: join(DEFAULT_PATHS.varDir, 'dnsmasq.leases') }] : []), ...(commandHa?.files() ?? [])],
     warnings: (witnessUrl, partner) => [
@@ -352,7 +363,19 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   if (config.roles.includes('files')) {
     const linux = config.files.mode === 'linux';
     const system = opts.filesSystem ?? (linux ? new LinuxFilesSystem({ root: config.files.root, smbConf: config.files.smbConf, workDir: join(config.dataDir, 'files-work') }) : new SimulatedFilesSystem(config.files.root));
+    // In a high-availability pair what is saved in the shares is copied to the standby as it is saved, with the
+    // share accounts (their Samba hashes).
+    const shares = new ShareMirror({
+      root: system.root,
+      send: (payload, timeoutMs) => ha.toPartner('shares', payload, timeoutMs),
+      names: system.kind === 'linux' ? systemNames((p) => readFileSync(p, 'utf8')) : plainNames,
+      accounts: { read: () => system.readAccounts(), write: (list) => system.writeAccounts(list) },
+      log: (level, msg) => app.log[level](msg),
+    });
+    ha.useStream(shares);
     ctx.files = new FilesService({
+      serving: () => ha.serving(),
+      onAccounts: () => shares.accountsChanged(),
       db,
       hv,
       system,

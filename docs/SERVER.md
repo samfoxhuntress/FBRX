@@ -465,6 +465,9 @@ The **File server** page (Server section) shares folders with your network. Firs
 Stopping a share leaves its files in its folder. A share a backup copies cannot be stopped until that backup is
 changed or removed.
 
+With two FBRX Servers as a [pair](#high-availability), the shares and their accounts are copied to the standby as each
+file is saved, and the standby offers them when it takes over.
+
 ### Priority for its traffic
 
 *Let its traffic go first* marks the file server's traffic (SMB and NFS) with a priority class, so switches that honor
@@ -627,10 +630,10 @@ availability: third vote** makes the key ([ADMIN_CONSOLE.md](ADMIN_CONSOLE.md#al
 
 **What is copied.** Each change is copied to the standby as it is made, role by role, and the page shows how far behind
 each is: everyone's accounts (the directory) and where alerts go, FBRX Gate (its configuration and every commit),
-MiniDome's findings, FBRX Time's catalog (the backups stay where they are kept) and the file server's settings. FBRX
-Command, when both have the command role (below). Virtual machines and the files in shares are not copied yet. What
-belongs to one server stays with it: its management controller, its own alerts and audit log. Changes are made on the
-active server; the standby's console says so, with a link to the active one.
+MiniDome's findings, FBRX Time's catalog (the backups stay where they are kept), the file server's settings, and the
+files in its shares with their accounts (below). FBRX Command, when both have the command role (below). Virtual
+machines are not copied yet. What belongs to one server stays with it: its management controller, its own alerts and
+audit log. Changes are made on the active server; the standby's console says so, with a link to the active one.
 
 **FBRX Gate in a pair.** Each network's gateway address moves to the active server, with the same MAC address, so
 devices never notice; the internet port moves too, so the provider sees the same machine (on DHCP, both ask by that
@@ -646,6 +649,17 @@ reach it at an address that moves with the pair: on a gate pair, the gate's addr
 `--command-address`); otherwise a name in your DNS that you point at the server that serves. The page says when its
 address stays on one server. Both servers need the command role; one that does not have it is left out of the copy,
 and the page says so.
+
+**The file server in a pair.** With the files role on both servers, each file in the shares is copied as it is saved,
+about a second behind, with its folder, its permissions and its owner, and the share accounts with their passwords (as
+Samba keeps them: still nobody can read them back). A file is put in place on the standby only once it has arrived
+whole, so after a takeover each file is as it was last saved, never half written. Deleting or moving a file or a folder
+is copied the same way. Only the active server offers the shares; on a takeover the standby offers them a few seconds
+later, and people open them again. Computers reach them at an address that moves with the pair: a name in your DNS
+that you point at the server that serves. When the standby was away, the two compare every file once it is back and
+the standby gets what changed; what only the standby has is removed. Give the standby as much room for the shares as
+the active one has. A standby without the files role is left out of the copy, and the page says so. A virtual machine
+as the file server is not copied yet.
 
 **Switch over and hand back.** **Switch over** hands the work to the standby on purpose (a drill, or before an
 update); it waits until the standby has every change. **Hand back** returns it to the primary, or turn on *Hand the

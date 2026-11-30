@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { nfsPath, smbPath } from '@fbrx/shared';
+import type { ShareAccount } from '../ha/shares';
 
 /**
  * What the file server needs from the system: Samba's shares file and accounts, the share folders, and copying a
@@ -41,7 +43,22 @@ export interface FilesSystem {
   /** Adds an account, or sets its password when it is there. */
   setAccount(name: string, password: string): Promise<void>;
   removeAccount(name: string): Promise<void>;
+  /** The file server's accounts as Samba keeps them (their password hashes): what the pair's standby is given. */
+  readAccounts(): Promise<ShareAccount[]>;
+  /** Makes this server's file server accounts these (on the pair's standby): added, changed or removed. */
+  writeAccounts(list: ShareAccount[]): Promise<void>;
   backup(job: BackupJob, signal: AbortSignal): Promise<BackupResult>;
+}
+
+/** pdbedit -L -w: one account a line, name:uid:LM hash:NT hash:[flags]:LCT-…: (D in the flags: turned off). */
+export function parseSmbpasswd(out: string): ShareAccount[] {
+  const list: ShareAccount[] = [];
+  for (const line of out.split('\n')) {
+    const f = line.trim().split(':');
+    if (f.length < 5 || !/^[A-F0-9]{32}$/i.test(f[3] ?? '')) continue;
+    list.push({ name: f[0]!, ntHash: f[3]!.toUpperCase(), enabled: !/D/.test(f[4] ?? '') });
+  }
+  return list;
 }
 
 const GECOS = 'FBRX file server';
@@ -193,6 +210,48 @@ export class LinuxFilesSystem implements FilesSystem {
     if (mine) await this.must('userdel', [name]);
   }
 
+  /**
+   * The accounts this file server made (its own entries in the system's accounts). A failure throws: read as none, the
+   * standby would remove every account.
+   */
+  private async mine(): Promise<Set<string>> {
+    const r = await this.must('getent', ['passwd']);
+    return new Set(r.out.split('\n').map((l) => l.split(':')).filter((f) => f[4] === GECOS).map((f) => f[0]!));
+  }
+
+  async readAccounts(): Promise<ShareAccount[]> {
+    const mine = await this.mine();
+    const r = await this.must('pdbedit', ['-L', '-w']);
+    return parseSmbpasswd(r.out).filter((a) => mine.has(a.name));
+  }
+
+  async writeAccounts(list: ShareAccount[]): Promise<void> {
+    const mine = await this.mine();
+    const now = new Map((await this.readAccounts()).map((a) => [a.name, a]));
+    for (const a of list) {
+      const was = now.get(a.name);
+      if (was && was.ntHash === a.ntHash && was.enabled === a.enabled) continue;
+      if (!mine.has(a.name)) {
+        if ((await this.owned(a.name)) === false) throw new Error(`This server has an account named ${a.name} that is not a file server account`);
+        await this.group();
+        await this.must('useradd', ['--system', '--no-create-home', '--home-dir', '/nonexistent', '--shell', '/usr/sbin/nologin', '--gid', FILES_GROUP, '--comment', GECOS, a.name]);
+      }
+      if (!was) {
+        // In Samba first (with a password nobody knows), then given the same hash as on the active server.
+        const pw = randomBytes(24).toString('base64url');
+        await this.must('pdbedit', ['-a', '-u', a.name, '-t'], { input: `${pw}\n${pw}\n` });
+      }
+      await this.must('pdbedit', ['-u', a.name, `--set-nt-hash=${a.ntHash}`]);
+      await this.must('smbpasswd', [a.enabled ? '-e' : '-d', a.name]);
+    }
+    const keep = new Set(list.map((a) => a.name));
+    for (const name of mine) {
+      if (keep.has(name)) continue;
+      await this.run('smbpasswd', ['-x', name]);
+      await this.must('userdel', [name]);
+    }
+  }
+
   private mount(place: Exclude<BackupPlace, { kind: 'folder' }>, at: string, work: string, readOnly: boolean, signal: AbortSignal) {
     return mountPlace(this.run, place, at, work, readOnly, signal);
   }
@@ -330,10 +389,28 @@ export class SimulatedFilesSystem implements FilesSystem {
 
   async setAccount(name: string, password: string) {
     this.accounts.set(name, password.length ? '*' : '');
+    this.hashes.set(name, { name, ntHash: Buffer.from(`${name}:${password}`).toString('hex').padEnd(32, '0').slice(0, 32).toUpperCase(), enabled: true });
   }
 
   async removeAccount(name: string) {
     this.accounts.delete(name);
+    this.hashes.delete(name);
+  }
+
+  /** Pretend Samba hashes (one per password set). */
+  readonly hashes = new Map<string, ShareAccount>();
+
+  async readAccounts(): Promise<ShareAccount[]> {
+    return [...this.accounts.keys()].map((name) => this.hashes.get(name) ?? { name, ntHash: '0'.repeat(32), enabled: true });
+  }
+
+  async writeAccounts(list: ShareAccount[]): Promise<void> {
+    this.accounts.clear();
+    this.hashes.clear();
+    for (const a of list) {
+      this.accounts.set(a.name, '*');
+      this.hashes.set(a.name, a);
+    }
   }
 
   /** The folder standing in for a device's path. */

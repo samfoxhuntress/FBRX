@@ -14,6 +14,7 @@ import {
   HaSettingsSchema,
   VIRTUAL_DEFAULT_PORT,
   haNormalCode,
+  type HaCopyView,
   type HaEvent,
   type HaEventKind,
   type HaLeaseAnswer,
@@ -116,6 +117,22 @@ interface WitnessKey {
   lastUsedAt: string | null;
 }
 
+/**
+ * A role's own copy to the standby beside the copied tables (the file shares' files): it runs while this server is the
+ * active one of a pair, takes the partner's requests on the standby, and counts on the page, in the "falling behind"
+ * alert and before a switchover like the tables do.
+ */
+export interface HaStream {
+  readonly name: string;
+  readonly label: string;
+  setActive(on: boolean): void;
+  receive(payload: unknown): Promise<unknown>;
+  view(): HaCopyView;
+  caughtUp(): boolean;
+  /** Sends what is still waiting; true when the standby has everything. */
+  flush(timeoutMs: number): Promise<boolean>;
+}
+
 /** What the roles do when this server starts or stops serving. */
 export interface HaRoles {
   activate(reason: string): Promise<HaStep[]>;
@@ -143,6 +160,8 @@ export interface HaServiceOptions {
   handBackAfterMs?: number;
   /** The roles' data, copied to the standby. */
   copy?: HaCopy;
+  /** The roles' own copies (the file shares), alongside. */
+  streams?: HaStream[];
   /**
    * The standby takes its primary's key when paired, so what one sealed (a mail password, a NAS sign-in) the other
    * opens. The server seals its own few secrets (its management controller's) with it first, then changes the key.
@@ -178,7 +197,7 @@ const JoinSchema = z.object({
   key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
 
-const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file']) }).passthrough();
+const PeerSchema = z.object({ pair: z.string(), from: z.string(), op: z.enum(['take', 'switchover', 'config', 'unpair', 'hello', 'copy', 'file', 'stream']) }).passthrough();
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -361,6 +380,23 @@ export class HaService {
       this.state = s;
       this.since = Date.now();
     }
+    // The roles' own copies run while this server is the active one of a pair.
+    for (const st of this.o.streams ?? []) st.setActive(s === 'active' && !!this.pair);
+  }
+
+  /** Every copy to the standby: the tables, and the roles' own. */
+  private copyViews(): HaCopyView[] {
+    return [...(this.o.copy?.views() ?? []), ...(this.o.streams ?? []).map((st) => st.view())];
+  }
+
+  private copiedAll(): boolean {
+    return (this.o.copy?.caughtUp() ?? true) && (this.o.streams ?? []).every((st) => st.caughtUp());
+  }
+
+  /** A role's own copy, to the partner (the standby). */
+  async toPartner(stream: string, payload: object, timeoutMs = 30_000): Promise<unknown> {
+    if (!this.pair) throw conflict('This server is not in a pair');
+    return this.peer('stream', { stream, payload }, timeoutMs);
   }
 
   private hears(now = mono()): boolean {
@@ -389,7 +425,7 @@ export class HaService {
       if (p.partner.version !== this.o.version) warnings.push(`The two run different FBRX Server versions (${this.o.version} here, ${p.partner.version} on ${p.partner.name}): update the older one.`);
       if (!this.hears(now) && this.state !== 'starting') warnings.push(`${p.partner.name} is not answering.`);
       if (p.witness && this.state === 'active' && this.lease.error) warnings.push(`The third vote does not answer: ${this.lease.error}`);
-      for (const v of this.o.copy?.views() ?? []) if (v.state === 'absent') warnings.push(`${p.partner.name} does not have ${v.label}: nothing of it is copied, and a takeover leaves it out.`);
+      for (const v of this.copyViews()) if (v.state === 'absent') warnings.push(`${p.partner.name} does not have ${v.label}: nothing of it is copied, and a takeover leaves it out.`);
       warnings.push(...(this.o.warnings?.(p.witness?.url ?? null, p.partner.name) ?? []));
     }
     const code = this.get<StoredCode>(KEY.code);
@@ -414,7 +450,7 @@ export class HaService {
         : null,
       paths,
       witness: p?.witness ? { url: p.witness.url, fingerprint: p.witness.fingerprint, ok: this.lease.ok, lastAt: this.lease.lastAt, holder: this.lease.holder, error: this.lease.error } : null,
-      copy: p ? (this.o.copy?.views() ?? []) : [],
+      copy: p ? this.copyViews() : [],
       gate: this.o.gateStatus?.() ?? null,
       settings: p?.settings ?? HA_DEFAULT_SETTINGS,
       code: !p && code && Date.parse(code.expiresAt) > Date.now() && code.tries > 0 ? { expiresAt: code.expiresAt } : null,
@@ -741,7 +777,7 @@ export class HaService {
             void this.sendFiles();
           }
         }
-        const caughtUp = this.o.copy?.caughtUp() ?? true;
+        const caughtUp = this.copiedAll();
         if (p.settings.autoHandBack && caughtUp && p.preference === 'standby' && b?.pr === 'primary' && this.partnerStandbySince !== null && now - this.partnerStandbySince > (this.o.handBackAfterMs ?? 60_000) && !switching) {
           await this.switchover('the pair (hand back by itself)', 'handback').catch((e) => this.o.log('warn', `High availability: handing back failed: ${(e as Error).message}`));
         }
@@ -860,6 +896,12 @@ export class HaService {
     this.o.copy = c;
   }
 
+  /** A role's own copy (made after the pair, as the file server is): it starts at once if this server serves. */
+  useStream(st: HaStream): void {
+    this.o.streams = [...(this.o.streams ?? []).filter((x) => x.name !== st.name), st];
+    st.setActive(this.state === 'active' && !!this.pair);
+  }
+
   /** Sends the standby what changed (a full copy first when it needs one). */
   private async ship(force = false): Promise<void> {
     const c = this.o.copy;
@@ -905,15 +947,14 @@ export class HaService {
 
   /** The standby falling far behind is an alert; caught up again, its all-clear. */
   private watchCopy() {
-    const c = this.o.copy;
     const p = this.pair;
-    if (!c || !p) return;
-    const late = c.views().filter((v) => v.state !== 'caught-up' && (v.behindMs ?? 0) > BEHIND_ALERT_MS);
+    if ((!this.o.copy && !this.o.streams?.length) || !p) return;
+    const late = this.copyViews().filter((v) => v.state !== 'caught-up' && (v.behindMs ?? 0) > BEHIND_ALERT_MS);
     if (late.length && !this.behindRaised) {
       this.behindRaised = true;
       const worst = Math.max(...late.map((v) => v.behindMs ?? 0));
       void this.o.alerts.raise({ rule: 'ha_behind', role: 'ha', severity: 'warning', title: `${p.partner.name} is falling behind: its copy is ${seconds(worst)} old`, detail: `Behind on ${late.map((v) => v.label.toLowerCase()).join(', ')}. If ${this.o.name} stopped now, what changed since would be missing on ${p.partner.name}.`, yours: `Check the network between ${this.o.name} and ${p.partner.name}, and that ${p.partner.name} has room on its drive.` }).catch(() => undefined);
-    } else if (this.behindRaised && c.caughtUp()) {
+    } else if (this.behindRaised && this.copiedAll()) {
       this.behindRaised = false;
       void this.o.alerts.clear('ha_behind', undefined, { detail: `${p.partner.name} has caught up.` }).catch(() => undefined);
     }
@@ -994,10 +1035,12 @@ export class HaService {
     for (const until = mono() + 2 * this.takeoverMs; !ready() && mono() < until; ) await new Promise((r) => setTimeout(r, this.heartbeatMs));
     if (!ready()) throw conflict(`${p.partner.name} is not ready to take over (it has to be heard as the standby)`);
     // And it has everything: nothing is lost by switching over.
-    const copied = () => this.o.copy?.caughtUp() ?? true;
+    const copied = () => this.copiedAll();
+    // The roles' own copies send what is still waiting (the shares' last saves) at once.
+    await Promise.all((this.o.streams ?? []).map((st) => st.flush(CATCH_UP_MS).catch(() => false)));
     for (const until = mono() + CATCH_UP_MS; !copied() && mono() < until; ) await new Promise((r) => setTimeout(r, this.heartbeatMs));
     if (!copied()) {
-      const behind = (this.o.copy?.views() ?? []).filter((v) => v.state !== 'caught-up' && v.state !== 'absent').map((v) => v.label.toLowerCase());
+      const behind = this.copyViews().filter((v) => v.state !== 'caught-up' && v.state !== 'absent').map((v) => v.label.toLowerCase());
       throw conflict(`${p.partner.name} is still copying (${behind.join(', ')}): try again when it has caught up`);
     }
     if (this.busy) throw conflict('The pair is busy: try again in a moment');
@@ -1070,6 +1113,14 @@ export class HaService {
         }
         renameSync(tmp, f.path);
         return { ok: true };
+      }
+      case 'stream': {
+        if (this.state === 'active') throw conflict(`${this.o.name} is the active server: it does not take a copy`);
+        const { stream, payload } = z.object({ stream: z.string().max(40), payload: z.unknown() }).parse(m);
+        const st = (this.o.streams ?? []).find((x) => x.name === stream);
+        // Without that role here: the active server shows it as not copied (as the role copies do), and asks again later.
+        if (!st) return { absent: true };
+        return st.receive(payload);
       }
       case 'copy': {
         if (this.state === 'active') throw conflict(`${this.o.name} is the active server: it does not take a copy`);

@@ -94,6 +94,13 @@ export interface FilesServiceOptions {
   log: (level: 'info' | 'warn' | 'error', msg: string) => void;
   /** FBRX Gate on this server, when it is one. */
   gate: () => { engine: GateEngine } | null;
+  /**
+   * Whether this server serves (not the standby of a high-availability pair): the standby keeps a copy of the shares
+   * but Samba offers none of them until it takes over. Absent: it always serves.
+   */
+  serving?: () => boolean;
+  /** The share accounts changed (added, removed, a new password): the pair's standby is given them. */
+  onAccounts?: () => void;
   /** This server's AI (the ai role), asked about a backup that failed. */
   advise?: (prompt: string) => Promise<{ answer: string; model: string }>;
 }
@@ -153,10 +160,21 @@ export class FilesService {
     if (changed) this.save(s);
   }
 
+  /** The shares Samba offers: all of them on this server, none on a pair's standby (or when they are not here). */
+  private offered(s: Saved): Saved['shares'] {
+    return s.mode === 'host' && (this.o.serving?.() ?? true) ? s.shares : [];
+  }
+
+  /** Samba's shares written again as this server's part says (a high-availability pair changed hands). */
+  async refresh(): Promise<void> {
+    const s = this.load();
+    if (s.mode === 'host') await this.o.system.writeShares(renderShares(this.offered(s), this.o.system.root));
+  }
+
   start(): void {
     // The shares file and the marking as the settings say (the role may have been off, or the kernel restarted).
     const s = this.load();
-    if (s.mode === 'host') void this.o.system.writeShares(renderShares(s.shares, this.o.system.root)).catch((e) => this.o.log('warn', `File server: shares not written: ${errorMessage(e)}`));
+    if (s.mode === 'host') void this.o.system.writeShares(renderShares(this.offered(s), this.o.system.root)).catch((e) => this.o.log('warn', `File server: shares not written: ${errorMessage(e)}`));
     void this.applyPriority().catch((e) => this.o.log('warn', `File server: priority not put back: ${errorMessage(e)}`));
     this.timer = setInterval(() => void this.tick().catch((e) => this.o.log('warn', `File server: ${errorMessage(e)}`)), 60_000);
     this.timer.unref?.();
@@ -252,7 +270,7 @@ export class FilesService {
     }
     s.mode = mode;
     if (mode !== 'vm') s.vm = mode === 'off' ? null : s.vm;
-    await this.o.system.writeShares(renderShares(mode === 'host' ? s.shares : [], this.o.system.root));
+    await this.o.system.writeShares(renderShares(this.offered(s), this.o.system.root));
     this.save(s);
     await this.applyPriority();
   }
@@ -308,7 +326,7 @@ export class FilesService {
   }
 
   private async writeShares(s: Saved) {
-    if (s.mode === 'host') await this.o.system.writeShares(renderShares(s.shares, this.o.system.root));
+    if (s.mode === 'host') await this.o.system.writeShares(renderShares(this.offered(s), this.o.system.root));
   }
 
   // ----------------------------------------------------------------------------------------- accounts
@@ -332,6 +350,7 @@ export class FilesService {
     }
     s.accounts.push({ name: n, createdAt: new Date().toISOString() });
     this.save(s);
+    this.o.onAccounts?.();
   }
 
   async setPassword(name: string, password: string): Promise<void> {
@@ -339,6 +358,7 @@ export class FilesService {
     if (!s.accounts.some((a) => a.name === name)) throw notFound(`There is no account ${name}`);
     this.checkPassword(password);
     await this.o.system.setAccount(name, password);
+    this.o.onAccounts?.();
   }
 
   async removeAccount(name: string): Promise<void> {
@@ -350,6 +370,7 @@ export class FilesService {
     for (const sh of s.shares) sh.accounts = sh.accounts.filter((a) => a !== name);
     await this.writeShares(s);
     this.save(s);
+    this.o.onAccounts?.();
   }
 
   // ----------------------------------------------------------------------------------------- priority
