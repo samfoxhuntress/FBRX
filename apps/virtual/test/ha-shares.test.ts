@@ -55,7 +55,8 @@ const until = async (f: () => boolean, ms = 8000) => {
   throw new Error('timed out');
 };
 
-describe('High availability: the file shares on the standby', () => {
+// FBRX Server is Linux: the shares keep Unix permissions, owners and links, which Windows does not.
+describe.skipIf(process.platform === 'win32')('High availability: the file shares on the standby', () => {
   it('copies everything on becoming active, then each save about a second behind', async () => {
     const { a, b, active } = pair();
     mkdirSync(join(a, 'Office', 'Invoices'), { recursive: true });
