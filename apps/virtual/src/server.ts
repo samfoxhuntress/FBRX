@@ -13,7 +13,7 @@ import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
-import { Db } from '@fbrx/shared/node';
+import { Db, FBRX_SIGNATURE_HEADER, signFbrxAlert } from '@fbrx/shared/node';
 import type { VirtualConfig } from './config';
 import { VIRTUAL_MIGRATIONS } from './migrations';
 import { loadMasterKey, writeMasterKey } from './keys';
@@ -53,7 +53,7 @@ import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
 import { PairAddress, pairMac } from './ha/address';
-import { AvailabilityLog, availabilityPart, type AvailabilityPart } from './availability';
+import { AvailabilityLog, availabilityPart, monthReport, type AvailabilityPart } from './availability';
 import { haRoutes } from './routes/ha';
 import { fabrixWebRoutes } from './routes/fabrix-web';
 import { FabrixWeb } from './fabrix-web/service';
@@ -70,7 +70,7 @@ import { memoryNft } from './files/priority';
 import { LibvirtTimeDriver, SimulatedTimeDriver, type TimeDriver } from './time/driver';
 import { LinuxTimeCopier, SimulatedTimeCopier, type TimeCopier } from './time/copy-out';
 import { ConntrackSensor, DevicesSensor, DnsLogSensor, DomeEngine, DomeStore, SimulatedSensor, type DomeSensor } from '@fbrx/dome/node';
-import { DEFAULT_CONTROL_PLANE_PORT, type HaStatus, type MeshNetworkComputer } from '@fbrx/shared';
+import { DEFAULT_CONTROL_PLANE_PORT, monthOf, type HaStatus, type MeshNetworkComputer } from '@fbrx/shared';
 
 /** The pair's number for its virtual MAC addresses (1 to 200), the same on both servers. */
 const pairVrid = (pairId: string) => 1 + (createHash('sha256').update(pairId).digest()[0]! % 200);
@@ -253,7 +253,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     files: null,
     directory: new DirectoryService({ db, key, defaultName: hostname() }),
     ha,
-    availability: { log: availability, part: availabilityHalf },
+    // push: set below, once the pair has started.
+    availability: { log: availability, part: availabilityHalf, push: async () => undefined },
     // Made below, once there is a context to give it.
     fabrixWeb: undefined as unknown as FabrixWeb,
     alerts,
@@ -564,6 +565,31 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   ha.useCopy(copy);
   await ha.start();
   availability.start();
+  // The month's report goes to FBRX Command every hour (and the month before on the first of a month), when the
+  // alerts go there: from the server that serves, with both servers' halves.
+  let pushFailed = false;
+  const pushAvailability = async () => {
+    const to = alerts.commandInbound();
+    if (!to || !ha.serving()) return;
+    const now = new Date();
+    const months = [monthOf(now), ...(now.getUTCDate() === 1 ? [monthOf(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)))] : [])];
+    try {
+      for (const m of months) {
+        const body = JSON.stringify(await monthReport({ part: availabilityHalf, ha }, m, now.getTime()));
+        const r = await fetch(`${to.url}/availability`, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'FBRX-Server', [FBRX_SIGNATURE_HEADER]: signFbrxAlert(body, to.secret) }, body, signal: AbortSignal.timeout(20_000) });
+        if (!r.ok) throw new Error(`FBRX Command answered HTTP ${r.status}`);
+      }
+      pushFailed = false;
+    } catch (e) {
+      if (!pushFailed) app.log.warn(`Availability: the report did not reach FBRX Command: ${(e as Error).message}`);
+      pushFailed = true;
+    }
+  };
+  ctx.availability.push = pushAvailability;
+  const pushTimer = setInterval(() => void pushAvailability(), 3600_000);
+  pushTimer.unref?.();
+  const pushFirst = setTimeout(() => void pushAvailability(), 120_000);
+  pushFirst.unref?.();
   await authRoutes(app, ctx);
   await vmRoutes(app, ctx);
   await storageRoutes(app, ctx);
@@ -620,6 +646,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     async close() {
       clearInterval(timer);
       await ctx.fabrixWeb.close();
+      clearInterval(pushTimer);
+      clearTimeout(pushFirst);
       availability.stop();
       ctx.ha.stop();
       ctx.alerts.stop();

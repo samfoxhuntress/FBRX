@@ -723,4 +723,19 @@ export const CP_MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 20,
+    name: 'server-availability',
+    // The monthly availability report each FBRX Server (or pair, as one) sends with its alerts: the latest per month.
+    up: `
+      CREATE TABLE server_availability (
+        tenant_id TEXT NOT NULL,
+        servers TEXT NOT NULL,
+        month TEXT NOT NULL,
+        report TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, servers, month)
+      );
+    `,
+  },
 ];

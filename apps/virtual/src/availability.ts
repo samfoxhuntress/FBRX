@@ -217,6 +217,24 @@ export function roleLabel(role: string): string {
   return SERVER_ROLE_CATALOG.find((r) => r.id === role)?.name ?? role;
 }
 
+/** A month's report on this server: its half, and the partner's when paired (or why it is missing). */
+export async function monthReport(
+  o: { part: (month: string) => AvailabilityPart; ha: { pairNet(): unknown; partnerAvailability(month: string): Promise<unknown>; partnerName(): string | null; serverName(): string } },
+  month: string,
+  now: number,
+): Promise<AvailabilityReport> {
+  const parts: AvailabilityPart[] = [o.part(month)];
+  let missing: string | null = null;
+  if (o.ha.pairNet()) {
+    try {
+      parts.push(AvailabilityPartSchema.parse(await o.ha.partnerAvailability(month)) as AvailabilityPart);
+    } catch (e) {
+      missing = `${o.ha.partnerName() ?? 'The other server'} did not send its half (${(e as Error).message}): this is ${o.ha.serverName()}'s alone.`;
+    }
+  }
+  return availabilityReport(month, now, parts, missing);
+}
+
 /** The month's report from both servers' halves (this one first). */
 export function availabilityReport(month: string, now: number, parts: AvailabilityPart[], partnerMissing: string | null): AvailabilityReport {
   const period = reportPeriod(month, now) ?? { from: monthBounds(month).from, to: monthBounds(month).from };

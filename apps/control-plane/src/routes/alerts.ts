@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { FbrxAlertSchema, newId, type FbrxAlert } from '@fbrx/shared';
+import { AvailabilityReportSchema, FbrxAlertSchema, newId, type AvailabilityReport, type FbrxAlert } from '@fbrx/shared';
 import { verifyFbrxAlertSignature } from '@fbrx/shared/node';
 import type { AppContext } from '../context';
 import { actorOf, adminAuth, assertTenantAccess, requirePerm, tenantScope } from '../auth';
@@ -33,6 +33,28 @@ export async function alertRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       const row = ctx.alerts.ingest(tenantId, alert);
       return { ok: true, id: row?.id ?? null };
+    });
+  });
+
+  // Servers' monthly availability reports, signed like their alerts; a report is bigger than an alert.
+  await app.register(async (inbound) => {
+    inbound.removeContentTypeParser('application/json');
+    inbound.addContentTypeParser('application/json', { parseAs: 'string', bodyLimit: 2 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+    inbound.post('/v1/alerts/inbound/:tenantId/availability', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+      const { tenantId } = req.params as { tenantId: string };
+      const secret = /^[\w-]{1,64}$/.test(tenantId) ? ctx.alerts.inboundSecret(tenantId) : null;
+      const raw = typeof req.body === 'string' ? req.body : '';
+      const signature = req.headers['fbrx-signature'];
+      if (!secret || !verifyFbrxAlertSignature(raw, typeof signature === 'string' ? signature : null, secret)) {
+        return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not signed with this organization’s alert secret' } });
+      }
+      let report: AvailabilityReport;
+      try {
+        report = AvailabilityReportSchema.parse(JSON.parse(raw)) as AvailabilityReport;
+      } catch {
+        return reply.code(400).send({ error: { code: 'INVALID_ARGUMENT', message: 'Not an FBRX Server availability report' } });
+      }
+      return { ok: true, servers: ctx.alerts.saveAvailability(tenantId, report) };
     });
   });
 
@@ -70,6 +92,13 @@ export async function alertRoutes(app: FastifyInstance, ctx: AppContext) {
       const row = ctx.alerts.acknowledge(id, p.label.replace(/^\w+:/, ''), note?.trim() || null);
       ctx.audit.record(actorOf(req), 'alert.acknowledged', { type: 'alert', id, tenantId }, { title: row.alert.title, note: note ?? null });
       return row;
+    });
+
+    /** The availability reports FBRX Servers sent for a month (the latest month when none is given). */
+    admin.get('/v1/admin/availability', async (req) => {
+      requirePerm(req, 'alerts.read');
+      const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(req.query);
+      return ctx.alerts.availability(tenantOf(req), month ?? null);
     });
 
     admin.get('/v1/admin/alerts/rules', async (req) => {

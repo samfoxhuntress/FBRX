@@ -4,7 +4,10 @@ import {
   fbrxAlertDuration,
   fbrxAlertKey,
   fbrxAlertText,
+  monthOf,
   newId,
+  type AvailabilityReport,
+  type OrgAvailability,
   type FbrxAlert,
   type OrgAlertEvent,
   type OrgAlertReport,
@@ -150,6 +153,46 @@ export class AlertCenter {
     } catch {
       return null;
     }
+  }
+
+  // ------------------------------------------------------------------------------------- servers' availability
+
+  /**
+   * Keeps the availability report a server sent for a month (the latest one wins). A pair's two servers are one entry,
+   * whichever of them serves and sends it; a half (its partner did not answer) takes the pair's place for the month.
+   */
+  saveAvailability(tenantId: string, r: AvailabilityReport): string {
+    let key = [...r.servers].sort().join(' + ');
+    if (r.partnerMissing && r.servers.length === 1) {
+      const pair = this.d.db
+        .all<{ servers: string }>('SELECT servers FROM server_availability WHERE tenant_id = ? AND month = ?', tenantId, r.month)
+        .find((x) => x.servers.split(' + ').includes(r.servers[0]!) && x.servers !== key);
+      if (pair) key = pair.servers;
+    }
+    this.d.db.run(
+      'INSERT INTO server_availability (tenant_id, servers, month, report, received_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, servers, month) DO UPDATE SET report = excluded.report, received_at = excluded.received_at',
+      tenantId,
+      key,
+      r.month,
+      JSON.stringify(r),
+      this.now().toISOString(),
+    );
+    // A year and a month are kept.
+    const d = this.now();
+    this.d.db.run('DELETE FROM server_availability WHERE tenant_id = ? AND month < ?', tenantId, monthOf(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 13, 1))));
+    return key;
+  }
+
+  availability(tenantId: string, month?: string | null): OrgAvailability {
+    const months = this.d.db.all<{ month: string }>('SELECT DISTINCT month FROM server_availability WHERE tenant_id = ? ORDER BY month DESC', tenantId).map((m) => m.month);
+    const m = month ?? months[0] ?? monthOf(this.now());
+    const reports = this.d.db
+      .all<{ servers: string; report: string; received_at: string }>('SELECT servers, report, received_at FROM server_availability WHERE tenant_id = ? AND month = ? ORDER BY servers', tenantId, m)
+      .map((x) => ({ servers: x.servers, receivedAt: x.received_at, report: JSON.parse(x.report) as AvailabilityReport }));
+    // The worst month first: where to look.
+    const lowest = (r: AvailabilityReport) => Math.min(100, ...r.roles.map((x) => x.uptimePct ?? 100));
+    reports.sort((a, b) => lowest(a.report) - lowest(b.report) || a.servers.localeCompare(b.servers));
+    return { month: m, months, reports };
   }
 
   // ------------------------------------------------------------------------------------------------ alerts

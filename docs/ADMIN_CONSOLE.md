@@ -143,6 +143,15 @@ vote**, paste them. Each key is for one pair; the list says when each pair last 
 now, and removing a key ends it (the pair then has no third vote). A pair of gates must reach FBRX Command without
 going through the gate, and a pair cannot be its own third vote: run FBRX Command on another server in your network.
 
+## Availability
+
+**Availability** (Fleet) shows the monthly availability report of each of your FBRX Servers, a pair as one: each role's
+uptime and a bar for the month, its outages with why, the incidents, and the takeovers and switchovers, as on the
+server's own console. A server sends its report every hour once its alerts come here (**Alerts → From FBRX Servers**,
+its webhook set to this organization's address and secret), from whichever server of a pair serves. The one with the
+lowest uptime comes first; pick another month at the top. A pair whose other server did not answer shows the half it
+has, and says so.
+
 ## Roles
 
 | Permission | superadmin | owner | admin | operator | viewer |

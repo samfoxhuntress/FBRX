@@ -98,3 +98,45 @@ describe('the availability report', () => {
     expect(r.to).toBe(T('20T00:00:00.000'));
   });
 });
+
+describe('the availability report in FBRX Command', () => {
+  it('goes to FBRX Command with the alerts, signed with the same secret, from the server that serves', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createServer } = await import('node:http');
+    const { verifyFbrxAlertSignature, FBRX_SIGNATURE_HEADER } = await import('@fbrx/shared/node');
+    const { loadConfig } = await import('../src/config');
+    const { buildServer } = await import('../src/server');
+    const got: Array<{ path: string; ok: boolean; body: { servers: string[]; month: string; roles: Array<{ role: string }> } }> = [];
+    const receiver = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        got.push({ path: req.url ?? '', ok: verifyFbrxAlertSignature(raw, req.headers[FBRX_SIGNATURE_HEADER.toLowerCase()] as string, 'command-secret'), body: JSON.parse(raw) });
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', () => r()));
+    const port = (receiver.address() as { port: number }).port;
+    const dir = mkdtempSync(join(tmpdir(), 'fbrx-availability-'));
+    const s = await buildServer(loadConfig({ FBRX_V_DATA_DIR: dir, FBRX_V_ROLES: 'directory', FBRX_V_LOG_LEVEL: 'silent', FBRX_V_SYS_ROOT: join(dir, 'no-sysfs'), FBRX_V_CORE_TOKEN_FILE: join(dir, 'none.token') }), {});
+    try {
+      // Not sent while the alerts go nowhere, or to a webhook that is not FBRX Command's.
+      await s.ctx.availability.push();
+      s.ctx.alerts.setSettings({ webhook: { enabled: true, url: `http://127.0.0.1:${port}/hooks/mine`, secret: 'command-secret' } });
+      await s.ctx.availability.push();
+      expect(got).toEqual([]);
+      s.ctx.alerts.setSettings({ webhook: { enabled: true, url: `http://127.0.0.1:${port}/v1/alerts/inbound/ten_fox`, secret: 'command-secret' } });
+      await s.ctx.availability.push();
+      expect(got.length).toBeGreaterThanOrEqual(1);
+      expect(got[0]).toMatchObject({ path: '/v1/alerts/inbound/ten_fox/availability', ok: true });
+      expect(got[0]!.body.servers).toEqual([s.ctx.ha.serverName()]);
+      expect(got[0]!.body.roles.map((r) => r.role)).toContain('directory');
+    } finally {
+      await s.close();
+      receiver.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

@@ -4,7 +4,7 @@ import { HaSettingsSchema, monthOf, type AvailabilityReport } from '@fbrx/shared
 import { HA_SIGNED_TYPE, HA_WITNESS_SIGNATURE, HaWitnessError, peerCertificate } from '@fbrx/shared/node';
 import { audited, need, type VirtualContext } from '../context';
 import { VirtualError, badRequest } from '../errors';
-import { AvailabilityPartSchema, availabilityReport, reportPeriod, type AvailabilityPart } from '../availability';
+import { monthReport, reportPeriod } from '../availability';
 
 /**
  * High availability: the pair (pairing, its settings and third vote, switching over and handing back), and this
@@ -29,16 +29,7 @@ export async function haRoutes(app: FastifyInstance, ctx: VirtualContext) {
     const now = Date.now();
     const m = month ?? monthOf(new Date(now));
     if (!reportPeriod(m, now)) throw badRequest(`${m} has not begun`);
-    const parts: AvailabilityPart[] = [ctx.availability.part(m)];
-    let missing: string | null = null;
-    if (ctx.ha.pairNet()) {
-      try {
-        parts.push(AvailabilityPartSchema.parse(await ctx.ha.partnerAvailability(m)) as AvailabilityPart);
-      } catch (e) {
-        missing = `${ctx.ha.partnerName() ?? 'The other server'} did not send its half (${(e as Error).message}): this is ${ctx.ha.serverName()}'s alone.`;
-      }
-    }
-    return availabilityReport(m, now, parts, missing);
+    return monthReport({ part: ctx.availability.part, ha: ctx.ha }, m, now);
   });
 
   // ---------------------------------------------------------------------------------------------- pairing

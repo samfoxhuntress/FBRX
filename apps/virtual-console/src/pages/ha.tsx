@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HA_STATE_NAMES, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
+import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
 import { Badge, Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, KeyValue, Modal, Page, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
@@ -520,20 +520,8 @@ function ThirdVoteDialog({ onClose, reload }: { onClose: () => void; reload: () 
 
 // -------------------------------------------------------------------------------------------- history
 
-export const KIND_WORDS: Record<HaEvent['kind'], string> = {
-  paired: 'Paired',
-  unpaired: 'Pair ended',
-  takeover: 'Takeover',
-  switchover: 'Switchover',
-  handback: 'Hand-back',
-  stopped: 'Stopped',
-  resumed: 'Serving again',
-  'partner-lost': 'Partner silent',
-  'partner-back': 'Partner back',
-  'both-active': 'Both served',
-  'third-vote': 'Third vote',
-};
-export const KIND_TONE: Partial<Record<HaEvent['kind'], 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
+const KIND_WORDS = HA_EVENT_WORDS;
+const KIND_TONE = HA_EVENT_TONE;
 
 function History({ events }: { events: HaEvent[] }) {
   const [open, setOpen] = useState<HaEvent | null>(null);

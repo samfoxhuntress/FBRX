@@ -79,6 +79,22 @@ export interface HaEvent {
   steps: HaStep[];
 }
 
+/** What happened to the pair, in a word or two (consoles' history and the availability report). */
+export const HA_EVENT_WORDS: Record<HaEventKind, string> = {
+  paired: 'Paired',
+  unpaired: 'Pair ended',
+  takeover: 'Takeover',
+  switchover: 'Switchover',
+  handback: 'Hand-back',
+  stopped: 'Stopped',
+  resumed: 'Serving again',
+  'partner-lost': 'Partner silent',
+  'partner-back': 'Partner back',
+  'both-active': 'Both served',
+  'third-vote': 'Third vote',
+};
+export const HA_EVENT_TONE: Partial<Record<HaEventKind, 'good' | 'warning' | 'critical' | 'neutral'>> = { takeover: 'critical', stopped: 'critical', 'both-active': 'warning', 'partner-lost': 'warning', 'partner-back': 'good', resumed: 'good', handback: 'good' };
+
 export const HaSettingsSchema = z.object({
   /** How long without a word before the standby takes over, in milliseconds. */
   takeoverMs: z.number().int().min(600).max(30_000),

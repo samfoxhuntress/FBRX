@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { HaEvent } from './ha';
 
 /**
@@ -118,4 +119,44 @@ export function mergeRole(role: string, label: string, spans: AvailabilitySpan[]
     }
   }
   return { role, label, upMs, downMs, uptimePct: upMs + downMs > 0 ? (upMs / (upMs + downMs)) * 100 : null, outages, bands };
+}
+
+const when = z.string().refine((x) => !Number.isNaN(Date.parse(x)), 'a date and time (ISO 8601)');
+const MONTH = /^\d{4}-\d{2}$/;
+
+/** A report as a server sends it to FBRX Command (checked there before it is kept). */
+export const AvailabilityReportSchema = z.object({
+  month: z.string().regex(MONTH),
+  from: when,
+  to: when,
+  months: z.array(z.string().regex(MONTH)).max(240),
+  servers: z.array(z.string().min(1).max(253)).min(1).max(2),
+  partnerMissing: z.string().max(600).nullable(),
+  roles: z
+    .array(
+      z.object({
+        role: z.string().max(40),
+        label: z.string().max(80),
+        upMs: z.number().min(0),
+        downMs: z.number().min(0),
+        uptimePct: z.number().min(0).max(100).nullable(),
+        outages: z.array(z.object({ from: when, to: when, ms: z.number().min(0), why: z.string().max(1200).nullable() })).max(2000),
+        bands: z.array(z.object({ from: when, to: when, state: z.enum(['up', 'down', 'none']) })).max(5000),
+      }),
+    )
+    .max(20),
+  incidents: z
+    .array(z.object({ id: z.string().max(64), server: z.string().max(253), role: z.string().max(64).nullable(), severity: z.enum(['info', 'warning', 'critical']), title: z.string().max(200), startedAt: when, endedAt: when.nullable(), ms: z.number().min(0) }))
+    .max(5000),
+  events: z
+    .array(z.object({ id: z.number(), at: when, kind: z.string().max(40), text: z.string().max(2000), steps: z.array(z.object({ at: when, text: z.string().max(300) })).max(60), server: z.string().max(253) }))
+    .max(2000),
+});
+
+/** FBRX Command's availability page: the latest report each server (or pair) sent for a month. */
+export interface OrgAvailability {
+  month: string;
+  /** Months with reports, newest first. */
+  months: string[];
+  reports: Array<{ servers: string; receivedAt: string; report: AvailabilityReport }>;
 }

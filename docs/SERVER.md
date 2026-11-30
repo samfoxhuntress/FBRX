@@ -688,6 +688,8 @@ record for a year.
 * **The bars** show each role's month: green up, red down (always wide enough to see; point at one for when, how long
   and why), gray not recorded or on standby. Below them: each outage with why, the incidents (warnings and critical
   alerts, with how long each lasted), and the takeovers and switchovers (click one for what happened, step by step).
+* **In FBRX Command** too, when the server's alerts go there ([Alerts](#alerts)): the server that serves sends the
+  month's report every hour, and Command's **Availability** page shows it with the organization's other servers.
 
 ## The hardware map
 

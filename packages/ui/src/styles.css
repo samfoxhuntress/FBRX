@@ -2166,3 +2166,45 @@ button.gov-profile.active {
   color: var(--text-secondary);
   font-size: 12px;
 }
+
+/* ------------------------------------------------------------- availability report */
+.av-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.av-tiles .fx-stat-value { font-variant-numeric: tabular-nums; }
+.av-roles { display: grid; gap: 14px; }
+.av-role { display: grid; grid-template-columns: 190px 84px minmax(0, 1fr); gap: 16px; align-items: center; }
+.av-role-name { display: grid; gap: 2px; min-width: 0; }
+.av-role-name .fx-muted { font-size: 12px; }
+.av-role-pct { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.av-track { position: relative; height: 14px; }
+.av-bar { position: absolute; inset: 0 auto 0 0; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.av-band { position: absolute; top: 0; bottom: 0; box-sizing: border-box; }
+.av-band.up { background: var(--good); }
+/* An outage is never too short to see: at least 6px, ringed by the card's colour so it stands off the green. */
+.av-band.down { background: var(--critical); min-width: 6px; z-index: 1; border-radius: 2px; box-shadow: 0 0 0 2px var(--surface-1); }
+.av-band.none { background: var(--surface-2); }
+.av-tip {
+  position: absolute; top: calc(100% + 8px); transform: translateX(-50%); z-index: 5; pointer-events: none;
+  display: grid; gap: 2px; min-width: 220px; max-width: 320px; padding: 8px 10px; font-size: 12px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
+}
+.av-tip span { color: var(--text-secondary); }
+.av-axis { margin-top: -6px; }
+.av-ticks { position: relative; height: 16px; }
+.av-ticks span { position: absolute; top: 0; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.av-ticks span::before { content: ''; position: absolute; left: 0; top: -8px; height: 5px; border-left: 1px solid var(--border); }
+.av-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--text-secondary); padding-left: 306px; }
+.av-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.av-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.av-key.up { background: var(--good); }
+.av-key.down { background: var(--critical); }
+.av-key.none { background: var(--surface-2); border: 1px solid var(--border); }
+@media (max-width: 900px) {
+  .av-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .av-role { grid-template-columns: minmax(0, 1fr) auto; }
+  .av-track, .av-ticks { grid-column: 1 / -1; }
+  .av-axis > div:empty { display: none; }
+  .av-legend { padding-left: 0; }
+}
+.av-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.av-steps li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; font-size: 13px; }
+.av-steps-at { font-family: var(--mono); color: var(--text-secondary); white-space: nowrap; }

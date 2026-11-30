@@ -274,6 +274,20 @@ export class ServerAlerts {
     };
   }
 
+  /**
+   * FBRX Command's inbound address and its signing secret, when the alerts go there (its webhook, turned on and signed):
+   * where the availability report goes too.
+   */
+  commandInbound(): { url: string; secret: string } | null {
+    const w = this.stored().webhook;
+    if (!w.enabled || !w.secret || !/\/v1\/alerts\/inbound\/[\w-]{1,64}\/?$/.test(w.url)) return null;
+    try {
+      return { url: w.url.replace(/\/+$/, ''), secret: openString(this.o.key, w.secret, 'alerts.webhook') };
+    } catch {
+      return null;
+    }
+  }
+
   /** The alerts that were open at some time in [from, to) (the availability report's incidents). */
   between(from: Date, to: Date): FbrxAlert[] {
     return this.o.db.all<Row>('SELECT * FROM server_alerts WHERE started_at < ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at', to.toISOString(), from.toISOString()).map((r) => this.v1(r));

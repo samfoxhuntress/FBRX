@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { fbrxAlertKey, type FbrxAlert, type OrgAlertRow } from '@fbrx/shared';
-import { postFbrxAlert } from '@fbrx/shared/node';
+import { fbrxAlertKey, type FbrxAlert, type OrgAlertRow, type OrgAvailability } from '@fbrx/shared';
+import { FBRX_SIGNATURE_HEADER, postFbrxAlert, signFbrxAlert } from '@fbrx/shared/node';
 import { buildServer, type BuiltServer } from '../src/server';
 import { loadConfig } from '../src/config';
 import { Kernel } from '../../../packages/core/src/kernel';
@@ -181,6 +181,44 @@ describe('FBRX Alerts in an organization', () => {
     await expect(postFbrxAlert(inbound.body.url, alert({ key: 'forged' }), 'wrong-secret')).rejects.toThrow('HTTP 401');
     await expect(postFbrxAlert(`${base}/v1/alerts/inbound/ten_nope`, a, inbound.body.secret)).rejects.toThrow('HTTP 401');
     expect((await call('GET', '/v1/admin/alerts/inbound')).body).toEqual({ url: inbound.body.url, secretSet: true });
+  });
+
+  it('keeps the latest availability report each server or pair sends, signed like its alerts', async () => {
+    const inbound = (await call('GET', '/v1/admin/alerts/inbound')).body as { url: string };
+    const secret = (await call('POST', '/v1/admin/alerts/inbound/secret')).body.secret as string;
+    const T = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
+    const report = (servers: string[], uptimePct: number, partnerMissing: string | null = null) => ({
+      month: '2026-11',
+      from: T(1),
+      to: T(30),
+      months: ['2026-11', '2026-10'],
+      servers,
+      partnerMissing,
+      roles: [{ role: 'files', label: 'File server', upMs: 1000, downMs: 0, uptimePct, outages: [], bands: [{ from: T(1), to: T(30), state: 'up' }] }],
+      incidents: [],
+      events: [{ id: 1, at: T(12), kind: 'takeover', text: 'srv-2 took over from srv-1', steps: [{ at: T(12), text: 'srv-1 stopped answering' }], server: servers[0] }],
+    });
+    const send = async (body: unknown, key = secret) => {
+      const raw = JSON.stringify(body);
+      return fetch(`${inbound.url}/availability`, { method: 'POST', headers: { 'content-type': 'application/json', [FBRX_SIGNATURE_HEADER]: signFbrxAlert(raw, key) }, body: raw });
+    };
+    expect((await send(report(['srv-1', 'srv-2'], 99.9))).status).toBe(200);
+    // Later from the other server of the pair (it serves now): the same entry.
+    expect((await send(report(['srv-2', 'srv-1'], 99.95))).status).toBe(200);
+    // A half (the partner did not answer) takes the pair's place for the month.
+    expect((await send(report(['srv-1'], 99.96, 'srv-2 did not send its half'))).status).toBe(200);
+    expect((await send(report(['gate-1'], 100))).status).toBe(200);
+    expect((await send(report(['srv-1', 'srv-2'], 99.9), 'wrong-secret')).status).toBe(401);
+    expect((await send({ ...report(['srv-1'], 100), roles: 'no' })).status).toBe(400);
+    const got = (await call('GET', '/v1/admin/availability')).body as OrgAvailability;
+    expect(got.month).toBe('2026-11');
+    expect(got.months).toEqual(['2026-11']);
+    // The worst month first.
+    expect(got.reports.map((r) => [r.servers, r.report.roles[0]!.uptimePct, r.report.partnerMissing])).toEqual([
+      ['srv-1 + srv-2', 99.96, 'srv-2 did not send its half'],
+      ['gate-1', 100, null],
+    ]);
+    expect((await call('GET', '/v1/admin/availability?month=2026-10')).body.reports).toEqual([]);
   });
 
   it('keeps an incident report for each alert: what happened, in order, linked from the alert', async () => {

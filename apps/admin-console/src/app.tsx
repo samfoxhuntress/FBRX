@@ -23,6 +23,7 @@ import { AuditPage } from './pages/audit';
 import { RecordingsPage } from './pages/recordings';
 import { EventsPage } from './pages/events';
 import { AlertsPage } from './pages/alerts';
+import { AvailabilityPage } from './pages/availability';
 import { AccountPage } from './pages/account';
 import { HelpdeskPage } from './pages/helpdesk';
 import { MessagesPage } from './pages/messages';
@@ -101,6 +102,7 @@ function Console() {
     { id: 'overview', label: 'Overview', icon: 'dashboard', section: 'Fleet' },
     { id: 'devices', label: 'Devices', icon: 'laptop', section: 'Fleet' },
     ...(app.can('alerts.read') ? [{ id: 'alerts', label: 'Alerts', icon: 'bell', section: 'Fleet' } as NavItem] : []),
+    ...(app.can('alerts.read') ? [{ id: 'availability', label: 'Availability', icon: 'activity', section: 'Fleet' } as NavItem] : []),
     { id: 'events', label: 'Device events', icon: 'activity', section: 'Fleet' },
     ...(app.can('helpdesk.read') ? [{ id: 'helpdesk', label: 'Help desk', icon: 'lifebuoy', section: 'Fleet' } as NavItem] : []),
     ...(app.can('messages.read') ? [{ id: 'messages', label: 'Messages', icon: 'message', section: 'Fleet' } as NavItem] : []),
@@ -137,6 +139,8 @@ function Console() {
         return <EventsPage />;
       case 'alerts':
         return <AlertsPage reportId={route.id} onCloseReport={() => go('alerts')} />;
+      case 'availability':
+        return <AvailabilityPage />;
       case 'helpdesk':
         return <HelpdeskPage />;
       case 'messages':

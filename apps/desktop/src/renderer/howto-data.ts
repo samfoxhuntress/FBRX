@@ -505,7 +505,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "note",
-        "text": "**Good to know:** each server keeps its record for a year. If the other server of the pair does not answer, the page\nsays so and shows this server's half only."
+        "text": "**Good to know:** when the server's alerts go to FBRX Command, the report goes there too, every hour: Command's\n**Availability** page shows each of your servers. Each server keeps its record for a year. If the other server of\nthe pair does not answer, the page says so and shows this server's half only."
       }
     ]
   },

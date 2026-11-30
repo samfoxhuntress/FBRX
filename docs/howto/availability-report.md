@@ -43,5 +43,6 @@ open, and in the gap a takeover leaves: from the moment the active server fell s
 
 ![The takeovers and switchovers of the month](img/availability-events.png)
 
-> **Good to know:** each server keeps its record for a year. If the other server of the pair does not answer, the page
-> says so and shows this server's half only.
+> **Good to know:** when the server's alerts go to FBRX Command, the report goes there too, every hour: Command's
+> **Availability** page shows each of your servers. Each server keeps its record for a year. If the other server of
+> the pair does not answer, the page says so and shows this server's half only.
