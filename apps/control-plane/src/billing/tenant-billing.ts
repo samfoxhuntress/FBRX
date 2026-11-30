@@ -250,16 +250,23 @@ async function syncSeatsNow(ctx: AppContext, stripe: Stripe | null, tenantId: st
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** After the organization's computers change: the seat count follows a moment later (several changes, one update). */
-export function scheduleSeatSync(ctx: AppContext, stripe: Stripe | null, tenantId: string, delayMs = 3000) {
+export function scheduleSeatSync(ctx: AppContext, stripe: Stripe | null, tenantId: string, delayMs?: number) {
   if (!stripe) return;
+  const wait = delayMs ?? ctx.config.cloud.seatSyncDelayMs ?? 3000;
   const t = ctx.db.get<{ billing: string | null }>('SELECT billing FROM tenants WHERE id = ?', tenantId);
   if (t?.billing !== 'cloud') return;
   clearTimeout(pending.get(tenantId));
   const timer = setTimeout(() => {
     pending.delete(tenantId);
     syncSeats(ctx, stripe, tenantId).catch((err) => ctx.log.warn({ err, tenantId }, 'Could not update the plan with the computers'));
-  }, delayMs);
+  }, wait);
   timer.unref?.();
   pending.set(tenantId, timer);
+}
+
+/** A sync asked for now (an administrator's) makes the one waiting for the organization unnecessary. */
+export function cancelSeatSync(tenantId: string): void {
+  clearTimeout(pending.get(tenantId));
+  pending.delete(tenantId);
 }
 

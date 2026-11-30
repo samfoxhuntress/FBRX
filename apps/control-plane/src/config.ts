@@ -37,6 +37,8 @@ export interface Config {
  */
 export interface CloudConfig {
   publicSignup: boolean;
+  /** How long after an organization's computers change its plan's seats follow (several changes, one update); 3 s. */
+  seatSyncDelayMs?: number;
   /** Where Checkout and the billing portal send people back to (the website's account page). */
   returnUrl: string;
   /** The website's origins (https://fbrx.example): they may call the account and billing API from the browser. */

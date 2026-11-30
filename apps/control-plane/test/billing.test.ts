@@ -193,6 +193,8 @@ describe('FBRX accounts and what they buy', () => {
           adminConsoleDir: null,
           cloud: {
             publicSignup: true,
+            // The test syncs the seats itself and checks what each sync changed: the automatic one would race it.
+            seatSyncDelayMs: 600_000,
             returnUrl: 'https://fbrx.example/account',
             websiteOrigins: ['https://fbrx.example'],
             stripe: { secretKey: 'sk_test_123', webhookSecret: WEBHOOK_SECRET, apiBase: stripeUrl },

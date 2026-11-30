@@ -8,7 +8,7 @@ import { isValid, planEntitlement } from '../billing/entitlements';
 import { MdmPricingInput, PriceBookInput, mdmPricing, priceBook, rememberStripePrice, setMdmPricing, setPriceBook } from '../billing/pricing';
 import { requireStripe, stripeOf } from '../billing/stripe';
 import { syncStripeSubscription } from '../billing/stripe-sync';
-import { changeInterval, scheduleSeatSync, syncSeats, syncTenantLicense, tenantBill, tenantInterval, tenantPlanView } from '../billing/tenant-billing';
+import { cancelSeatSync, changeInterval, scheduleSeatSync, syncSeats, syncTenantLicense, tenantBill, tenantInterval, tenantPlanView } from '../billing/tenant-billing';
 
 /**
  * FBRX Command → Billing: the organization's plan in the cloud. Owners start it (Stripe Checkout for its organization
@@ -159,6 +159,7 @@ export async function billingAdminRoutes(app: FastifyInstance, ctx: AppContext) 
     requirePerm(req, 'billing.manage');
     const tenantId = requireTenant(req);
     syncTenantLicense(ctx, tenantId);
+    cancelSeatSync(tenantId);
     const r = await syncSeats(ctx, stripe, tenantId);
     return { ...r, plan: tenantPlanView(ctx, tenantId) };
   });
