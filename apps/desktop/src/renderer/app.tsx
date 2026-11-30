@@ -120,6 +120,7 @@ export type Route =
   | 'backup'
   | 'fleet'
   | 'settings'
+  | 'all-tools'
   | 'spotlight'
   | 'clips'
   | 'goose'
@@ -556,12 +557,16 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
         return [{ ...rest, section: SIDE.section }];
       })
     : simple
-    ? [...ESSENTIALS_NAV, ...(labOn ? ESSENTIALS_LAB : [])].flatMap(([id, section, label]) => {
-        const item = byId.get(id);
-        if (!item || (id === 'fleet' && !enrolled)) return [];
-        const { need: _n, ...rest } = item;
-        return [{ ...rest, section, ...(label ? { label } : {}) }];
-      })
+    ? [
+        ...[...ESSENTIALS_NAV, ...(labOn ? ESSENTIALS_LAB : [])].flatMap(([id, section, label]) => {
+          const item = byId.get(id);
+          if (!item || (id === 'fleet' && !enrolled)) return [];
+          const { need: _n, ...rest } = item;
+          return [{ ...rest, section, ...(label ? { label } : {}) }];
+        }),
+        // The way back to every tool, from the short menu.
+        { id: 'all-tools', label: 'All tools', icon: 'layers' as IconName, section: 'Help & settings' },
+      ]
     : all
         .filter((i) => (learner ? LEARNER_PAGES.has(i.id) : !i.need || atLeast(tier, i.need)))
         .filter((i) => i.id !== 'terminal' || labOn)
@@ -640,7 +645,7 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     }
     // Essentials Home: the split-flap board and a few notes from FBRX (no dashboard).
     if (simple && route === 'home') return <EssentialsHome status={status} agentName={agentName} who={addressAs(s)} />;
-    if (essentials && !ESSENTIALS_PAGES.has(route) && route !== 'goose' && route !== 'terminal' && !byId.get(route)?.need) {
+    if (essentials && !ESSENTIALS_PAGES.has(route) && route !== 'goose' && route !== 'terminal' && route !== 'all-tools' && !byId.get(route)?.need) {
       return <StandardOnly title={byId.get(route)?.label ?? 'That page'} what={STANDARD_WHAT[route] ?? 'More of the everyday tools.'} />;
     }
     if (learner && route !== 'home' && !LEARNER_PAGES.has(route)) {
@@ -739,6 +744,8 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
         return <FleetPage />;
       case 'settings':
         return <SettingsPage onRerunSetup={() => setForceOnboarding(true)} />;
+      case 'all-tools':
+        return <AllTools essentials={tier === 'essentials'} />;
       default:
         return <DashboardPage status={status} agentName={agentName} easterEggs={fun} who={addressAs(s)} />;
     }
@@ -1051,6 +1058,27 @@ const ESSENTIALS_NAV: Array<[Route, string, string?]> = [
 const ESSENTIALS_PAGES = new Set<string>(ESSENTIALS_NAV.map(([id]) => id));
 /** The Lab in the simple menu, once the person turns it on (Settings → General). */
 const ESSENTIALS_LAB: Array<[Route, string, string?]> = [['terminal', 'Lab']];
+
+/**
+ * "All tools" in the short menu: the advanced menu, at once. On Essentials it comes with Pro, so Settings → General
+ * opens where the Menu offers it (and Pro's free trial, where this computer may still try it).
+ */
+function AllTools({ essentials }: { essentials: boolean }) {
+  const toast = useToast();
+  useEffect(() => {
+    if (essentials) {
+      navigate('settings/general');
+      return;
+    }
+    void call('settings.update', { patch: { general: { mode: 'advanced' } } })
+      .then(() => {
+        toast.success('Every tool is in the menu now', 'Settings → General → Menu brings the short menu back.');
+        navigate('home');
+      })
+      .catch((e: Error) => toast.error('The menu did not change', e.message));
+  }, [essentials]);
+  return <Spinner />;
+}
 
 /** The Terminal, when the organization turned it off from FBRX Command. */
 function TerminalOff() {

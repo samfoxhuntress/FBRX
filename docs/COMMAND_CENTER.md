@@ -132,7 +132,8 @@ A new computer's first experience is a conversation, not a setup form:
   AI Toolkit kits it starts with (the networking actions stay off when you picked none of everyday help, fixing
   computers, networks or helping others); *Settings → Personality* and *AI Toolkit* change either later. *Simple* keeps a short menu: Fabrix, AI models, Governance, help and Settings.
   *Advanced* shows every page the edition has, in sections; on a computer on its own it starts the free 7-day Pro
-  trial, which is where the everyday tools are. **Settings → General → Menu** changes it later, and **Show the Lab**
+  trial, which is where the everyday tools are. **All tools**, at the end of the short menu, switches to the advanced one
+  at once (on Essentials, it offers the Pro trial); **Settings → General → Menu** changes it either way, and **Show the Lab**
   puts the Lab (the Terminal) in the menu or takes it out: off in the simple menu, on in the advanced one, until you
   choose. The look (light, dark
   or the computer's, and a theme) changes as you pick it. Moving from another computer (*Restore its backup*) and

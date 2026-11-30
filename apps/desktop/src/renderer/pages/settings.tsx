@@ -345,6 +345,30 @@ function EditionSettings() {
   );
 }
 
+/**
+ * The menu on Essentials: the short one. Advanced (every tool, in sections) comes with Pro: its free trial starts here,
+ * with the advanced menu, where this computer may still try it; otherwise Settings → Edition says how to get it.
+ */
+function EssentialsMenu({ onAdvanced }: { onAdvanced: () => Promise<unknown> }) {
+  const ed = useEditionStatus();
+  const { startTrial, busy } = useChooseEdition();
+  return (
+    <Field label="Menu" help="Simple, on Essentials: your AI, its settings and help. The advanced menu, with every tool in sections, comes with Pro.">
+      <div className="fx-actions">
+        {ed?.trialAvailable ? (
+          <Button size="sm" variant="primary" icon="sparkles" loading={busy === 'basic'} onClick={() => void startTrial().then((ok) => ok && onAdvanced())}>
+            Try Pro free for {STANDARD_TRIAL_DAYS} days, with the advanced menu
+          </Button>
+        ) : (
+          <Button size="sm" icon="layers" onClick={() => navigate('settings/edition')}>
+            Get Pro for the advanced menu
+          </Button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 function useSettings() {
   const s = useCore('settings.get', undefined, ['settings.changed']);
   const { run } = useAction();
@@ -391,11 +415,14 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
           <Field label={<>Theme <Locked show={L('general.theme')} /></>}>
             <Select value={s.general.theme} disabled={L('general.theme')} onChange={(e) => void patch({ general: { theme: e.target.value as Settings['general']['theme'] } })} options={[{ value: 'system', label: 'Match system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
           </Field>
-          {tier !== 'essentials' && !learner && (
-            <Field label={<>Menu <Locked show={L('general.mode')} /></>} help="Simple: your AI, Governance, help and Settings. Advanced: every page this edition has, in sections.">
-              <Select value={s.general.mode} disabled={L('general.mode')} onChange={(e) => void patch({ general: { mode: e.target.value as Settings['general']['mode'] } })} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} />
-            </Field>
-          )}
+          {!learner &&
+            (tier === 'essentials' ? (
+              <EssentialsMenu onAdvanced={() => patch({ general: { mode: 'advanced' } })} />
+            ) : (
+              <Field label={<>Menu <Locked show={L('general.mode')} /></>} help="Simple: your AI, Governance, help and Settings. Advanced: every page this edition has, in sections.">
+                <Select value={s.general.mode} disabled={L('general.mode')} onChange={(e) => void patch({ general: { mode: e.target.value as Settings['general']['mode'] } })} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} />
+              </Field>
+            ))}
           {!learner && (
             <Toggle
               checked={labShown(s, tier === 'essentials' || s.general.mode === 'simple')}
