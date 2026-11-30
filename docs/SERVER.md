@@ -631,9 +631,10 @@ availability: third vote** makes the key ([ADMIN_CONSOLE.md](ADMIN_CONSOLE.md#al
 **What is copied.** Each change is copied to the standby as it is made, role by role, and the page shows how far behind
 each is: everyone's accounts (the directory) and where alerts go, FBRX Gate (its configuration and every commit),
 MiniDome's findings, FBRX Time's catalog (the backups stay where they are kept), the file server's settings, and the
-files in its shares with their accounts (below). FBRX Command, when both have the command role (below). Virtual
-machines are not copied yet. What belongs to one server stays with it: its management controller, its own alerts and
-audit log. Changes are made on the active server; the standby's console says so, with a link to the active one.
+files in its shares with their accounts (below). FBRX Command, when both have the command role, and the virtual
+machines, a few seconds behind (below). What belongs to one server stays with it: its management controller, its own
+alerts and audit log. Changes are made on the active server; the standby's console says so, with a link to the active
+one.
 
 **FBRX Gate in a pair.** Each network's gateway address moves to the active server, with the same MAC address, so
 devices never notice; the internet port moves too, so the provider sees the same machine (on DHCP, both ask by that
@@ -659,7 +660,19 @@ is copied the same way. Only the active server offers the shares; on a takeover 
 later. People open them at **the pair's address** (below), so for them nothing changes. When the standby was away, the
 two compare every file once it is back and the standby gets what changed; what only the standby has is removed. Give
 the standby as much room for the shares as the active one has. A standby without the files role is left out of the
-copy, and the page says so. A virtual machine as the file server is not copied yet.
+copy, and the page says so. A file server in a virtual machine is copied with the machine (below).
+
+**Virtual machines in a pair.** With the `virtual` role on both servers, each virtual machine's disks are copied to the
+standby with its settings. A running machine is copied every few seconds, and only what changed since the copy before
+goes. The standby takes each copy whole, so its copy of a machine is always the machine as it was at one moment (as
+after a power cut), never half of one, even if the active server stops in the middle. A stopped machine is copied once
+as it was left, and again only when its disks change. The first copy compares the whole disk and sends only what
+differs, and so does the copy after you go back to a snapshot. Deleting a machine deletes its copy. While a machine
+runs, only its qcow2 disks can be copied (the kind FBRX makes); the page says when one cannot. The standby keeps each
+copy in its own images folder under the same name: give it as much room there as the active server has. A snapshot
+stays on the server that took it: the standby has each machine as it is now. While FBRX takes or goes back to a
+snapshot, or FBRX Time backs a machine up, that machine's copy waits a moment. A standby without the `virtual` role is
+left out of the copy, and the page says so. A takeover does not start the copies on the standby yet.
 
 **The pair's address.** Give the pair an address of its own, with its size (**The pair's address** on the page, on
 either server: both take it), in a network both servers are on and that nobody else uses. It is always on the server

@@ -590,7 +590,8 @@ export class VmMirror implements HaStream {
     const state: HaCopyView['state'] = !this.contacted && this.live.size === 0 ? 'waiting' : late.some(([, l]) => l.full) ? 'full-copy' : late.length ? 'copying' : 'caught-up';
     // A machine FBRX itself is working on (a snapshot, a backup) is not "falling behind" meanwhile.
     const ages = late.filter(([id]) => !this.holds.has(id)).map(([, l]) => now - (l.copiedAt ?? l.waitingSince ?? now));
-    return { ...base, state, behind: late.length, behindMs: ages.length ? Math.max(...ages) : null, currentAt: null };
+    const problems = [...this.live.values()].filter((l) => l.error).map((l) => `${l.name}: ${l.error}`);
+    return { ...base, state, behind: late.length, behindMs: ages.length ? Math.max(...ages) : null, currentAt: null, ...(problems.length ? { problems } : {}) };
   }
 
   /** A machine's copy is current: copied, and (running) within a few rounds. */

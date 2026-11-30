@@ -246,6 +246,15 @@ describe('High availability: virtual machines copied to the standby', () => {
     expect(p.standby().copies()[ID]).toBeUndefined();
   });
 
+  it('says on the page which machine cannot be copied, and why', async () => {
+    const p = pair();
+    p.src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 8 * MB }] });
+    p.src.vms.get(ID)!.disks[0]!.format = 'raw';
+    p.active.setActive(true);
+    expect(await p.active.flush(300)).toBe(false);
+    expect(p.active.view()).toMatchObject({ state: 'copying', behind: 1, problems: ['web: only qcow2 disks can be copied while running (vda is not)'] });
+  });
+
   it('shows the machines as not copied while the standby has no virtual machine role', async () => {
     const p = pair({ standbyRole: false });
     p.src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 8 * MB }] });

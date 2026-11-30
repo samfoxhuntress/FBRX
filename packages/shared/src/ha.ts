@@ -126,6 +126,8 @@ export interface HaCopyView {
   behindMs: number | null;
   /** On the standby: its copy is current as of then. */
   currentAt: string | null;
+  /** What keeps parts of it from being copied (a virtual machine and why), for the page. */
+  problems?: string[];
 }
 
 export interface HaStatus {

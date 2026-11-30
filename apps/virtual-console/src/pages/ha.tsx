@@ -294,7 +294,7 @@ function Copy({ s }: { s: HaStatus }) {
     return [`${c.behind} change${c.behind === 1 ? '' : 's'} on the way${c.behindMs ? ` (${secs(c.behindMs)})` : ''}`, (c.behindMs ?? 0) > 60_000 ? 'warning' : 'neutral'];
   };
   return (
-    <Card title={active ? `What ${s.partner!.name} has` : 'This server’s copy'} subtitle={active ? 'Each change is copied to the standby as it is made, role by role.' : `Copied from ${s.partner!.name} as it changes. Virtual machines are not copied yet.`} flush>
+    <Card title={active ? `What ${s.partner!.name} has` : 'This server’s copy'} subtitle={active ? 'Each change is copied to the standby as it is made, role by role.' : `Copied from ${s.partner!.name} as it changes.`} flush>
       <Table<HaCopyView>
         rows={s.copy}
         rowKey={(c) => c.name}
@@ -305,7 +305,16 @@ function Copy({ s }: { s: HaStatus }) {
             header: '',
             render: (c) => {
               const [text, tone] = words(c);
-              return <Status tone={tone}>{text}</Status>;
+              return (
+                <>
+                  <Status tone={tone}>{text}</Status>
+                  {active && c.problems?.map((p) => (
+                    <div key={p} className="fx-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      {p}
+                    </div>
+                  ))}
+                </>
+              );
             },
           },
         ]}
