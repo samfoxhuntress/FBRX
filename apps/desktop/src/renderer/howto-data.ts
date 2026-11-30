@@ -440,6 +440,70 @@ export const HOWTOS: Howto[] = [
     ]
   },
   {
+    "id": "vms-in-a-pair",
+    "title": "Keep your virtual machines running when a server stops",
+    "summary": "With two FBRX Servers as a pair, each virtual machine is copied to the standby a few seconds behind, and started there in the order you choose when it takes over.",
+    "product": "FBRX Server",
+    "audience": "administrators",
+    "edition": "blackhole",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "When two FBRX Servers are a high-availability pair, the standby keeps a copy of each virtual machine: its disks a few\nseconds behind, with its settings. If the active server stops, the standby starts the machines that were running there,\nfrom their copies, in the order you choose. A switchover moves them without losing anything."
+      },
+      {
+        "k": "h",
+        "text": "Before you start"
+      },
+      {
+        "k": "md",
+        "text": "* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with\n  a standby** on the other).\n* Give both servers the `virtual` role (**Roles**). Make and change the machines on the active server.\n* Give the standby at least as much room in its images folder as the active one uses."
+      },
+      {
+        "k": "h",
+        "text": "Check that the machines are copied"
+      },
+      {
+        "k": "md",
+        "text": "1. On the active server, open **High availability**.\n2. Under **What** the standby **has**, **Virtual machines** shows **Up to date** once the standby has a whole copy of\n   each machine. The first copy of a big disk takes a while; after it, only what changes goes. If a machine cannot be\n   copied, its name and why show under the line."
+      },
+      {
+        "k": "img",
+        "src": "ha-vms-copied.png",
+        "alt": "Virtual machines up to date on the standby"
+      },
+      {
+        "k": "h",
+        "text": "Choose the order they start in"
+      },
+      {
+        "k": "md",
+        "text": "When the standby takes over, a database or a directory may need to be running before the machines that use it."
+      },
+      {
+        "k": "md",
+        "text": "1. On the active server, open the machine (**Virtual machines**, then its name) and its **Settings**.\n2. In **CD drive and start-up**, pick its **Order on a takeover**: 1 starts first, then 2, and so on. Machines without\n   one start after them, by name.\n3. Under **Then wait**, give it time to be ready before the next one starts."
+      },
+      {
+        "k": "img",
+        "src": "ha-vm-order.png",
+        "alt": "A machine's order on a takeover, and the wait after it"
+      },
+      {
+        "k": "h",
+        "text": "Try it"
+      },
+      {
+        "k": "md",
+        "text": "1. On the active server, open **High availability** and click **Switch over**.\n2. Each machine shuts down, the standby gets it as it was left, and starts it: the steps of the switchover say what\n   happened to each. **Hand back** when you are done."
+      },
+      {
+        "k": "note",
+        "text": "**Good to know:** on a takeover each machine starts as it was a few seconds before the server stopped, like after a\npower cut. Machines that were off stay off. A snapshot stays on the server that took it. In a pair, the server that\nserves starts the machines that **start with the server**, not each server as it boots."
+      }
+    ]
+  },
+  {
     "id": "availability-report",
     "title": "See how available your FBRX Server was this month",
     "summary": "Each role's uptime, its outages with why, every incident, and every takeover and switchover, month by month.",
