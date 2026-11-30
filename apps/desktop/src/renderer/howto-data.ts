@@ -111,7 +111,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Open **Settings → Agent**.\n2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.\n3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).\n4. FBRX shows whether it found Hermes, and which version.\n5. If it says **New chats start offline**, choose **Start new chats online**. An offline chat stays with Fabrix's own\n   agent: Hermes may use the internet, and an offline chat never does.\n6. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults."
+        "text": "1. Open **Settings → Agent**.\n2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.\n3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).\n4. FBRX shows whether it found Hermes, and which version. On Windows, Hermes's first starts after an install or an\n   update can take up to a minute: FBRX waits for it.\n5. If it says **New chats start offline**, choose **Start new chats online**. An offline chat stays with Fabrix's own\n   agent: Hermes may use the internet, and an offline chat never does.\n6. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults."
       },
       {
         "k": "img",
@@ -133,7 +133,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "note",
-        "text": "**Good to know:** Hermes works under its own settings: its model, its tools, and when it asks before running a command\n(in `~/.hermes/config.yaml`). Automations, requests from other computers and answers-only chats stay with Fabrix's own\nagent."
+        "text": "**Good to know:** Hermes works under its own settings: its model, its tools, and when it asks before running a command\n(in its `config.yaml`: `~/.hermes`, or `%LOCALAPPDATA%\\hermes` on Windows). Automations, requests from other computers and answers-only chats stay with Fabrix's own\nagent."
       },
       {
         "k": "h",

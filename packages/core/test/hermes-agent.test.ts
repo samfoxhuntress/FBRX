@@ -80,6 +80,30 @@ else {
     // Not installed.
     expect(await new HermesConnection().run({ command: join(dir, 'no-hermes'), prompt: 'hi', cwd: dir, signal: new AbortController().signal, onEvent: () => undefined })).toMatchObject({ ok: false, error: expect.stringMatching(/not installed/) });
   });
+
+  it('waits for a slow hermes --version, and says so when it does not answer instead of a made-up exit code', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fbrx-hermes-'));
+    dirs.push(dir);
+    // A pretend hermes that takes a while to start (as on Windows, the first times), or never answers.
+    const fake = join(dir, 'hermes.js');
+    writeFileSync(fake, `if (process.env.FBRX_TEST_HERMES_HANG) setInterval(() => {}, 1000); else setTimeout(() => console.log('Hermes Agent v1.2.3'), 400);`);
+    let starts = 0;
+    const viaNode = ((_cmd: string, args: readonly string[], opts: object) => (starts++, spawn(process.execPath, [fake, ...args], opts))) as unknown as typeof spawn;
+    const slow = new HermesConnection({ spawnImpl: viaNode, versionWaitMs: 10_000 });
+    // Two pages asking at once start it once.
+    const [a, b] = await Promise.all([slow.status(fake), slow.status(fake)]);
+    expect(a).toMatchObject({ found: true, version: 'Hermes Agent v1.2.3', error: null });
+    expect(b).toBe(a);
+    expect(starts).toBe(1);
+    process.env.FBRX_TEST_HERMES_HANG = '1';
+    try {
+      const stuck = await new HermesConnection({ spawnImpl: viaNode, versionWaitMs: 300 }).status(fake);
+      expect(stuck).toMatchObject({ found: true, version: null, error: expect.stringMatching(/^hermes --version did not answer within \d+ seconds/) });
+      expect(stuck.error).not.toMatch(/-1/);
+    } finally {
+      delete process.env.FBRX_TEST_HERMES_HANG;
+    }
+  });
 });
 
 describe('Hermes Agent behind the chat', () => {

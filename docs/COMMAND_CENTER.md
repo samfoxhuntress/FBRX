@@ -717,12 +717,13 @@ the regular installer and the Microsoft Store version (which keeps its settings 
 `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude`); quit Claude completely from its tray icon and start it
 again to load it. Then, in Claude, ask it to use FBRX ("use FBRX to check my disk space", "ask Fabrix …").
 
-**Hermes Agent** keeps its MCP servers in `~/.hermes/config.yaml` under `mcp_servers`. Connect adds one `fbrx` line
-there and leaves every other line as it was, comments included (the old file is kept as `config.yaml.fbrx-backup`);
-Disconnect takes the line out again. Run `/reload-mcp` in Hermes, or start it again, and the FBRX tools appear named
-`mcp_fbrx_…`. A `mcp_servers` list written on one line (`mcp_servers: {…}`) is left alone: put each server on its own
-line, then connect again. FBRX finds Hermes on Linux and macOS, where it keeps its settings in your home folder (inside
-WSL on Windows, its settings are out of FBRX's reach).
+**Hermes Agent** keeps its MCP servers in its `config.yaml` under `mcp_servers`: in `~/.hermes` on Linux and macOS,
+in `%LOCALAPPDATA%\hermes` on Windows (where its Windows installer puts it), or in `HERMES_HOME` when that is set.
+Connect adds one `fbrx` line there and leaves every other line as it was, comments included (the old file is kept as
+`config.yaml.fbrx-backup`); Disconnect takes the line out again. Run `/reload-mcp` in Hermes, or start it again, and the
+FBRX tools appear named `mcp_fbrx_…`. A `mcp_servers` list written on one line (`mcp_servers: {…}`) is left alone: put
+each server on its own line, then connect again. A Hermes installed inside WSL on Windows keeps its settings there, out
+of FBRX's reach.
 
 **OpenAI Codex CLI** keeps its MCP servers in `~/.codex/config.toml` (or `config.toml` in `CODEX_HOME`). Connect adds
 an `[mcp_servers.fbrx]` table at its end and leaves every other line as it was, comments included (the old file is kept
@@ -732,8 +733,8 @@ reuses that sign-in. An `fbrx` server written another way (inside `[mcp_servers]
 left alone: take it out, then connect again.
 
 **Bring Hermes Agent's setup over.** *Bring its setup over…* on Hermes' row lets FBRX OS take over what Hermes has
-made its own on this computer (`~/.hermes`, or `HERMES_HOME`), one of its profiles at a time. It shows what it found,
-and you tick what comes over:
+made its own on this computer (`~/.hermes`, `%LOCALAPPDATA%\hermes` on Windows, or `HERMES_HOME`), one of its
+profiles at a time. It shows what it found, and you tick what comes over:
 
 * **Its persona** (`SOUL.md`) becomes *Who I am* in your Personality. The one there before is kept: Settings →
   Personality → Undo puts it back. FBRX's core principles stay fixed, so a persona that would change them is not
@@ -746,7 +747,7 @@ and you tick what comes over:
   Their keys (an env value, a header) go into your vault and the connection refers to them; a web server's
   `Authorization: Bearer …` becomes its bearer sign-in. FBRX's own `fbrx` entry is left out.
 
-Hermes keeps its copy; nothing in `~/.hermes` changes. Its API keys (`.env`), past conversations and scheduled jobs stay
+Hermes keeps its copy; nothing in its folder changes. Its API keys (`.env`), past conversations and scheduled jobs stay
 with it.
 
 **Hermes Agent behind the chat** (Ultra and up). Settings → Agent → **Agents for the chat** chooses who answers when you
@@ -761,7 +762,7 @@ installed, or it fails before answering), the next carries on with the same mess
 * Pick a Hermes **profile** (its default when empty) and a **model** (the one Hermes is set up with when empty). Files
   attached to a message reach Hermes as their places on this computer.
 * Hermes works under its **own settings**: its model, its tools, and when it asks before running a command
-  (`approvals` in `~/.hermes/config.yaml`; a question asked this way blocks a risky command unless that file says
+  (`approvals` in its `config.yaml`; a question asked this way blocks a risky command unless that file says
   otherwise). FBRX never turns its approval prompts off. What Hermes does with FBRX OS's own tools (connected above)
   goes through FBRX's checks and approvals, as always.
 * Hermes answers **your** chats on this computer. Automations, requests from other computers, the Local API and
