@@ -7,11 +7,14 @@ import { CoreError } from '../errors';
 import { exec, IS_WIN, psObject } from '../windows/ps';
 import { readYamlEntry, setYamlEntry } from './yaml-entry';
 import { readTomlEntry, setTomlEntry } from './toml-entry';
+import { hermesHome } from './agent-import';
 
 const HOME = homedir();
 const APPDATA = process.env.APPDATA ?? join(HOME, 'AppData', 'Roaming');
 const LOCAL = process.env.LOCALAPPDATA ?? join(HOME, 'AppData', 'Local');
 const MAC_SUPPORT = join(HOME, 'Library', 'Application Support');
+// On Windows, Hermes Agent's own installer keeps its settings in %LOCALAPPDATA%\hermes, not ~/.hermes.
+const HERMES = hermesHome();
 
 interface CatalogEntry {
   id: string;
@@ -91,9 +94,9 @@ const CATALOG: CatalogEntry[] = [
     id: 'hermes',
     name: 'Hermes Agent',
     kind: 'cli',
-    paths: [join(HOME, '.hermes')],
+    paths: [HERMES],
     cmd: 'hermes',
-    config: { file: join(HOME, '.hermes', 'config.yaml'), key: 'mcp_servers', yaml: true },
+    config: { file: join(HERMES, 'config.yaml'), key: 'mcp_servers', yaml: true },
   },
   { id: 'gemini', name: 'Gemini CLI', kind: 'cli', paths: [join(HOME, '.gemini')], cmd: 'gemini', config: { file: join(HOME, '.gemini', 'settings.json'), key: 'mcpServers' } },
   { id: 'lmstudio', name: 'LM Studio', kind: 'local-server', paths: [join(LOCAL, 'Programs', 'LM Studio'), join(HOME, '.lmstudio'), join(HOME, '.cache', 'lm-studio')], port: 1234, match: /^LM Studio$/i, process: /^LM Studio$/i, config: { file: join(HOME, '.lmstudio', 'mcp.json'), key: 'mcpServers' } },

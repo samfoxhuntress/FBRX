@@ -45,9 +45,17 @@ const read = (f: string): string | null => {
   }
 };
 
-/** Hermes' home: HERMES_HOME, else ~/.hermes. */
-export function hermesHome(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  return env.HERMES_HOME?.trim() || join(home, '.hermes');
+/**
+ * Hermes' home: HERMES_HOME; else, on Windows, %LOCALAPPDATA%\hermes, where its Windows installer puts its settings (a
+ * ~/.hermes there instead, from an install made another way, when that is the only one); else ~/.hermes.
+ */
+export function hermesHome(env: NodeJS.ProcessEnv = process.env, home = homedir(), win = process.platform === 'win32'): string {
+  const set = env.HERMES_HOME?.trim();
+  if (set) return set;
+  const unix = join(home, '.hermes');
+  if (!win) return unix;
+  const native = join(env.LOCALAPPDATA?.trim() || join(home, 'AppData', 'Local'), 'hermes');
+  return !existsSync(native) && existsSync(unix) ? unix : native;
 }
 
 /**

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { hermesHome } from '../aicoord/agent-import';
 
 const IS_WIN = process.platform === 'win32';
 
@@ -35,13 +36,23 @@ export interface HermesStatus {
 /** Above this, the question goes to Hermes Agent through its standard input instead of its command line. */
 const ARG_LIMIT = 24_000;
 
-/** Where Hermes Agent's installer puts the command when the app's PATH (from the desktop, not a shell) misses it. */
+/**
+ * How long `hermes --version` may take. On Windows it starts a whole Python runtime, and its first starts after an
+ * install or an update, with the virus scanner reading every file, take well over the few seconds it takes elsewhere.
+ */
+const VERSION_WAIT_MS = 60_000;
+
+/**
+ * Where Hermes Agent's installers put the command when the app's PATH (from the desktop, not a shell) misses it: on
+ * Windows the bin folder of its home (%LOCALAPPDATA%\hermes, or HERMES_HOME) and the Microsoft Store app's alias.
+ */
 function candidates(home: string): string[] {
   const exe = IS_WIN ? 'hermes.exe' : 'hermes';
   const fromPath = (process.env.PATH ?? '').split(delimiter).filter(Boolean).map((d) => join(d, exe));
   const local = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local');
-  const extra = IS_WIN ? [join(local, 'hermes', 'bin', exe), join(local, 'hermes', exe), join(home, '.local', 'bin', exe)] : [join(home, '.local', 'bin', exe), join(home, '.hermes', 'bin', exe), '/usr/local/bin/hermes', '/opt/homebrew/bin/hermes'];
-  return [...fromPath, ...extra];
+  const own = join(hermesHome(process.env, home), 'bin', exe);
+  const extra = IS_WIN ? [own, join(local, 'hermes', 'bin', exe), join(local, 'hermes', exe), join(local, 'Microsoft', 'WindowsApps', exe), join(home, '.local', 'bin', exe)] : [join(home, '.local', 'bin', exe), own, '/usr/local/bin/hermes', '/opt/homebrew/bin/hermes'];
+  return [...new Set([...fromPath, ...extra])];
 }
 
 /** The hermes command: the one set in Settings, or the first one found. */
@@ -106,33 +117,53 @@ export function parseHermesLine(line: string): (HermesStreamEvent | { kind: 'res
  */
 export class HermesConnection {
   private cached: { at: number; key: string; status: HermesStatus } | null = null;
+  /** The look under way: a page asking again meanwhile waits for it instead of starting Hermes a second time. */
+  private checking: { key: string; status: Promise<HermesStatus> } | null = null;
 
-  constructor(private readonly o: { home?: string; spawnImpl?: typeof spawn } = {}) {}
+  constructor(private readonly o: { home?: string; spawnImpl?: typeof spawn; versionWaitMs?: number } = {}) {}
 
   /** Whether Hermes Agent is here, and its version (asked again at most once a minute). */
   async status(command?: string | null): Promise<HermesStatus> {
     const key = command?.trim() ?? '';
     if (this.cached && this.cached.key === key && Date.now() - this.cached.at < 60_000) return this.cached.status;
+    if (this.checking?.key === key) return this.checking.status;
+    const status = this.look(command, key).finally(() => {
+      if (this.checking?.status === status) this.checking = null;
+    });
+    this.checking = { key, status };
+    return status;
+  }
+
+  private async look(command: string | null | undefined, key: string): Promise<HermesStatus> {
     const path = findHermes(command, this.o.home);
     let status: HermesStatus;
     if (!path) status = { found: false, path: null, version: null, error: key ? `${key} is not there` : 'Hermes Agent is not installed on this computer (the hermes command was not found)' };
     else {
-      const r = await this.exec(path, ['--version'], 8000).catch((e: Error) => ({ code: -1, out: '', err: e.message }));
+      const wait = this.o.versionWaitMs ?? VERSION_WAIT_MS;
+      const r = await this.exec(path, ['--version'], wait).catch((e: Error) => ({ code: null, timedOut: false, out: '', err: e.message }));
       // Shown with ~ for the home folder.
       const home = this.o.home ?? homedir();
       const shown = path.startsWith(home) ? `~${path.slice(home.length)}` : path;
-      status = r.code === 0 ? { found: true, path: shown, version: (r.out || r.err).trim().split('\n')[0]?.slice(0, 120) || null, error: null } : { found: true, path: shown, version: null, error: (r.err || r.out).trim().slice(0, 300) || `hermes --version ended with ${r.code}` };
+      // FBRX stopped it: say so, not a made-up exit code.
+      const why = r.timedOut
+        ? `hermes --version did not answer within ${Math.round(wait / 1000)} seconds. Its first starts after an install or an update can be that slow on Windows: FBRX looks again in a minute (hermes doctor, in a terminal, says what is wrong)`
+        : (r.err || r.out).trim().slice(0, 300) || (r.code === null ? 'hermes --version was stopped before it answered' : `hermes --version ended with ${r.code}`);
+      status = r.code === 0 && !r.timedOut ? { found: true, path: shown, version: (r.out || r.err).trim().split('\n')[0]?.slice(0, 120) || null, error: null } : { found: true, path: shown, version: null, error: why };
     }
     this.cached = { at: Date.now(), key, status };
     return status;
   }
 
-  private exec(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
+  private exec(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number | null; timedOut: boolean; out: string; err: string }> {
     return new Promise((resolve, reject) => {
       const child = (this.o.spawnImpl ?? spawn)(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: hermesEnv() });
       let out = '';
       let err = '';
-      const timer = setTimeout(() => child.kill(), timeoutMs);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill();
+      }, timeoutMs);
       child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
       child.stderr?.on('data', (d: Buffer) => (err += d.toString()));
       child.on('error', (e) => {
@@ -141,7 +172,7 @@ export class HermesConnection {
       });
       child.on('close', (code) => {
         clearTimeout(timer);
-        resolve({ code: code ?? -1, out, err });
+        resolve({ code, timedOut, out, err });
       });
     });
   }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { memoryEntries, personalityOf, previewOf, readHermes, serversOf, skillOf } from '../src/aicoord/agent-import';
+import { hermesHome, memoryEntries, personalityOf, previewOf, readHermes, serversOf, skillOf } from '../src/aicoord/agent-import';
 import { makeKernel, USER } from './helpers';
 
 const dirs: string[] = [];
@@ -125,5 +125,23 @@ describe('taking over Hermes Agent’s setup', () => {
     } finally {
       await cleanup();
     }
+  });
+});
+
+describe('where Hermes Agent keeps its setup', () => {
+  it('is HERMES_HOME, else its Windows home in the app data folder, else ~/.hermes', () => {
+    const home = mkdtempSync(join(tmpdir(), 'fbrx-hermes-home-'));
+    dirs.push(home);
+    const local = join(home, 'AppData', 'Local');
+    expect(hermesHome({ HERMES_HOME: '/srv/hermes' }, home, true)).toBe('/srv/hermes');
+    expect(hermesHome({}, home, false)).toBe(join(home, '.hermes'));
+    // Windows: Hermes Agent's installer puts it in %LOCALAPPDATA%\hermes, even before it is there.
+    expect(hermesHome({ LOCALAPPDATA: local }, home, true)).toBe(join(local, 'hermes'));
+    // A ~/.hermes made another way, when it is the only one.
+    mkdirSync(join(home, '.hermes'));
+    expect(hermesHome({ LOCALAPPDATA: local }, home, true)).toBe(join(home, '.hermes'));
+    mkdirSync(join(local, 'hermes'), { recursive: true });
+    expect(hermesHome({ LOCALAPPDATA: local }, home, true)).toBe(join(local, 'hermes'));
+    expect(hermesHome({}, home, true)).toBe(join(local, 'hermes'));
   });
 });

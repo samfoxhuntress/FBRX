@@ -23,7 +23,8 @@ round.
 1. Open **Settings → Agent**.
 2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.
 3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).
-4. FBRX shows whether it found Hermes, and which version.
+4. FBRX shows whether it found Hermes, and which version. On Windows, Hermes's first starts after an install or an
+   update can take up to a minute: FBRX waits for it.
 5. If it says **New chats start offline**, choose **Start new chats online**. An offline chat stays with Fabrix's own
    agent: Hermes may use the internet, and an offline chat never does.
 6. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.
@@ -40,7 +41,7 @@ Switch a chat to **Offline** and Fabrix's own agent answers it instead.
 ![A chat answered by Hermes Agent](img/hermes-answer.png)
 
 > **Good to know:** Hermes works under its own settings: its model, its tools, and when it asks before running a command
-> (in `~/.hermes/config.yaml`). Automations, requests from other computers and answers-only chats stay with Fabrix's own
+> (in its `config.yaml`: `~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows). Automations, requests from other computers and answers-only chats stay with Fabrix's own
 > agent.
 
 ## Go back
