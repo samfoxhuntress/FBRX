@@ -366,6 +366,80 @@ export const HOWTOS: Howto[] = [
     ]
   },
   {
+    "id": "file-shares-in-a-pair",
+    "title": "Keep your file shares going when a server stops",
+    "summary": "With two FBRX Servers as a pair, the shares are copied as each file is saved, and people open them at one address whichever server serves.",
+    "product": "FBRX Server",
+    "audience": "administrators",
+    "edition": "blackhole",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "When two FBRX Servers are a high-availability pair, the standby keeps a copy of the file shares: each file is copied\nabout a second after it is saved, with the share accounts and their passwords. Give the pair an address of its own and\npeople open the shares there: it is always on the server that serves, so when the standby takes over, nothing changes\nfor them."
+      },
+      {
+        "k": "h",
+        "text": "Before you start"
+      },
+      {
+        "k": "md",
+        "text": "* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with\n  a standby** on the other).\n* Give both servers the files role (**Roles**), and set up the shares and accounts on the active one (**File server**).\n* Give the standby at least as much room for the shares as the active one has."
+      },
+      {
+        "k": "h",
+        "text": "Check that the shares are copied"
+      },
+      {
+        "k": "md",
+        "text": "1. On the active server, open **High availability**.\n2. Under **What** the standby **has**, **File shares** shows **Up to date** once the standby has every file. While files\n   are on their way it says how many, and for how long."
+      },
+      {
+        "k": "img",
+        "src": "ha-shares-copied.png",
+        "alt": "File shares up to date on the standby"
+      },
+      {
+        "k": "h",
+        "text": "Give the pair an address of its own"
+      },
+      {
+        "k": "md",
+        "text": "1. Choose an address nobody else uses, in the network both servers are on (for example `192.168.1.20/24`, with its\n   size).\n2. On either server, open **High availability** and type it in **The pair's address**. Click **Save**: both servers take\n   it.\n3. The card says it is on the server that serves, and the port it is on."
+      },
+      {
+        "k": "img",
+        "src": "ha-pair-address.png",
+        "alt": "The pair's address, on the server that serves"
+      },
+      {
+        "k": "md",
+        "text": "On the standby, the same card says the address is on the other server now, and where it comes on a takeover."
+      },
+      {
+        "k": "img",
+        "src": "ha-pair-address-standby.png",
+        "alt": "The pair's address, seen from the standby"
+      },
+      {
+        "k": "h",
+        "text": "Tell people where the shares are"
+      },
+      {
+        "k": "md",
+        "text": "The **File server** page now shows each share at the pair's address. Copy it from **Open it as** and give it to people:\n`\\\\192.168.1.20\\office` on Windows, `smb://192.168.1.20/office` on a Mac (Finder: **Go → Connect to Server**)."
+      },
+      {
+        "k": "img",
+        "src": "ha-shares-open-as.png",
+        "alt": "The shares, at the pair's address"
+      },
+      {
+        "k": "note",
+        "text": "**Good to know:** on a takeover the standby offers the shares a few seconds later. A file someone was saving at that\nmoment is as it was last saved, never half written. Ending the pair takes the pair's address off both servers."
+      }
+    ]
+  },
+  {
     "id": "fabrix-for-phones-setup",
     "title": "Turn on Fabrix for your organization's phones",
     "summary": "Give everyone in your directory Fabrix on their phones and tablets, from your FBRX Server.",

@@ -227,6 +227,7 @@ function Pair({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
       </Card>
       {s.copy.length > 0 && <Copy s={s} />}
       {s.gate && <GateCard s={s} reload={reload} />}
+      <AddressCard s={s} reload={reload} />
       <Settings s={s} reload={reload} />
       <ThirdVote s={s} reload={reload} />
       {app.can('admin') && (
@@ -293,7 +294,7 @@ function Copy({ s }: { s: HaStatus }) {
     return [`${c.behind} change${c.behind === 1 ? '' : 's'} on the way${c.behindMs ? ` (${secs(c.behindMs)})` : ''}`, (c.behindMs ?? 0) > 60_000 ? 'warning' : 'neutral'];
   };
   return (
-    <Card title={active ? `What ${s.partner!.name} has` : 'This server’s copy'} subtitle={active ? 'Each change is copied to the standby as it is made, role by role.' : `Copied from ${s.partner!.name} as it changes. Virtual machines and the files in shares are not copied yet.`} flush>
+    <Card title={active ? `What ${s.partner!.name} has` : 'This server’s copy'} subtitle={active ? 'Each change is copied to the standby as it is made, role by role.' : `Copied from ${s.partner!.name} as it changes. Virtual machines are not copied yet.`} flush>
       <Table<HaCopyView>
         rows={s.copy}
         rowKey={(c) => c.name}
@@ -336,6 +337,47 @@ function GateCard({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
             </Button>
           </div>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** The pair's own address: on whichever server serves, so computers reach the shares (and FBRX Command) at one address. */
+function AddressCard({ s, reload }: { s: HaStatus; reload: () => Promise<void> }) {
+  const app = useApp();
+  const [address, setAddress] = useState(s.settings.address ?? '');
+  const { run, busy } = useAction();
+  const a = s.address;
+  const p = s.partner!;
+  const active = s.me.state === 'active';
+  const ip = a?.address.split('/')[0];
+  const changed = (address.trim() || null) !== (s.settings.address ?? null);
+  return (
+    <Card title="The pair’s address" subtitle="One address for the two, always on the server that serves: computers open the file shares (and reach FBRX Command) there, so a takeover changes nothing for them.">
+      {!a ? (
+        <Callout tone="info">No address of its own: computers reach each server at its own address, so after a takeover they have to be pointed at the other one.</Callout>
+      ) : a.here ? (
+        <Callout tone="good" title={`On this server, on ${a.port}`}>
+          People open the shares as <span className="mono">\\{ip}\share</span> (a Mac: <span className="mono">smb://{ip}/share</span>). It moves to {p.name} when {p.name} takes over.
+        </Callout>
+      ) : active ? (
+        <Callout tone="warning" title="Not on this server">{a.problem ?? 'It is coming up.'}</Callout>
+      ) : a.problem ? (
+        <Callout tone="warning" title="It could not come here on a takeover">{a.problem}.</Callout>
+      ) : (
+        <Callout tone="info">On {p.name} while it serves; it comes here, on {a.port}, if this server takes over.</Callout>
+      )}
+      <div className="fx-form">
+        <Field label="The pair’s address" help="An address nobody else uses, in the network both servers are on, with its size. Both servers take it; empty for none.">
+          <div className="fx-actions">
+            <Input value={address} placeholder="192.168.1.20/24" style={{ width: 200 }} disabled={!app.can('admin')} onChange={(e) => setAddress(e.target.value)} />
+            {app.can('admin') && (
+              <Button size="sm" disabled={!changed} loading={busy === 'address'} onClick={() => void run('address', () => api('PUT', '/v1/ha/settings', { address: address.trim() || null }).then(reload), address.trim() ? 'Saved on both servers: the address is on the server that serves' : 'The pair has no address of its own now')}>
+                Save
+              </Button>
+            )}
+          </div>
+        </Field>
       </div>
     </Card>
   );

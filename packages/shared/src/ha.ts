@@ -86,10 +86,15 @@ export const HaSettingsSchema = z.object({
   autoHandBack: z.boolean(),
   /** This server's address on a dedicated link to its partner (a cable between the two), when there is one. */
   linkAddress: z.string().trim().max(64).nullable(),
+  /**
+   * The pair's own address with its size (192.168.1.20/24), the same on both servers: it is on the active server, so
+   * computers reach the file shares (and FBRX Command) there whichever server serves. Null: none.
+   */
+  address: z.string().trim().max(64).nullable().default(null),
 });
 export type HaSettings = z.infer<typeof HaSettingsSchema>;
 
-export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null };
+export const HA_DEFAULT_SETTINGS: HaSettings = { takeoverMs: HA_TAKEOVER_MS, autoHandBack: false, linkAddress: null, address: null };
 
 /** How a role's copy stands: on the active server how far behind the standby is, on the standby how current it is. */
 export interface HaCopyView {
@@ -123,6 +128,11 @@ export interface HaStatus {
    * connections go.
    */
   gate?: { networks: Array<{ name: string; gateway: string; own: string | null }>; problem: string | null; sync: string | null } | null;
+  /**
+   * The pair's address (settings.address) on this server: whether it is here now, the port it sits on, and what keeps
+   * it from moving (null: nothing).
+   */
+  address?: { address: string; here: boolean; port: string | null; problem: string | null } | null;
   settings: HaSettings;
   /** A pairing code this server made, while it is open. */
   code: { expiresAt: string } | null;

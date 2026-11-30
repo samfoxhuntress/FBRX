@@ -13,6 +13,7 @@ import {
   HA_WITNESS_KEY,
   HaSettingsSchema,
   VIRTUAL_DEFAULT_PORT,
+  parseCidr,
   haNormalCode,
   type HaCopyView,
   type HaEvent,
@@ -176,6 +177,10 @@ export interface HaServiceOptions {
   warnings?: (witnessUrl: string | null, partner: string) => string[];
   /** FBRX Gate on this server, for the page. */
   gateStatus?: () => HaStatus['gate'];
+  /** The pair's address on this server (where it would go, what is wrong with it). */
+  addressStatus?: (address: string) => HaStatus['address'];
+  /** The pair's address changed, or the pair began or ended: it goes on or off this server. */
+  onAddressChange?: () => void;
   /** This server's own addresses for the gate changed (the gate applies again). */
   onGateChange?: () => void;
 }
@@ -359,6 +364,11 @@ export class HaService {
     return { pairId: p.pairId, partnerIp: p.partner.network.split(':')[0]!, partnerLink: p.partner.link?.split(':')[0] ?? null, myLink: p.settings.linkAddress };
   }
 
+  /** The pair's address (with its size), on whichever server serves; null: not paired, or none set. */
+  pairAddress(): string | null {
+    return this.pair?.settings.address ?? null;
+  }
+
   /** This server's own address in each of the gate's networks (by network name): its own, never copied. */
   gateOwn(): Record<string, string> {
     return this.get<Record<string, string>>(KEY.gate) ?? {};
@@ -452,7 +462,8 @@ export class HaService {
       witness: p?.witness ? { url: p.witness.url, fingerprint: p.witness.fingerprint, ok: this.lease.ok, lastAt: this.lease.lastAt, holder: this.lease.holder, error: this.lease.error } : null,
       copy: p ? this.copyViews() : [],
       gate: this.o.gateStatus?.() ?? null,
-      settings: p?.settings ?? HA_DEFAULT_SETTINGS,
+      address: p?.settings.address ? (this.o.addressStatus?.(p.settings.address) ?? null) : null,
+      settings: p ? { ...HA_DEFAULT_SETTINGS, ...p.settings } : HA_DEFAULT_SETTINGS,
       code: !p && code && Date.parse(code.expiresAt) > Date.now() && code.tries > 0 ? { expiresAt: code.expiresAt } : null,
       witnessKeys: this.keys().map(({ secret: _s, ...k }) => k),
       events,
@@ -606,6 +617,8 @@ export class HaService {
     if (p.witness && wasActive) void this.witnessCall(true).catch(() => undefined);
     this.pair = null;
     this.save();
+    // The pair's address goes with the pair: computers reach this server at its own address again.
+    this.o.onAddressChange?.();
     this.o.copy?.off();
     this.hb.stop();
     this.resetHeard();
@@ -635,11 +648,18 @@ export class HaService {
   async setSettings(i: Partial<HaSettings>): Promise<HaStatus> {
     const p = this.pair;
     if (!p) throw conflict('Pair this server first');
-    const next = HaSettingsSchema.parse({ ...p.settings, ...i });
+    const next = HaSettingsSchema.parse({ ...p.settings, ...i, address: i.address === undefined ? (p.settings.address ?? null) : i.address || null });
     if (next.linkAddress && !isIPv4(next.linkAddress)) throw badRequest('The dedicated link address must be an IPv4 address');
+    if (next.address) {
+      const c = parseCidr(next.address);
+      if (!c || c.family !== 4 || !next.address.includes('/')) throw badRequest(`${next.address} is not an IPv4 address with its size (like 192.168.1.20/24)`);
+      if (next.address.split('/')[0] === p.partner.network.split(':')[0]) throw badRequest(`${next.address.split('/')[0]} is ${p.partner.name}'s own address: give the pair an address of its own`);
+    }
+    const moved = next.address !== (p.settings.address ?? null);
     p.settings = next;
     this.save();
-    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack }, linkAddress: next.linkAddress }).catch((e) => {
+    if (moved) this.o.onAddressChange?.();
+    await this.peer('config', { settings: { takeoverMs: next.takeoverMs, autoHandBack: next.autoHandBack, address: next.address }, linkAddress: next.linkAddress }).catch((e) => {
       throw conflict(`Saved here, but ${p.partner.name} did not take it: ${(e as Error).message}`);
     });
     return this.status();
@@ -1150,15 +1170,17 @@ export class HaService {
       case 'config': {
         const c = z
           .object({
-            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean() }).optional(),
+            settings: z.object({ takeoverMs: HaSettingsSchema.shape.takeoverMs, autoHandBack: z.boolean(), address: z.string().max(64).nullable().optional() }).optional(),
             linkAddress: z.string().max(64).nullable().optional(),
             witness: z.object({ url: z.string().url(), fingerprint: z.string().nullable(), id: z.string(), secret: z.string() }).nullable().optional(),
           })
           .parse(m);
-        if (c.settings) p.settings = { ...p.settings, ...c.settings };
+        const was = p.settings.address ?? null;
+        if (c.settings) p.settings = { ...p.settings, ...c.settings, address: c.settings.address === undefined ? was : c.settings.address };
         if (c.linkAddress !== undefined) p.partner.link = c.linkAddress && isIPv4(c.linkAddress) ? `${c.linkAddress}:${p.partner.network.split(':')[1]}` : null;
         if (c.witness !== undefined) p.witness = c.witness ? { ...c.witness, secret: sealString(this.o.key, c.witness.secret, 'ha.witness.client') } : null;
         this.save();
+        if ((p.settings.address ?? null) !== was) this.o.onAddressChange?.();
         return { ok: true };
       }
       case 'unpair':

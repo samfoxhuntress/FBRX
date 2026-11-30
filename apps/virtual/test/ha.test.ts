@@ -236,6 +236,15 @@ describe('an FBRX Server pair', () => {
     const set = await B.call('PUT', '/v1/ha/settings', { autoHandBack: true });
     expect(set.body?.error?.message ?? 'ok').toBe('ok');
     expect(A.s.ctx.ha.status().settings.autoHandBack).toBe(true);
+    // The pair's address: the same on both, on whichever serves (here no port is in its network, and the page says so).
+    expect((await B.call('PUT', '/v1/ha/settings', { address: '10.99.0.20' })).status).toBe(400);
+    const addr = await B.call('PUT', '/v1/ha/settings', { address: '10.99.0.20/24' });
+    expect(addr.body?.error?.message ?? 'ok').toBe('ok');
+    expect(A.s.ctx.ha.status().settings.address).toBe('10.99.0.20/24');
+    expect(B.s.ctx.ha.status().address).toMatchObject({ address: '10.99.0.20/24', here: false, problem: expect.stringMatching(/No port of this server has an address in 10\.99\.0\.0\/24/) });
+    expect(A.s.ctx.ha.status().settings.autoHandBack).toBe(true);
+    expect((await B.call('PUT', '/v1/ha/settings', { address: null })).status).toBe(200);
+    expect(A.s.ctx.ha.status().settings.address).toBe(null);
     // B serves now (after the last test); with hand back by itself, A gets the work back once it has been the
     // standby for a while.
     const stop = watchBoth();

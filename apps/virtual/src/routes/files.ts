@@ -37,7 +37,8 @@ export async function filesRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.get('/v1/files', async (req): Promise<FilesStatus | { enabled: false }> => {
     need(req, 'viewer');
     if (!ctx.files) return { enabled: false };
-    return { enabled: true, ...(await files().status(hostOf(req))) };
+    // In a pair with an address of its own, people open the shares there: it is on whichever server serves.
+    return { enabled: true, ...(await files().status(ctx.ha.pairAddress()?.split('/')[0] ?? hostOf(req))) };
   });
 
   app.put('/v1/files/mode', async (req) => {

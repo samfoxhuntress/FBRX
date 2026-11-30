@@ -52,6 +52,7 @@ import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
+import { PairAddress, pairMac } from './ha/address';
 import { haRoutes } from './routes/ha';
 import { fabrixWebRoutes } from './routes/fabrix-web';
 import { FabrixWeb } from './fabrix-web/service';
@@ -63,12 +64,15 @@ import { terminalRoutes } from './routes/terminal';
 import { troubleshootRoutes } from './routes/troubleshoot';
 import { TimeService } from './time/service';
 import { FilesService } from './files/service';
-import { LinuxFilesSystem, SimulatedFilesSystem, type FilesSystem } from './files/system';
+import { LinuxFilesSystem, run as runCommand, SimulatedFilesSystem, type FilesSystem } from './files/system';
 import { memoryNft } from './files/priority';
 import { LibvirtTimeDriver, SimulatedTimeDriver, type TimeDriver } from './time/driver';
 import { LinuxTimeCopier, SimulatedTimeCopier, type TimeCopier } from './time/copy-out';
 import { ConntrackSensor, DevicesSensor, DnsLogSensor, DomeEngine, DomeStore, SimulatedSensor, type DomeSensor } from '@fbrx/dome/node';
-import { DEFAULT_CONTROL_PLANE_PORT, type MeshNetworkComputer } from '@fbrx/shared';
+import { DEFAULT_CONTROL_PLANE_PORT, type HaStatus, type MeshNetworkComputer } from '@fbrx/shared';
+
+/** The pair's number for its virtual MAC addresses (1 to 200), the same on both servers. */
+const pairVrid = (pairId: string) => 1 + (createHash('sha256').update(pairId).digest()[0]! % 200);
 
 function readVersion(): string {
   if (process.env.FBRX_V_VERSION) return process.env.FBRX_V_VERSION;
@@ -150,6 +154,16 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     status: (): ReturnType<NonNullable<ConstructorParameters<typeof HaService>[0]['gateStatus']>> => null,
     prepare: (): void => undefined,
   };
+  // The pair's address: on the server that serves, where computers reach the shares (and Command) whichever it is.
+  const pairAddress = new PairAddress({ run: config.ha.address === 'linux' ? runCommand : null, log: (level, msg) => app.log[level](msg) });
+  // Addresses it must not be: the partner's, and the gate's gateway addresses (they move with the pair already).
+  const addressTaken = (): string[] => [...(ha.pairNet() ? [ha.pairNet()!.partnerIp] : []), ...(gateRole.status()?.networks ?? []).map((n) => n.gateway.split('/')[0]!)];
+  const addressRole = async (on: boolean): Promise<Array<{ at: string; text: string }>> => {
+    const address = ha.pairAddress();
+    const net = ha.pairNet();
+    const steps = on && address && net ? await pairAddress.up(address, pairMac(pairVrid(net.pairId)), addressTaken()) : await pairAddress.down();
+    return steps.map((text) => ({ at: new Date().toISOString(), text }));
+  };
   // The file server's half of a takeover: Samba offers the shares on the server that serves, and none on the standby.
   const filesRole = async (on: boolean): Promise<Array<{ at: string; text: string }>> => {
     if (!ctx.files) return [];
@@ -175,15 +189,17 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {
-      activate: async (reason) => [...(await gateRole.activate(reason)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))],
-      deactivate: async (reason) => [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await gateRole.deactivate(reason))],
+      activate: async (reason) => [...(await gateRole.activate(reason)), ...(await addressRole(true)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))],
+      deactivate: async (reason) => [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await addressRole(false)), ...(await gateRole.deactivate(reason))],
     },
     files: [...(config.roles.includes('gate') && config.gate.mode === 'linux' ? [{ name: 'dhcp-leases', path: join(DEFAULT_PATHS.varDir, 'dnsmasq.leases') }] : []), ...(commandHa?.files() ?? [])],
-    warnings: (witnessUrl, partner) => [
+    warnings: (witnessUrl, partner): string[] => [
       ...(commandHa && !commandSource ? ['FBRX Command is not copied: it had not started yet when this console did. Restart the console (sudo systemctl restart fbrx-virtual).'] : []),
-      ...(commandHa?.warnings(witnessUrl, (gateRole.status()?.networks ?? []).map((n) => n.gateway.split('/')[0]!), partner) ?? []),
+      ...(commandHa?.warnings(witnessUrl, [...(gateRole.status()?.networks ?? []).map((n) => n.gateway.split('/')[0]!), ...(ha.pairAddress() ? [ha.pairAddress()!.split('/')[0]!] : [])], partner) ?? []),
     ],
     gateStatus: () => gateRole.status(),
+    addressStatus: (address): HaStatus['address'] => pairAddress.status(address, addressTaken()),
+    onAddressChange: (): void => void addressRole(ha.currentState() === 'active' && !!ha.pairNet()).then((steps) => steps.forEach((s) => app.log.info(`High availability: ${s.text}`))),
     onGateChange: () => void ctx.gate?.engine.applyRunning().catch((e) => app.log.warn(`FBRX Gate: ${(e as Error).message}`)),
     log: (level, msg) => app.log[level](msg),
     adoptKey: (k, old) => {
@@ -240,7 +256,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   const gateHa = (c: GateConfig | null): GateHa | null => {
     const net = ha.pairNet();
     if (!net || !c) return null;
-    const g: GateHa = { own: ha.gateOwn(), vrid: 1 + (createHash('sha256').update(net.pairId).digest()[0]! % 200), heartbeatPort: config.ha.heartbeatPort, link: null, partner: [net.partnerIp, ...(net.partnerLink ? [net.partnerLink] : [])], sync: null };
+    const g: GateHa = { own: ha.gateOwn(), vrid: pairVrid(net.pairId), heartbeatPort: config.ha.heartbeatPort, link: null, partner: [net.partnerIp, ...(net.partnerLink ? [net.partnerLink] : [])], sync: null };
     if (haProblem(c, g)) return null;
     // Open connections go over the dedicated link when there is one, else over the network the partner is on.
     if (net.myLink && net.partnerLink) {

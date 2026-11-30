@@ -645,8 +645,9 @@ configuration (several seconds) and the standby leaves the gate alone.
 **FBRX Command in a pair.** With the command role on both servers, FBRX Command runs on the active one only: its
 database is copied to the standby as it changes, with its keys, its certificate and its settings, so on a takeover it
 starts there as the same Command, with the same certificate the computers trust, in a few seconds. Computers must
-reach it at an address that moves with the pair: on a gate pair, the gate's address in a network (the installer's
-`--command-address`); otherwise a name in your DNS that you point at the server that serves. The page says when its
+reach it at an address that moves with the pair, given to the installer's `--command-address`: the pair's address
+(above), or on a gate pair the gate's address in a network; otherwise a name in your DNS that you point at the server
+that serves. The page says when its
 address stays on one server. Both servers need the command role; one that does not have it is left out of the copy,
 and the page says so.
 
@@ -655,11 +656,17 @@ about a second behind, with its folder, its permissions and its owner, and the s
 Samba keeps them: still nobody can read them back). A file is put in place on the standby only once it has arrived
 whole, so after a takeover each file is as it was last saved, never half written. Deleting or moving a file or a folder
 is copied the same way. Only the active server offers the shares; on a takeover the standby offers them a few seconds
-later, and people open them again. Computers reach them at an address that moves with the pair: a name in your DNS
-that you point at the server that serves. When the standby was away, the two compare every file once it is back and
-the standby gets what changed; what only the standby has is removed. Give the standby as much room for the shares as
-the active one has. A standby without the files role is left out of the copy, and the page says so. A virtual machine
-as the file server is not copied yet.
+later. People open them at **the pair's address** (below), so for them nothing changes. When the standby was away, the
+two compare every file once it is back and the standby gets what changed; what only the standby has is removed. Give
+the standby as much room for the shares as the active one has. A standby without the files role is left out of the
+copy, and the page says so. A virtual machine as the file server is not copied yet.
+
+**The pair's address.** Give the pair an address of its own, with its size (**The pair's address** on the page, on
+either server: both take it), in a network both servers are on and that nobody else uses. It is always on the server
+that serves: like the gate's gateway addresses, it sits on a small link of its own with the same MAC address on either
+server, and announces itself when it moves, so devices and switches follow at once. The file server page then shows
+each share at it, and FBRX Command can be reached there too. The card says which port it is on, or why it cannot come
+on this server (no port in its network, an address already in use). Ending the pair takes it off both servers.
 
 **Switch over and hand back.** **Switch over** hands the work to the standby on purpose (a drill, or before an
 update); it waits until the standby has every change. **Hand back** returns it to the primary, or turn on *Hand the
