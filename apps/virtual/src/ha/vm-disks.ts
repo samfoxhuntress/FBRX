@@ -1,12 +1,13 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 import { virshRunner, type VirshRunner } from '../drivers/virsh';
 import { NbdClient } from './nbd';
-import { VM_CHECKPOINT, type DiskRead, type DiskWriter, type Extent, type SourceDisk, type SourceVm, type TargetDisk, type VmDiskSource, type VmDiskTarget } from './vms';
+import type { VmHost } from './vm-role';
+import { VM_CHECKPOINT, type DiskRead, type DiskWriter, type Extent, type SourceDisk, type SourceVm, type TargetDisk, type VmCopy, type VmDiskSource, type VmDiskTarget, type VmFileKind } from './vms';
 
 /**
  * The virtual machines' disks for high availability, with libvirt and QEMU's tools: on the active server a checkpoint
@@ -22,7 +23,9 @@ const run: Run = (cmd, args, timeoutMs = 120_000) =>
     execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (err, stdout, stderr) => {
       if (!err) return resolvePromise(stdout);
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new Error(`${cmd} is not installed on this server (apt install qemu-utils)`));
-      reject(new Error(`${cmd} ${args[0] ?? ''}: ${(stderr || err.message).trim().split('\n').pop()}`));
+      const e = err as Error & { code?: number | string; signal?: string | null; killed?: boolean };
+      const said = stderr.trim().split('\n').filter(Boolean).pop();
+      reject(new Error(`${cmd} ${args[0] ?? ''}: ${said || (e.killed ? 'it took too long' : e.signal ? `stopped by ${e.signal}` : `exit ${e.code ?? '?'}`)}`));
     });
   });
 
@@ -120,6 +123,11 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
       workDir: string;
       virsh?: VirshRunner;
       run?: Run;
+      /** "Start with the server" as the pair keeps it (libvirt's own is off in a pair). */
+      autostartOf?: (id: string, libvirt: boolean) => boolean;
+      /** Where libvirt keeps machines' UEFI settings and TPM state. */
+      nvramDir?: string;
+      swtpmDir?: string;
     },
   ) {
     this.virsh = o.virsh ?? virshRunner(o.uri);
@@ -171,7 +179,11 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
           const rel = relative(resolve(this.o.imagesDir), resolve(home));
           disks.push({ target, path, size, format: String(d.driver?.['@type'] ?? 'raw'), rel: rel && !rel.startsWith('..') && !rel.startsWith(sep) && !rel.includes(`..${sep}`) ? rel.split(sep).join('/') : null });
         }
-        out.push({ id, name, running, xml, autostart: info.autostart === 'enable', disks });
+        const files: SourceVm['files'] = [];
+        const nvram = typeof dom.os?.nvram === 'object' ? dom.os.nvram['#text'] : dom.os?.nvram;
+        if (nvram) files.push({ which: 'nvram', path: String(nvram) });
+        if (dom.devices?.tpm?.backend?.['@type'] === 'emulator') files.push({ which: 'tpm', path: join(this.swtpmDir, id, 'tpm2', 'tpm2-00.permall') });
+        out.push({ id, name, running, xml, autostart: this.o.autostartOf ? this.o.autostartOf(id, info.autostart === 'enable') : info.autostart === 'enable', disks, files });
       } catch {
         /* gone meanwhile */
       }
@@ -375,9 +387,91 @@ export class LibvirtVmDisks implements VmDiskSource, VmDiskTarget {
     if (existsSync(s)) unlinkSync(s);
   }
 
+  private get swtpmDir() {
+    return resolve(this.o.swtpmDir ?? '/var/lib/libvirt/swtpm');
+  }
+
+  async writeFile(c: VmCopy, which: VmFileKind, data: Buffer): Promise<void> {
+    const nvramDir = resolve(this.o.nvramDir ?? '/var/lib/libvirt/qemu/nvram');
+    const named = /<nvram\b[^>]*>([^<]+)<\/nvram>/.exec(c.xml)?.[1]?.trim();
+    const file = which === 'nvram' ? resolve(named ?? join(nvramDir, `${c.name}_VARS.fd`)) : join(this.swtpmDir, c.id.toLowerCase(), 'tpm2', 'tpm2-00.permall');
+    const home = which === 'nvram' ? nvramDir : this.swtpmDir;
+    if (!file.startsWith(home + sep)) throw new Error(`${file} is not where libvirt keeps them`);
+    // Not under a machine running here (the standby runs none).
+    const state = (await this.virsh(['domstate', c.id]).catch(() => '')).trim().toLowerCase();
+    if (RUNNING.has(state)) throw new Error(`${c.name} runs on this server`);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.ha-tmp`;
+    writeFileSync(tmp, data, { mode: 0o600 });
+    renameSync(tmp, file);
+  }
+
+  async forget(vm: string): Promise<void> {
+    const state = (await this.virsh(['domstate', vm]).catch(() => '')).trim().toLowerCase();
+    if (!state || RUNNING.has(state)) return;
+    await this.virsh(['undefine', vm, '--nvram', '--snapshots-metadata', '--checkpoints-metadata', '--managed-save']);
+    this.ownersAt = 0;
+  }
+
   async remove(d: TargetDisk): Promise<void> {
     await this.discard(d);
     const p = await this.mine(d);
     if (existsSync(p)) unlinkSync(p);
+  }
+}
+
+/** The machines on this server for the takeover (vm-role.ts), through virsh. */
+export class LibvirtVmHost implements VmHost {
+  private readonly virsh: VirshRunner;
+
+  constructor(private readonly o: { uri: string; workDir: string; virsh?: VirshRunner }) {
+    this.virsh = o.virsh ?? virshRunner(o.uri);
+  }
+
+  async list() {
+    const out: Array<{ id: string; name: string; running: boolean; autostart: boolean; xml: string }> = [];
+    for (const id of (await this.virsh(['list', '--all', '--uuid'])).split('\n').map((l) => l.trim()).filter(Boolean)) {
+      try {
+        const info = await this.virsh(['dominfo', id]);
+        const field = (k: string) => new RegExp(`^${k}:\\s*(.*)$`, 'mi').exec(info)?.[1]?.trim() ?? '';
+        if (field('Persistent') === 'no' || field('Name').startsWith('fbrx-time-check-')) continue;
+        out.push({ id, name: field('Name'), running: RUNNING.has(field('State').toLowerCase()), autostart: field('Autostart') === 'enable', xml: await this.virsh(['dumpxml', id, '--inactive']) });
+      } catch {
+        /* gone meanwhile */
+      }
+    }
+    return out;
+  }
+
+  async define(xml: string) {
+    mkdirSync(this.o.workDir, { recursive: true, mode: 0o700 });
+    const f = join(this.o.workDir, `define-${process.pid}-${Date.now()}.xml`);
+    writeFileSync(f, xml, { mode: 0o600 });
+    try {
+      await this.virsh(['define', f]);
+    } finally {
+      unlinkSync(f);
+    }
+  }
+
+  async start(id: string) {
+    await this.virsh(['start', id]);
+  }
+
+  async shutdown(id: string, timeoutMs: number) {
+    await this.virsh(['shutdown', id]).catch(() => undefined);
+    for (const until = Date.now() + timeoutMs; Date.now() < until; await new Promise((r) => setTimeout(r, 1000))) {
+      const state = (await this.virsh(['domstate', id]).catch(() => 'shut off')).trim().toLowerCase();
+      if (!RUNNING.has(state)) return true;
+    }
+    return false;
+  }
+
+  async destroy(id: string) {
+    await this.virsh(['destroy', id]);
+  }
+
+  async setAutostart(id: string, on: boolean) {
+    await this.virsh(['autostart', id, ...(on ? [] : ['--disable'])]);
   }
 }

@@ -51,7 +51,13 @@ export interface SourceVm {
   xml: string;
   autostart: boolean;
   disks: SourceDisk[];
+  /** Its own small files that go with it: its UEFI settings, its TPM's state (BitLocker's keys are sealed in it). */
+  files?: Array<{ which: VmFileKind; path: string }>;
 }
+
+export type VmFileKind = 'nvram' | 'tpm';
+/** The most a machine's own file may be. */
+const VM_FILE_MAX = 8 * 1024 * 1024;
 
 /** One look at a machine's disks, as they were at one moment. */
 export interface DiskRead {
@@ -100,6 +106,8 @@ export interface VmDiskTarget {
   remove(disk: TargetDisk): Promise<void>;
   /** The machine as defined here (from a time this server served it), when it is off: deleted on the active server. */
   forget?(vm: string): Promise<void>;
+  /** Its UEFI settings or TPM state, where this server keeps them for it (its definition says where). */
+  writeFile?(vm: VmCopy, which: VmFileKind, data: Buffer): Promise<void>;
 }
 
 /** A disk's copy on the standby: the machine's id, its target, and where the active server keeps it. */
@@ -154,6 +162,7 @@ const VmOpSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('hashes'), id: Id, target: Target, offset: Offset, length: z.number().int().min(1).max(HASH_BATCH * VM_BLOCK), block: z.number().int().min(4096).max(VM_CHUNK), sums: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(HASH_BATCH) }),
   z.object({ kind: z.literal('commit'), id: Id, round: z.string().max(64).nullable(), at: z.string().max(40) }),
   z.object({ kind: z.literal('abort'), id: Id }),
+  z.object({ kind: z.literal('file'), id: Id, which: z.enum(['nvram', 'tpm']), data: z.string().max(Math.ceil(VM_FILE_MAX / 3) * 4 + 4) }),
 ]);
 type VmOp = z.infer<typeof VmOpSchema>;
 
@@ -162,6 +171,8 @@ interface Sent {
   delivered: string | null;
   /** A stopped machine's disks as last copied (their stamp). */
   offline: string | null;
+  /** Its own files as last sent (their stamps). */
+  files?: Record<string, string>;
 }
 
 /** On the active server: how each machine's copy stands, for the page. */
@@ -246,6 +257,8 @@ export class VmMirror implements HaStream {
       log: (level: 'info' | 'warn' | 'error', msg: string) => void;
       /** How often running machines are copied (a few seconds). */
       intervalMs?: number;
+      /** Reads a machine's own file (its UEFI settings, its TPM state) with a stamp of when it last changed. */
+      readFile?: (path: string) => Promise<{ data: Buffer; stamp: string }>;
     },
   ) {}
 
@@ -265,6 +278,8 @@ export class VmMirror implements HaStream {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (!on || !this.o.source) return;
+    // A machine's own files go again once to a standby newly there (they are small).
+    for (const r of Object.values(this.sent())) delete r.files;
     this.timer = setInterval(() => void this.tick(), this.every);
     this.timer.unref?.();
     void this.tick();
@@ -379,6 +394,7 @@ export class VmMirror implements HaStream {
       this.copying = vm.id;
       try {
         await this.syncVm(vm);
+        await this.syncFiles(vm);
         this.liveOf(vm).error = null;
       } catch (e) {
         if (e instanceof Absent) {
@@ -437,23 +453,28 @@ export class VmMirror implements HaStream {
         live.full = false;
         return;
       }
-      live.full = !since;
-      const read = await src.offline(vm, since ? mine.slice(mine.indexOf(since)) : null).catch(async (e) => {
-        // The checkpoints' bitmaps cannot be read (left from a crash): the whole disk then.
-        if (!since) throw e;
-        live.full = true;
-        return src.offline(vm, null);
-      });
       const at = new Date().toISOString();
+      const attempt = async (changes: boolean) => {
+        live.full = !changes;
+        const read = await src.offline(vm, changes && since ? mine.slice(mine.indexOf(since)) : null);
+        try {
+          await this.copyRound(vm, disks, read, changes ? 'changes' : null, theirs);
+          // Its checkpoint stays what it was: when it starts again, what changed since is sent (this too, again).
+          await this.request({ kind: 'commit', id: vm.id, round: changes ? since : null, at }, 15 * 60_000);
+        } catch (e) {
+          await this.request({ kind: 'abort', id: vm.id }).catch(() => undefined);
+          throw e;
+        } finally {
+          await read.end().catch(() => undefined);
+        }
+      };
       try {
-        await this.copyRound(vm, disks, read, since ? 'changes' : null, theirs);
-        // Its checkpoint stays what it was: when it starts again, what changed since is sent (this too, again).
-        await this.request({ kind: 'commit', id: vm.id, round: since && live.full === false ? since : null, at }, 15 * 60_000);
+        await attempt(!!since);
       } catch (e) {
-        await this.request({ kind: 'abort', id: vm.id }).catch(() => undefined);
-        throw e;
-      } finally {
-        await read.end().catch(() => undefined);
+        if (!since || e instanceof Absent || e instanceof Interrupted) throw e;
+        // The checkpoints' bitmaps cannot be read (left from a crash, or the tools cannot): the whole disk compared.
+        this.o.log('warn', `High availability: what changed on ${vm.name} since its checkpoint could not be read (${(e as Error).message}); comparing its disks whole`);
+        await attempt(false);
       }
       rec.offline = stamp;
       this.saveSent();
@@ -495,6 +516,20 @@ export class VmMirror implements HaStream {
     // The ones before are not needed any more: the next round goes on from this one.
     const older = (await src.checkpoints(vm).catch(() => [] as string[])).filter((c) => c !== next);
     if (older.length) await src.dropCheckpoints(vm, older).catch((e) => this.o.log('warn', `High availability: ${vm.name}'s older checkpoints were not removed (${(e as Error).message})`));
+  }
+
+  /** Its UEFI settings and TPM state, when they changed since they last went. */
+  private async syncFiles(vm: SourceVm) {
+    if (!vm.files?.length || !this.o.readFile) return;
+    const rec = this.sentOf(vm.id);
+    const sent = (rec.files ??= {});
+    for (const f of vm.files) {
+      const got = await this.o.readFile(f.path).catch(() => null);
+      if (!got || got.data.length > VM_FILE_MAX || sent[f.which] === got.stamp) continue;
+      await this.request({ kind: 'file', id: vm.id, which: f.which, data: got.data.toString('base64') });
+      sent[f.which] = got.stamp;
+      this.saveSent();
+    }
   }
 
   /** Sends one round: what changed (staged), or each disk whole (compared where the standby has a copy). */
@@ -849,6 +884,13 @@ export class VmMirror implements HaStream {
         await this.closeRound(m.id, false);
         return { ok: true };
       }
+      case 'file': {
+        const c = copies[m.id];
+        if (!c) throw new Error('Send the definitions first');
+        if (!t.writeFile) return { ok: false };
+        await t.writeFile(c, m.which, Buffer.from(m.data, 'base64'));
+        return { ok: true };
+      }
     }
   }
 }
@@ -879,6 +921,8 @@ export class MemoryVmDisks implements VmDiskSource, VmDiskTarget {
   readonly stages = new Map<string, Map<number, Buffer>>();
   /** Fail the next backup that goes on from a checkpoint (a bitmap left from a crash). */
   failSince = false;
+  /** A stopped machine's changes cannot be read from its checkpoints' bitmaps. */
+  failOfflineSince = false;
 
   addVm(v: { id: string; name: string; running: boolean; disks: Array<{ target: string; size: number }> }) {
     this.vms.set(v.id, { id: v.id, name: v.name, running: v.running, xml: `<domain><name>${v.name}</name><uuid>${v.id}</uuid></domain>`, autostart: true, disks: v.disks.map((d) => ({ target: d.target, size: d.size, path: `/images/${v.name}-${d.target}.qcow2`, format: 'qcow2', rel: `${v.name}-${d.target}.qcow2` })), data: new Map(v.disks.map((d) => [d.target, Buffer.alloc(d.size)])), cps: [] });
@@ -944,7 +988,9 @@ export class MemoryVmDisks implements VmDiskSource, VmDiskTarget {
   }
 
   async offline(vm: SourceVm, since: string[] | null) {
-    return this.reader(vm, since);
+    const r = this.reader(vm, since);
+    if (since && this.failOfflineSince) return { ...r, extents: async () => Promise.reject(new Error('qemu-img map: exit 1')) };
+    return r;
   }
 
   async dropCheckpoints(vm: SourceVm, names: string[]) {

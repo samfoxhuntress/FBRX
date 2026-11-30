@@ -108,6 +108,10 @@ export interface VmDetail extends VmSummary {
   /** Processor, memory or device changes are saved and wait for the next start. */
   restartNeeded: boolean;
   createdAt: string | null;
+  /** In a pair: its place when the server that takes over starts the machines (1 first; null: after those with one). */
+  startOrder?: number | null;
+  /** And how long to wait after starting it before the next. */
+  startDelaySec?: number;
 }
 
 export interface VmCreateSpec {
@@ -146,6 +150,9 @@ export interface VmChanges {
   cpuset?: string | null;
   /** Plug its network card into another network or switch (it keeps its MAC address, so reservations follow it). */
   network?: { kind: 'network' | 'bridge'; source: string };
+  /** In a pair: its place in the start order on a takeover (null: none), and the wait after it. */
+  startOrder?: number | null;
+  startDelaySec?: number;
 }
 
 export interface VmSnapshot {

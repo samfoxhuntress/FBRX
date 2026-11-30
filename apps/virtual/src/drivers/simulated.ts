@@ -28,6 +28,8 @@ interface SimVm {
   cpuset: string | null;
   hostdevs: string[];
   createdAt: string;
+  startOrder?: number | null;
+  startDelaySec?: number;
   snapshots: Array<{ name: string; description: string; createdAt: string; state: VmState; copy: Omit<SimVm, 'snapshots'> }>;
   currentSnapshot: string | null;
 }
@@ -140,6 +142,8 @@ export class SimulatedHypervisor implements Hypervisor {
       console: false,
       restartNeeded: false,
       createdAt: v.createdAt,
+      startOrder: v.startOrder ?? null,
+      startDelaySec: v.startDelaySec ?? 0,
     };
   }
 
@@ -193,6 +197,8 @@ export class SimulatedHypervisor implements Hypervisor {
     if (c.description !== undefined) v.description = c.description;
     if (c.diskGb !== undefined) v.diskGb = c.diskGb;
     if (c.cpuset !== undefined) v.cpuset = c.cpuset;
+    if (c.startOrder !== undefined) v.startOrder = c.startOrder;
+    if (c.startDelaySec !== undefined) v.startDelaySec = c.startDelaySec;
     if (c.network) {
       if (c.network.kind === 'network' && !this.state.networks.some((n) => n.name === c.network!.source)) throw notFound(`No network ${c.network.source}`);
       v.network = c.network;

@@ -184,6 +184,20 @@ describe('High availability: virtual machines copied to the standby', () => {
     expect(p.standby().copies()[ID]!.running).toBe(false);
   });
 
+  it('compares a stopped machine whole when what changed since its checkpoint cannot be read', async () => {
+    const p = pair();
+    p.src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 8 * MB }] });
+    p.src.write(ID, 'vda', 0, pattern(MB, 1));
+    p.active.setActive(true);
+    expect(await p.active.flush(5000)).toBe(true);
+    p.src.vms.get(ID)!.running = false;
+    p.src.write(ID, 'vda', 5 * MB, pattern(4096, 6));
+    p.src.failOfflineSince = true;
+    expect(await p.active.flush(5000)).toBe(true);
+    expect(p.copy()!.equals(p.disk())).toBe(true);
+    expect(p.log.some((m) => /could not be read .*comparing its disks whole/.test(m))).toBe(true);
+  });
+
   it('compares the whole disk after the checkpoints were dropped (going back to a snapshot), and sends only what differs', async () => {
     const p = pair();
     p.src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 32 * MB }] });
@@ -287,6 +301,28 @@ describe('High availability: virtual machines copied to the standby', () => {
     await held.createSnapshot('web', 's2');
     await held.power();
     expect(calls).toEqual(['create web s1 (1 checkpoints)', 'revert web s1 (0 checkpoints)', 'create web s2 (0 checkpoints)', 'power']);
+  });
+
+  it('sends a machine’s UEFI settings and TPM state with it, again only when they change', async () => {
+    const src = new MemoryVmDisks();
+    const dst = new MemoryVmDisks();
+    const files = new Map<string, Buffer>([['/nvram/web_VARS.fd', Buffer.from('vars-1')], ['/swtpm/web/tpm2-00.permall', Buffer.from('tpm-1')]]);
+    const got: Array<[string, string]> = [];
+    (dst as unknown as { writeFile: (c: { name: string }, which: string, data: Buffer) => Promise<void> }).writeFile = async (c, which, data) => void got.push([which, data.toString()]);
+    const standby = new VmMirror({ source: null, target: dst, store: memoryStore(), send: async () => ({}), log: () => undefined });
+    const active = new VmMirror({ source: src, target: null, store: memoryStore(), intervalMs: 60_000, send: async (p) => standby.receive(JSON.parse(JSON.stringify(p))), log: () => undefined, readFile: async (path) => ({ data: files.get(path)!, stamp: files.get(path)!.toString() }) });
+    mirrors.push(active, standby);
+    src.addVm({ id: ID, name: 'web', running: true, disks: [{ target: 'vda', size: 8 * MB }] });
+    const list = src.list.bind(src);
+    src.list = async () => (await list()).map((v) => ({ ...v, files: [{ which: 'nvram' as const, path: '/nvram/web_VARS.fd' }, { which: 'tpm' as const, path: '/swtpm/web/tpm2-00.permall' }] }));
+    active.setActive(true);
+    expect(await active.flush(5000)).toBe(true);
+    expect(got).toEqual([['nvram', 'vars-1'], ['tpm', 'tpm-1']]);
+    expect(await active.flush(5000)).toBe(true);
+    expect(got).toHaveLength(2);
+    files.set('/swtpm/web/tpm2-00.permall', Buffer.from('tpm-2'));
+    expect(await active.flush(5000)).toBe(true);
+    expect(got.at(-1)).toEqual(['tpm', 'tpm-2']);
   });
 
   it('works out the areas to clear', () => {

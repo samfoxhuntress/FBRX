@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LibvirtHypervisor } from '../src/drivers/libvirt';
 import { IMAGES_POOL, ISOS_POOL } from '../src/drivers/types';
 import { NbdClient } from '../src/ha/nbd';
-import { LibvirtVmDisks } from '../src/ha/vm-disks';
+import { LibvirtVmDisks, LibvirtVmHost } from '../src/ha/vm-disks';
+import { VmRole } from '../src/ha/vm-role';
 import { VM_CHECKPOINT, VmMirror, type VmStore } from '../src/ha/vms';
 
 /**
@@ -117,7 +118,8 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
     const src = work('a');
     const dst = work('b');
     const log = (_l: string, m: string) => notes.push(`  log: ${m}`);
-    const standby = new VmMirror({ source: null, target: dst, store: memoryStore(), send: async () => ({}), log });
+    const standbyStore = memoryStore();
+    const standby = new VmMirror({ source: null, target: dst, store: standbyStore, send: async () => ({}), log });
     let wrote = 0;
     const active = new VmMirror({
       source: src,
@@ -191,6 +193,28 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
 
       // 4. Off: copied as it was left, and again when changed while off (the checkpoint's bitmap is in the disk).
       virsh('destroy', name);
+      {
+        // What the tools say about the checkpoint's bitmap in the stopped disk (for the report).
+        const disk = (await src.list()).find((v) => v.id === id)!.disks[0]!.path;
+        const cps = await src.checkpoints(vm);
+        const look = (cmd: string, args: string[]) => {
+          try {
+            return sh(cmd, args).replace(/\s+/g, ' ').slice(0, 400);
+          } catch (e) {
+            return `failed: ${`${(e as { stderr?: string }).stderr ?? ''} ${(e as { status?: number }).status ?? ''} ${(e as { signal?: string }).signal ?? ''}`.trim()}`;
+          }
+        };
+        notes.push(`     bitmaps in the stopped disk: ${look('qemu-img', ['info', '--output=json', '-U', disk]).replace(/.*"bitmaps":/, '"bitmaps":').slice(0, 300)}`);
+        const sock = join(dir, 'bm.sock');
+        const pid = join(dir, 'bm.pid');
+        notes.push(`     qemu-nbd with the bitmap: ${look('qemu-nbd', ['--fork', '--persistent', '--pid-file', pid, '--socket', sock, '--read-only', '--bitmap', cps.at(-1) ?? 'none', '--image-opts', `driver=qcow2,file.driver=file,file.filename=${disk},file.locking=off`])}`);
+        notes.push(`     its changed areas: ${look('qemu-img', ['map', '--output=json', '--image-opts', `driver=nbd,server.type=unix,server.path=${sock},x-dirty-bitmap=qemu:dirty-bitmap:${cps.at(-1)}`])}`);
+        try {
+          process.kill(Number(readFileSync(pid, 'utf8').trim()));
+        } catch {
+          /* not started */
+        }
+      }
       expect((await round('stopped')).ok).toBe(true);
       const path = (await src.list()).find((v) => v.id === id)!.disks[0]!.path;
       await writeImage(path, 2 << 20, Buffer.alloc(65536, 0xef));
@@ -200,10 +224,27 @@ describe.skipIf(!enabled)('virtual machines in a pair, on a real hypervisor', ()
       expect(await has(600 << 20, 65536, 0x11)).toBe(true);
       expect(standby.copies()[id]).toMatchObject({ running: false, applying: null });
 
-      // 5. Deleted: so is its copy.
-      await hv.deleteVm(id, true);
-      expect((await round('deleted')).ok).toBe(true);
-      expect(existsSync(copy)).toBe(false);
+      // 5. A takeover: the active server is gone (its machine with it); the standby puts the machine in place from its
+      // copy, on its own file, and it starts there.
+      active.stop();
+      virsh('undefine', name, '--nvram', '--snapshots-metadata', '--checkpoints-metadata');
+      const role = new VmRole({
+        mirror: standby,
+        host: new LibvirtVmHost({ uri, workDir: join(dir, 'b', 'work') }),
+        path: (d) => dst.path(d),
+        store: standbyStore,
+        paired: () => true,
+        serving: () => true,
+        standby: () => false,
+        partner: () => 'the other server',
+        log,
+      });
+      const steps = await role.activate('the other server fell silent');
+      notes.push(`     takeover: ${steps.map((x) => x.text).join(' | ')}`);
+      expect(steps.map((x) => x.text)).toEqual([`${name} is in place (it was off)`]);
+      expect(virsh('domblklist', name, '--details')).toContain(copy);
+      notes.push(`     started from the copy: ${tryVirsh('start', name)}`);
+      expect(virsh('domstate', name)).toBe('running');
     } finally {
       active.stop();
     }

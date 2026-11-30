@@ -242,6 +242,8 @@ export class LibvirtHypervisor implements Hypervisor {
       console: !!running?.vncPort,
       restartNeeded: !!running && (running.cpus !== p.cpus || running.memoryMb !== p.memoryMb || running.hostdevs.join() !== p.hostdevs.join()),
       createdAt: p.createdAt,
+      startOrder: p.startOrder,
+      startDelaySec: p.startDelaySec,
     };
   }
 
@@ -326,8 +328,8 @@ export class LibvirtHypervisor implements Hypervisor {
     const live = ['running', 'paused', 'idle', 'blocked', 'in shutdown'].includes((info.state ?? '').toLowerCase());
     const p = parseDomainXml(await this.xmlOf(uuid, true));
 
-    if (c.cpus !== undefined || c.memoryMb !== undefined || c.description !== undefined || c.cpuset !== undefined) {
-      const edited = editDomainXml(await this.xmlOf(uuid, true), { cpus: c.cpus, memoryMb: c.memoryMb, description: c.description, cpuset: c.cpuset });
+    if (c.cpus !== undefined || c.memoryMb !== undefined || c.description !== undefined || c.cpuset !== undefined || c.startOrder !== undefined || c.startDelaySec !== undefined) {
+      const edited = editDomainXml(await this.xmlOf(uuid, true), { cpus: c.cpus, memoryMb: c.memoryMb, description: c.description, cpuset: c.cpuset, startOrder: c.startOrder, startDelaySec: c.startDelaySec });
       await this.withXmlFile(edited, (f) => this.run(['define', f]));
       if (live && c.description !== undefined) await this.run(['desc', uuid, '--live', c.description]).catch(() => undefined);
       if (live && c.cpuset !== undefined) await this.pinLive(uuid, p.cpus, c.cpuset);

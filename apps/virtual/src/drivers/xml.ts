@@ -103,6 +103,8 @@ export function buildDomainXml(b: DomainBuild): string {
 }
 
 export interface ParsedDomain {
+  startOrder: number | null;
+  startDelaySec: number;
   uuid: string;
   name: string;
   description: string;
@@ -186,6 +188,10 @@ export function parseDomainXml(xml: string): ParsedDomain {
       .filter((h: any) => h['@type'] === 'pci' && h.source?.address)
       .map((h: any) => pciAddress(h.source.address)),
     createdAt: text(meta.created) || null,
+    ...(() => {
+      const o = startOrderOf(xml);
+      return { startOrder: o.order, startDelaySec: o.delaySec };
+    })(),
   };
 }
 
@@ -214,8 +220,12 @@ export function setNicSource(xml: string, network: { kind: 'network' | 'bridge';
   return xml.slice(0, m.index) + nic + xml.slice(m.index + m[0].length);
 }
 
-export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number; description?: string; cpuset?: string | null }): string {
+export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number; description?: string; cpuset?: string | null; startOrder?: number | null; startDelaySec?: number }): string {
   let out = xml;
+  if (c.startOrder !== undefined || c.startDelaySec !== undefined) {
+    const was = startOrderOf(out);
+    out = withStartOrder(out, c.startOrder === undefined ? was.order : c.startOrder, c.startDelaySec ?? was.delaySec);
+  }
   if (c.cpus !== undefined || c.cpuset !== undefined) {
     out = out.replace(/<vcpu\b([^>]*)>(\d+)<\/vcpu>/, (_m, attrs: string, n: string) => {
       const count = c.cpus ?? Number(n);
@@ -236,3 +246,21 @@ export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number
 
 /** Host CPU lists like "0-3,8-11". */
 export const CPUSET_RE = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
+
+/** A machine's place in the start order (from FBRX's notes in its definition), and how long to wait after it. */
+export function startOrderOf(xml: string): { order: number | null; delaySec: number } {
+  const order = Number(/<(?:\w+:)?startOrder>\s*(\d+)\s*</.exec(xml)?.[1] ?? NaN);
+  const delay = Number(/<(?:\w+:)?startDelay>\s*(\d+)\s*</.exec(xml)?.[1] ?? 0);
+  return { order: Number.isFinite(order) && order > 0 ? order : null, delaySec: Number.isFinite(delay) ? Math.min(delay, 600) : 0 };
+}
+
+/** Sets FBRX's start order in a definition (null: none). */
+export function withStartOrder(xml: string, order: number | null, delaySec: number): string {
+  let out = xml.replace(/\s*<(\w+:)?startOrder>[^<]*<\/\1?startOrder>/g, '').replace(/\s*<(\w+:)?startDelay>[^<]*<\/\1?startDelay>/g, '');
+  if (order === null) return out;
+  const notes = `<fbrx:startOrder>${order}</fbrx:startOrder><fbrx:startDelay>${Math.max(0, Math.min(600, Math.round(delaySec)))}</fbrx:startDelay>`;
+  if (/<fbrx:vm\b[^>]*>/.test(out)) return out.replace(/(<fbrx:vm\b[^>]*>)/, `$1${notes}`);
+  if (/<metadata>/.test(out)) return out.replace('<metadata>', `<metadata><fbrx:vm xmlns:fbrx='${FBRX_NS}'>${notes}</fbrx:vm>`);
+  out = out.replace(/(<\/name>)/, `$1<metadata><fbrx:vm xmlns:fbrx='${FBRX_NS}'>${notes}</fbrx:vm></metadata>`);
+  return out;
+}

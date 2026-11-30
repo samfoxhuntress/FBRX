@@ -671,8 +671,22 @@ differs, and so does the copy after you go back to a snapshot. Deleting a machin
 runs, only its qcow2 disks can be copied (the kind FBRX makes); the page says when one cannot. The standby keeps each
 copy in its own images folder under the same name: give it as much room there as the active server has. A snapshot
 stays on the server that took it: the standby has each machine as it is now. While FBRX takes or goes back to a
-snapshot, or FBRX Time backs a machine up, that machine's copy waits a moment. A standby without the `virtual` role is
-left out of the copy, and the page says so. A takeover does not start the copies on the standby yet.
+snapshot, or FBRX Time backs a machine up, that machine's copy waits a moment. A machine's UEFI settings and its TPM
+(where BitLocker keeps its keys) go with it. A standby without the `virtual` role is left out of the copy, and the page
+says so.
+
+**When the standby takes over,** it starts the machines that were running on the other server, from their copies: each
+as it was a few seconds before (like after a power cut, so a machine checks its disks as it would then). Machines that
+were off stay off. They start in their **Order on a takeover** (on each machine's **Settings**, once the server is in a
+pair): 1 first, then 2, and so on, then the others by name, each after the wait you give it (time for a directory or a
+database to be ready before the machines that need it). A machine whose first copy was not complete yet is not started,
+and the takeover's steps say so. **Switch over** and **hand back** shut each machine down, send the other server each
+as it was left, and start it there: nothing is lost, and each is back within about a minute.
+
+**Starting with the server, in a pair.** Machines that **start with the server** are started by the server that serves,
+not by each server as it boots: otherwise a server coming back after a takeover would start the same machines a second
+time. The switch on each machine works as before; when the pair ends, the server that was serving starts them with
+itself again.
 
 **The pair's address.** Give the pair an address of its own, with its size (**The pair's address** on the page, on
 either server: both take it), in a network both servers are on and that nobody else uses. It is always on the server

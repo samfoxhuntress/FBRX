@@ -137,7 +137,8 @@ export interface HaStream {
 /** What the roles do when this server starts or stops serving. */
 export interface HaRoles {
   activate(reason: string): Promise<HaStep[]>;
-  deactivate(reason: string): Promise<HaStep[]>;
+  /** starting: this server just started and the pair has not decided yet who serves (it may well be this one). */
+  deactivate(reason: string, o?: { starting?: boolean }): Promise<HaStep[]>;
 }
 
 export interface HaServiceOptions {
@@ -291,7 +292,7 @@ export class HaService {
       // Nothing is served until the pair has decided who serves.
       this.setState('starting');
       this.o.copy?.becomeStandby();
-      await this.o.roles.deactivate('Starting: waiting to hear the partner').catch(() => undefined);
+      await this.o.roles.deactivate('Starting: waiting to hear the partner', { starting: true }).catch(() => undefined);
       await this.hb.start();
     }
     const every = (ms: number, fn: () => void) => {

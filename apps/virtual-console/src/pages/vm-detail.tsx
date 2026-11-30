@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { HostInfo, HwTopology, IsoImage, VirtualNetwork, VmDetail, VmSnapshot } from '@fbrx/shared';
+import type { HaStatus, HostInfo, HwTopology, IsoImage, VirtualNetwork, VmDetail, VmSnapshot } from '@fbrx/shared';
 import { Button, Callout, Card, Empty, Field, formatDate, formatDuration, Grid, InfoTip, Input, KeyValue, Modal, Page, Select, Table, Tabs, TextArea, Toggle, useAction, useConfirm, useToast } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll, useRoute } from '../state';
@@ -423,6 +423,8 @@ function Settings({ vm, reload }: { vm: VmDetail & { isoName: string | null }; r
   const { confirm, dialog } = useConfirm();
   const host = usePoll<HostInfo>('/v1/host', 60000);
   const isos = usePoll<{ isos: IsoImage[] }>('/v1/isos', 60000);
+  // The order on a takeover only means something in a pair.
+  const paired = !!usePoll<HaStatus>('/v1/ha', 60000).data?.partner;
   const [cpus, setCpus] = useState(vm.cpus);
   const [memoryGb, setMemoryGb] = useState(vm.memoryMb / 1024);
   const [diskGb, setDiskGb] = useState(Math.round(vm.diskGb));
@@ -474,6 +476,28 @@ function Settings({ vm, reload }: { vm: VmDetail & { isoName: string | null }; r
             />
           </Field>
           <Toggle checked={vm.autostart} disabled={!op} onChange={(on) => void run('auto', async () => { await api('PATCH', `/v1/vms/${vm.id}`, { autostart: on }); await reload(); })} label="Start with the server" />
+          {paired && (
+            <>
+              <Field label="Order on a takeover" help="The server that takes over starts the machines that were running, those with a place first (1 before 2), then the others by name.">
+                <Select
+                  value={String(vm.startOrder ?? '')}
+                  disabled={!op}
+                  onChange={(e) => void run('order', async () => { await api('PATCH', `/v1/vms/${vm.id}`, { startOrder: e.target.value ? Number(e.target.value) : null }); await reload(); })}
+                  options={[{ value: '', label: 'After those with a place' }, ...Array.from({ length: 9 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}${i === 0 ? ' (first)' : ''}` }))]}
+                />
+              </Field>
+              {vm.startOrder != null && (
+                <Field label="Then wait" help="Before the next machine starts: time for this one to be ready (a directory, a database).">
+                  <Select
+                    value={String(vm.startDelaySec ?? 0)}
+                    disabled={!op}
+                    onChange={(e) => void run('delay', async () => { await api('PATCH', `/v1/vms/${vm.id}`, { startDelaySec: Number(e.target.value) }); await reload(); })}
+                    options={[0, 10, 30, 60, 120, 300].map((s) => ({ value: String(s), label: s === 0 ? 'No wait' : s < 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}` }))}
+                  />
+                </Field>
+              )}
+            </>
+          )}
         </div>
       </Card>
       {app.can('admin') && (

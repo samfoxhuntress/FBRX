@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, networkInterfaces } from 'node:os';
 import { ServerAlerts } from './alerts/service';
 import { alertRoutes } from './routes/alerts';
@@ -52,7 +52,8 @@ import { HaService } from './ha/service';
 import { CommandHa } from './ha/command';
 import { HaCopy, type CopySource } from './ha/copy';
 import { plainNames, ShareMirror, systemNames } from './ha/shares';
-import { LibvirtVmDisks } from './ha/vm-disks';
+import { LibvirtVmDisks, LibvirtVmHost } from './ha/vm-disks';
+import { VmRole, withPairAutostart } from './ha/vm-role';
 import { VmMirror, withCopyHolds } from './ha/vms';
 import { PairAddress, pairMac } from './ha/address';
 import { AvailabilityLog, availabilityPart, monthReport, type AvailabilityPart } from './availability';
@@ -206,13 +207,14 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     // Each role's half of a takeover (FBRX Gate's below); the others serve from their copy as it is.
     // Command starts once the gate's addresses are here (computers reach it at one of them), and stops first.
     roles: {
+      // The virtual machines start last (their networks are here by then) and stop first.
       activate: async (reason) => {
-        const steps = [...(await gateRole.activate(reason)), ...(await addressRole(true)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true))];
+        const steps = [...(await gateRole.activate(reason)), ...(await addressRole(true)), ...((await commandHa?.activate()) ?? []), ...(await filesRole(true)), ...((await vmRole?.activate(reason)) ?? [])];
         availability.sample();
         return steps;
       },
-      deactivate: async (reason) => {
-        const steps = [...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await addressRole(false)), ...(await gateRole.deactivate(reason))];
+      deactivate: async (reason, o) => {
+        const steps = [...((await vmRole?.deactivate(reason, o)) ?? []), ...(await filesRole(false)), ...((await commandHa?.deactivate()) ?? []), ...(await addressRole(false)), ...(await gateRole.deactivate(reason))];
         availability.sample();
         return steps;
       },
@@ -238,34 +240,54 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   });
   // In a pair the virtual machines' disks are copied to the standby a few seconds behind, with their definitions; FBRX's
   // own snapshots and backups hold a machine's copy for their moment.
-  const vmCopy =
-    config.driver === 'libvirt'
-      ? (() => {
-          const disks = new LibvirtVmDisks({ uri: config.libvirtUri, imagesDir: config.imagesDir, workDir: join(config.dataDir, 'ha-vms') });
-          return new VmMirror({
-            source: disks,
-            target: disks,
-            store: {
-              get: <T>(k: string): T | null => {
-                const r = db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k);
-                return r ? (JSON.parse(r.value) as T) : null;
-              },
-              put: (k: string, v: unknown) => db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)),
-            },
-            send: (payload, timeoutMs) => ha.toPartner('vms', payload, timeoutMs),
-            log: (level, msg) => app.log[level](msg),
-          });
-        })()
+  const vmStore = {
+    get: <T>(k: string): T | null => {
+      const r = db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k);
+      return r ? (JSON.parse(r.value) as T) : null;
+    },
+    put: (k: string, v: unknown) => db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)),
+  };
+  const vmWork = join(config.dataDir, 'ha-vms');
+  const vmDisks = config.driver === 'libvirt' ? new LibvirtVmDisks({ uri: config.libvirtUri, imagesDir: config.imagesDir, workDir: vmWork, autostartOf: (id, libvirt) => vmRole?.autostartOf(id, libvirt) ?? libvirt }) : null;
+  const vmCopy = vmDisks
+    ? new VmMirror({
+        source: vmDisks,
+        target: vmDisks,
+        store: vmStore,
+        send: (payload, timeoutMs) => ha.toPartner('vms', payload, timeoutMs),
+        log: (level, msg) => app.log[level](msg),
+        readFile: async (path) => {
+          const st = statSync(path);
+          return { data: readFileSync(path), stamp: `${st.size}:${st.mtimeMs}` };
+        },
+      })
+    : null;
+  // On a takeover the standby starts the machines from its copies, in their start order; the server that stops
+  // serving shuts its machines down and sends each as it was left.
+  const vmRole: VmRole | null =
+    vmCopy && vmDisks
+      ? new VmRole({
+          mirror: vmCopy,
+          host: new LibvirtVmHost({ uri: config.libvirtUri, workDir: vmWork }),
+          path: (d) => vmDisks.path(d),
+          store: vmStore,
+          paired: () => !!ha.pairNet(),
+          serving: () => ha.serving(),
+          standby: () => ha.currentState() === 'standby',
+          partner: () => ha.partnerName(),
+          log: (level, msg) => app.log[level](msg),
+        })
       : null;
   if (vmCopy) {
     ha.useStream(vmCopy);
     void vmCopy.recover();
+    vmRole?.start();
   }
   const ctx: VirtualContext = {
     config,
     version,
     db,
-    hv: vmCopy ? withCopyHolds(hv, () => vmCopy) : hv,
+    hv: vmCopy ? withPairAutostart(withCopyHolds(hv, () => vmCopy), () => vmRole) : hv,
     vmCopy,
     auth: new Auth(db, config.sessionHours),
     audit: new Audit(db),
@@ -407,7 +429,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     const driver = opts.timeDriver ?? (config.time.mode === 'libvirt' ? new LibvirtTimeDriver({ uri: config.libvirtUri, facts: (img) => time!.factsOf(img), hold: vmCopy ? (id, fn) => vmCopy.hold(id, fn) : undefined }) : new SimulatedTimeDriver({ delayMs: 1500 }));
     time = new TimeService({
       db,
-      hv,
+      hv: ctx.hv,
       driver,
       dir: config.time.dir,
       shareFile: config.time.shareFile,
@@ -448,7 +470,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       serving: () => ha.serving(),
       onAccounts: () => shares.accountsChanged(),
       db,
-      hv,
+      hv: ctx.hv,
       system,
       nft: opts.nft ?? (linux ? runNft : memoryNft()),
       key,
@@ -679,6 +701,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       availability.stop();
       ctx.ha.stop();
       vmCopy?.stop();
+      vmRole?.stop();
       ctx.alerts.stop();
       ctx.time?.stop();
       ctx.files?.stop();
