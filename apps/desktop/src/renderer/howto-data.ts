@@ -572,6 +572,66 @@ export const HOWTOS: Howto[] = [
     ]
   },
   {
+    "id": "hermes-on-fbrx-server",
+    "title": "Let Hermes Agent answer your FBRX Server's chats",
+    "summary": "Install Hermes Agent for your FBRX Server's AI and choose whose chats it answers, in the console, on phones and from computers.",
+    "product": "FBRX Server",
+    "audience": "administrators",
+    "edition": "blackhole",
+    "blocks": [
+      {
+        "k": "md",
+        "text": "If you use Hermes Agent, it can answer the chats on your FBRX Server: Fabrix's chat looks and works the same, and Hermes\ndoes the work behind it. You choose whose chats it answers; everyone else keeps Fabrix's own agent."
+      },
+      {
+        "k": "h",
+        "text": "Before you start"
+      },
+      {
+        "k": "md",
+        "text": "* The server has the **ai** role, and you are one of its administrators.\n* Hermes's model and keys: Hermes uses its own, not FBRX's."
+      },
+      {
+        "k": "h",
+        "text": "Install it for the server's AI"
+      },
+      {
+        "k": "md",
+        "text": "The server's AI runs as its own account, `fbrx-core`, so Hermes goes there, not in your own account."
+      },
+      {
+        "k": "md",
+        "text": "1. In the console, open **Mesh & AI → Hermes Agent**. It says **not installed for the AI role**.\n2. Open **Terminal** (or connect over SSH) and start a shell as the AI's account: `sudo -u fbrx-core -H bash`.\n3. Install Hermes Agent there with its own installer, then set it up (its model and keys) until `hermes` works in that\n   shell.\n4. Back on **Hermes Agent**, choose **Look again**. It shows the version it found, or why Hermes does not start."
+      },
+      {
+        "k": "img",
+        "src": "hermes-on-server-install.png",
+        "alt": "Hermes Agent not installed yet, with the steps"
+      },
+      {
+        "k": "h",
+        "text": "Turn it on"
+      },
+      {
+        "k": "md",
+        "text": "1. In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent**. Fabrix's own agent answers\n   whenever Hermes cannot.\n2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.\n3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or\n   **Everyone who may chat here**.\n4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats computers run on this server**."
+      },
+      {
+        "k": "img",
+        "src": "hermes-on-server.png",
+        "alt": "Hermes Agent on, for chosen people and groups"
+      },
+      {
+        "k": "h",
+        "text": "Good to know"
+      },
+      {
+        "k": "md",
+        "text": "* **Your chats** says whether Hermes answers yours. Offline chats always stay with Fabrix's own agent.\n* Hermes runs as the server's AI account: it can look around the server but not change it as root, and anything it does\n  through FBRX that needs a yes still waits for an administrator.\n* In a high-availability pair, these settings go to the other server too. Install Hermes there as well: the pair's\n  page says when the standby does not have it."
+      }
+    ]
+  },
+  {
     "id": "availability-report",
     "title": "See how available your FBRX Server was this month",
     "summary": "Each role's uptime, its outages with why, every incident, and every takeover and switchover, month by month.",

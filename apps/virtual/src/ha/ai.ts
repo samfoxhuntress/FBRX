@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import type { HaCopyView } from '@fbrx/shared';
+import { AgentConnectionSchema, type EffectiveSettings, type HaCopyView } from '@fbrx/shared';
 import type { HaStream } from './service';
 
 /**
  * The AI in a pair (chunk 7 of the 2.7.0 work): the standby keeps the same local model as the active server, downloaded
  * and loaded, so after a takeover Fabrix answers at once instead of after a download of many gigabytes and a minute of
  * loading. Only the model in use goes (the others stay where they are). Its chats are copied with the console's own
- * data; each server's AI settings stay its own.
+ * data. The agents behind the chats (Hermes Agent, and whether it answers computers) go too, and the page says when
+ * the standby does not have Hermes; each server's other AI settings stay its own.
  */
 
 /** The FBRX core on this server (its runtime calls). */
@@ -32,7 +33,16 @@ interface Download {
   state: 'downloading' | 'verifying' | 'completed' | 'failed' | 'cancelled';
 }
 
-const AiOpSchema = z.object({ kind: z.literal('ai'), model: z.string().max(200).nullable(), name: z.string().max(200).nullable(), imported: z.boolean(), running: z.boolean() });
+const AiOpSchema = z.object({
+  kind: z.literal('ai'),
+  model: z.string().max(200).nullable(),
+  name: z.string().max(200).nullable(),
+  imported: z.boolean(),
+  running: z.boolean(),
+  /** The agents behind the chats, and whether Hermes answers computers (from 2.7.0). */
+  agents: z.array(AgentConnectionSchema).min(1).max(3).optional(),
+  computers: z.boolean().optional(),
+});
 
 /** What the standby answers: how far it is from having the active server's model loaded. */
 interface AiReply {
@@ -40,6 +50,8 @@ interface AiReply {
   state: string;
   downloading: number | null;
   problem: string | null;
+  /** Hermes Agent is among the agents and this server does not have it (or it does not start). */
+  hermes?: string | null;
 }
 
 const ACTOR = 'high-availability';
@@ -93,7 +105,9 @@ export class AiMirror implements HaStream {
     try {
       const st = await this.o.core.call<RuntimeView>('runtime.status', {}, ACTOR, 10_000);
       const model = st.modelId ? ((await this.o.core.call<Installed[]>('runtime.installed', {}, ACTOR, 10_000)).find((m) => m.id === st.modelId) ?? null) : null;
-      const reply = (await this.o.send({ kind: 'ai', model: st.modelId, name: model?.name ?? null, imported: model?.source === 'imported', running: st.state === 'running' || st.state === 'starting' }, 30_000)) as (AiReply & { absent?: boolean }) | null;
+      const ai = await this.o.core.call<EffectiveSettings>('settings.get', {}, ACTOR, 10_000).then((e) => e.settings.ai, () => null);
+      const op = { kind: 'ai', model: st.modelId, name: model?.name ?? null, imported: model?.source === 'imported', running: st.state === 'running' || st.state === 'starting', ...(ai ? { agents: ai.agents, computers: ai.hermesForComputers } : {}) };
+      const reply = (await this.o.send(op, 30_000)) as (AiReply & { absent?: boolean }) | null;
       if (reply?.absent) {
         this.absent = true;
         return;
@@ -113,9 +127,10 @@ export class AiMirror implements HaStream {
     const l = this.last;
     if (!l || !l.reply) return { ...base, state: 'waiting', behind: 0, currentAt: null };
     const r = l.reply;
-    if (!l.want || r.using === l.want) return { ...base, state: 'caught-up', behind: 0, currentAt: null };
+    const hermes = r.hermes ? [r.hermes] : [];
+    if (!l.want || r.using === l.want) return { ...base, state: 'caught-up', behind: 0, currentAt: null, ...(hermes.length ? { problems: hermes } : {}) };
     // A model of many gigabytes takes a while: it is shown, but it is not "falling behind" (no alert, no wait).
-    return { ...base, state: 'copying', behind: 1, currentAt: null, problems: [r.problem ?? (r.downloading !== null ? `Downloading the model on the standby (${r.downloading}%)` : 'Loading the model on the standby')] };
+    return { ...base, state: 'copying', behind: 1, currentAt: null, problems: [r.problem ?? (r.downloading !== null ? `Downloading the model on the standby (${r.downloading}%)` : 'Loading the model on the standby'), ...hermes] };
   }
 
   /** The AI does not hold up a switchover: the other server answers once its model is loaded. */
@@ -136,7 +151,8 @@ export class AiMirror implements HaStream {
     const c = this.o.core;
     const status = () => c.call<RuntimeView>('runtime.status', {}, ACTOR, 10_000);
     let st = await status();
-    const reply = (problem: string | null = null, downloading: number | null = null): AiReply => ({ using: st.modelId, state: st.state, downloading, problem });
+    const hermes = m.agents ? await this.agents(m.agents, m.computers ?? false) : null;
+    const reply = (problem: string | null = null, downloading: number | null = null): AiReply => ({ using: st.modelId, state: st.state, downloading, problem, hermes });
     if (!m.model) return reply();
     const installed = await c.call<Installed[]>('runtime.installed', {}, ACTOR, 10_000);
     if (!installed.some((x) => x.id === m.model)) {
@@ -160,5 +176,24 @@ export class AiMirror implements HaStream {
       st = await status();
     }
     return reply(st.state === 'failed' ? 'The model did not start on this server: open AI on its console for why' : null);
+  }
+
+  /** On the standby: the same agents behind the chats; what keeps Hermes from answering here, if anything. */
+  private async agents(agents: z.infer<typeof AgentConnectionSchema>[], computers: boolean): Promise<string | null> {
+    const c = this.o.core;
+    try {
+      const ai = (await c.call<EffectiveSettings>('settings.get', {}, ACTOR, 10_000)).settings.ai;
+      if (JSON.stringify(ai.agents) !== JSON.stringify(agents) || ai.hermesForComputers !== computers) {
+        await c.call('settings.update', { patch: { ai: { agents, hermesForComputers: computers } } }, ACTOR, 10_000);
+        this.o.log('info', 'High availability: the agents behind the chats are now as on the other server');
+      }
+    } catch (e) {
+      return `The agents behind the chats did not change on the standby (${(e as Error).message})`;
+    }
+    if (!agents.some((a) => a.kind === 'hermes')) return null;
+    const h = await c.call<{ found: boolean; error: string | null }>('ai.hermes.status', {}, ACTOR, 20_000).catch(() => null);
+    if (!h) return null;
+    if (!h.found) return 'Hermes Agent is not installed on the standby: install it there too (AI, Hermes Agent), or Fabrix’s own agent answers after a takeover';
+    return h.error ? `Hermes Agent does not start on the standby (${h.error})` : null;
   }
 }

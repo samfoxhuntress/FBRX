@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * FBRX Virtual: the hypervisor that FBRX Server runs (FBRX OS for servers). These are the shapes its API returns to
  * the FBRX Virtual console (and, later, to FBRX Command).
@@ -460,4 +462,39 @@ export function rolesProblem(roles: string[]): string | null {
     if (missing.length) return `${info.name} works through ${missing.map((m) => SERVER_ROLE_CATALOG.find((x) => x.id === m)?.name ?? m).join(' and ')}: add it too`;
   }
   return null;
+}
+
+/**
+ * Hermes Agent on FBRX Server (2.7.0): who may have it answer this server's chats, and from where. It works under its
+ * own settings and approvals, as the AI role's own account (it can look around the server but not change it as root),
+ * so it is off until turned on, then for the administrators unless more people are chosen.
+ */
+export const HermesPolicySchema = z.object({
+  /** admins: the console's administrators; chosen: the people and groups below; everyone: whoever may chat here. */
+  who: z.enum(['admins', 'chosen', 'everyone']),
+  people: z.array(z.string().min(1).max(64)).max(500),
+  groups: z.array(z.string().min(1).max(64)).max(200),
+  /** The chats it may answer: in the console, and on phones and tablets (Fabrix on your network). */
+  console: z.boolean(),
+  phones: z.boolean(),
+});
+export type HermesPolicy = z.infer<typeof HermesPolicySchema>;
+export const HERMES_POLICY_DEFAULT: HermesPolicy = { who: 'admins', people: [], groups: [], console: true, phones: false };
+
+/** Hermes Agent on this server, for the console's AI page. */
+export interface HermesServerView {
+  /** Found (and its version), or why not; null while the AI role does not answer. */
+  status: { found: boolean; path: string | null; version: string | null; error: string | null } | null;
+  /** Among the agents behind this server's chats, and whether first (FBRX's own agent carries on when it cannot). */
+  on: boolean;
+  first: boolean;
+  profile: string;
+  model: string;
+  /** It answers computers' chats too (FBRX Endpoint's chats on this server's agent). */
+  computers: boolean;
+  policy: HermesPolicy;
+  /** In the server's terminal: a shell as the AI role's account, to install Hermes in and set it up. */
+  install: string;
+  /** Whether it answers the chats of the person looking, in the console and on the Fabrix page. */
+  mine: { console: boolean; phones: boolean };
 }

@@ -367,6 +367,34 @@ how long the question was, never what it said, and of an attached file only its 
 If a page of the console ever fails to draw, it says what went wrong, with **Try again** and **Reload**; the rest of
 the console keeps working.
 
+## Hermes Agent on the server
+
+If you use Hermes Agent, it can answer this server's chats, in the same chat: Fabrix's chat looks and works the same,
+and Hermes does the work behind it. It is off until an administrator turns it on, under **Mesh & AI → Hermes Agent**.
+
+**Install it for the AI role.** The server's AI runs as its own account, `fbrx-core`, so Hermes is installed for that
+account, not yours. In **Terminal** (or over SSH), open a shell as that account with
+`sudo -u fbrx-core -H bash`, install Hermes Agent there with its own installer, and set it up (its model and keys)
+until `hermes` works in that shell. Then choose **Look again**: the page shows the version it found, or why it does
+not start. FBRX downloads nothing and installs nothing for it.
+
+**Turn it on.** In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent** (Fabrix's own agent
+answers whenever Hermes cannot) or **Fabrix's own agent first, then Hermes**. Optional: a **Hermes profile** and a
+**Hermes model**; empty uses Hermes's own.
+
+**Whose chats it answers.** Hermes answers only the chats of people you allow; everyone else's, and every offline
+chat, get Fabrix's own agent:
+
+* **Administrators** (the start), **People and groups you choose** (the administrators, and the people and directory
+  groups you tick), or **Everyone who may chat here**.
+* **Chats in this console** and **Chats on phones and tablets** (*Fabrix on your network*): where it answers them.
+  People with answers-only access on the Fabrix page always get Fabrix's own agent.
+* **Chats computers run on this server**: FBRX Endpoint chats that run on this server's agent.
+
+**What it may do.** Hermes runs as the AI role's account, as Fabrix's own agent does: it can look around the server
+but not change it as root, and anything it does through FBRX that needs a yes still waits for an administrator. Only
+administrators change these settings; FBRX Virtual's audit log records who changed them.
+
 ## Fabrix on your network (phones and tablets)
 
 Fabrix has a page of its own on the server, made for a phone or a tablet: everyone in **Directory** who may use Fabrix
@@ -711,8 +739,10 @@ as it was left, and start it there: nothing is lost, and each is back within abo
 **The AI in a pair.** With the `ai` role on both servers, the standby downloads the model the active server uses and
 keeps it loaded, so after a takeover Fabrix answers at once rather than after a long download. Under **What** the
 standby **has**, **AI** shows how far the download is; it does not hold up a switchover. A model added by hand (not from
-the list of models) has to be added on the standby too, and the page says so. Each server's other AI settings stay its
-own.
+the list of models) has to be added on the standby too, and the page says so. The agents behind the chats go to the
+standby too (Hermes Agent, and whether it answers computers), and who may have Hermes answer goes with the server's
+settings; Hermes itself has to be installed on each server, and the page says when the standby does not have it. Each
+server's other AI settings stay its own.
 
 **Starting with the server, in a pair.** Machines that **start with the server** are started by the server that serves,
 not by each server as it boots: otherwise a server coming back after a takeover would start the same machines a second

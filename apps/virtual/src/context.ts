@@ -22,6 +22,7 @@ import type { HaService } from './ha/service';
 import type { VmMirror } from './ha/vms';
 import type { PairUpdate } from './ha/update';
 import type { FabrixWeb } from './fabrix-web/service';
+import type { HermesAccess } from './hermes';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
 
@@ -62,6 +63,8 @@ export interface VirtualContext {
   availability: { log: AvailabilityLog; part: (month: string) => AvailabilityPart; push: () => Promise<void> };
   /** Fabrix on your network: the server's Fabrix page for phones and tablets, on a port of its own. */
   fabrixWeb: FabrixWeb;
+  /** Hermes Agent on this server: who may have it answer their chats (the agents themselves are the core's settings). */
+  hermes: HermesAccess;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */
   cliToken: string;
   log: FastifyBaseLogger;

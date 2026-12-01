@@ -312,10 +312,13 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
           // Narrower than the policy for this run (they only ever take away): FBRX Server's Fabrix page gives people
           // who do not run the server answers only.
           limits: z.object({ tools: z.enum(['none', 'read', 'all']).optional(), assist: z.boolean().optional(), memory: z.boolean().optional() }).strict().optional(),
+          // FBRX Server's console: this person may have Hermes Agent answer (only the console may say so).
+          hermes: z.boolean().optional(),
         })
         .parse(p);
       if (q.conversationId) notPeerChat(q.conversationId);
-      const { runId, conversationId } = k.agent.start({ ...q, origin: ctx.origin, actor: ctx.actor });
+      const { hermes, ...rest } = q;
+      const { runId, conversationId } = k.agent.start({ ...rest, ...(hermes && ctx.actor.startsWith('console:') ? { hermes: true } : {}), origin: ctx.origin, actor: ctx.actor });
       // Said back, so a caller that needs them knows this version applied them.
       return { runId, conversationId, limits: q.limits ?? null };
     },

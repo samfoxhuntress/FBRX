@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PROVIDERS, type ProviderConfig } from '@fbrx/shared';
 import { HermesConnection, hermesArgs, parseHermesLine, type HermesRunResult, type HermesStreamEvent } from '../src/ai/hermes-runner';
-import { makeKernel } from './helpers';
+import { makeKernel, waitFor } from './helpers';
 import { mockOpenAI } from './mock-llm';
 
 const mock = (id: string, url: string): ProviderConfig => ({ id, type: 'openai-compatible', name: id, enabled: true, baseUrl: `${url}/v1`, cloud: false });
@@ -203,6 +203,35 @@ describe('Hermes Agent behind the chat', () => {
       await kernel.call('edition.choose', { tier: 'basic' }, { origin: 'user', actor: 'u' });
       expect((await kernel.agent.start({ message: 'on Pro', origin: 'user', actor: 'u' }).done).answer).toBe('FBRX’s own answer.');
       expect(h.asked).toEqual([]);
+    } finally {
+      await llm.close();
+      await cleanup();
+    }
+  });
+
+  it('on FBRX Server answers the people the console allows, and computers’ chats only when the settings say so', async () => {
+    const { kernel, cleanup } = await makeKernel({ server: true });
+    const llm = await mockOpenAI(() => ({ text: 'FBRX’s own answer.' }));
+    try {
+      const h = pretend(() => ({ text: 'Hermes answer.' }));
+      vi.spyOn(kernel.hermes, 'run').mockImplementation(h.run as never);
+      kernel.settings.update({ ai: { newChatsOffline: false, defaultProvider: 'mock', defaultModel: 'm', providers: [...DEFAULT_PROVIDERS, mock('mock', llm.url)], agents: [{ kind: 'hermes' }, { kind: 'fbrx' }] } });
+      const ask = (message: string, o: { origin: 'user' | 'remote'; actor: string; hermes?: boolean }) => kernel.agent.start({ message, ...o }).done.then((r) => r.answer);
+      // The console said this person may: Hermes answers. Not said: FBRX's own agent.
+      expect(await ask('allowed', { origin: 'user', actor: 'console:sam', hermes: true })).toBe('Hermes answer.');
+      expect(await ask('not allowed', { origin: 'user', actor: 'console:robin' })).toBe('FBRX’s own answer.');
+      // Through the API, only the console may say so.
+      await kernel.call('ai.chat', { message: 'from the api', hermes: true }, { origin: 'api', actor: 'localapi:full' });
+      await kernel.call('ai.chat', { message: 'from the console', hermes: true }, { origin: 'user', actor: 'console:sam' });
+      await waitFor(() => h.asked.some((a) => a.prompt === 'from the console'));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(h.asked.map((a) => a.prompt)).toEqual(['allowed', 'from the console']);
+      // A computer's chat (FBRX Endpoint's on this server): only with Hermes for computers on.
+      expect(await ask('a computer', { origin: 'remote', actor: 'mesh:desk' })).toBe('FBRX’s own answer.');
+      kernel.settings.update({ ai: { hermesForComputers: true } });
+      expect(await ask('a computer again', { origin: 'remote', actor: 'mesh:desk' })).toBe('Hermes answer.');
+      // No edition gate on the server: FBRX Server's console decides.
+      expect(h.asked.at(-1)!.prompt).toBe('a computer again');
     } finally {
       await llm.close();
       await cleanup();

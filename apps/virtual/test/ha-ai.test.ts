@@ -8,9 +8,18 @@ class FakeCore implements AiCore {
   state = 'no-model';
   downloads: Array<{ modelId: string; receivedBytes: number; totalBytes: number; state: 'downloading' | 'completed' }> = [];
   calls: string[] = [];
-  async call<T>(method: string, params: { modelId?: string }): Promise<T> {
+  ai: { agents: Array<{ kind: string; profile?: string }>; hermesForComputers: boolean } = { agents: [{ kind: 'fbrx' }], hermesForComputers: false };
+  hermes: { found: boolean; error: string | null } = { found: false, error: null };
+  async call<T>(method: string, params: { modelId?: string; patch?: { ai: FakeCore['ai'] } }): Promise<T> {
     this.calls.push(method);
     switch (method) {
+      case 'settings.get':
+        return { settings: { ai: this.ai }, locked: [] } as T;
+      case 'settings.update':
+        this.ai = { ...this.ai, ...params.patch!.ai };
+        return { settings: { ai: this.ai }, locked: [] } as T;
+      case 'ai.hermes.status':
+        return { ...this.hermes, path: null, version: null } as T;
       case 'runtime.status':
         return { state: this.state, modelId: this.using } as T;
       case 'runtime.installed':
@@ -55,6 +64,23 @@ function pair(o: { standbyRole?: boolean } = {}) {
 }
 
 describe('High availability: the AI on the standby', () => {
+  it('has the same agents behind the chats, and says when the standby has no Hermes Agent', async () => {
+    const p = pair();
+    p.active.setActive(true);
+    await p.active.flush();
+    expect(p.b.calls).not.toContain('settings.update');
+    expect(p.active.view()).toMatchObject({ state: 'caught-up' });
+    expect(p.active.view().problems).toBeUndefined();
+    p.a.ai = { agents: [{ kind: 'hermes', profile: 'server' }, { kind: 'fbrx' }], hermesForComputers: true };
+    await p.active.flush();
+    expect(p.b.ai).toEqual(p.a.ai);
+    expect(p.active.view().problems).toEqual([expect.stringMatching(/^Hermes Agent is not installed on the standby/)]);
+    p.b.hermes = { found: true, error: null };
+    await p.active.flush();
+    expect(p.active.view().problems).toBeUndefined();
+    expect(p.b.calls.filter((c) => c === 'settings.update')).toHaveLength(1);
+  });
+
   it('downloads the model the active server uses, loads it, and says how far it is', async () => {
     const p = pair();
     p.a.installed = [{ id: 'qwen3-8b', name: 'Qwen3 8B', source: 'catalog' }];

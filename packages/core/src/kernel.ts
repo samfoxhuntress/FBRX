@@ -531,6 +531,7 @@ export class Kernel {
         canHandoff: (trigger) => this.assist.canHandoff(trigger),
         handoff: (h) => this.assist.handoff(h),
       },
+      onServer: this.server,
       // Hermes Agent behind the chat: its session for each chat is kept here, to carry on in.
       hermes: {
         run: (o) => this.hermes.run(o),

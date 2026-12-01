@@ -71,6 +71,11 @@ export interface ChatParams {
    * Agent decides. A conversation stays where it started.
    */
   server?: string | null;
+  /**
+   * On FBRX Server: this person may have Hermes Agent answer (the server's console decides, by its own people and
+   * groups). Ignored elsewhere.
+   */
+  hermes?: boolean;
   /** Narrower limits for this run (help given to another computer through Mesh Assist). */
   limits?: {
     maxSteps?: number;
@@ -195,6 +200,8 @@ export class AgentRuntime {
        * Hermes Agent on this computer, through its command line: an agent behind the chat (Settings → Agent → Agents
        * for the chat), with its session for each chat kept here to carry on in.
        */
+      /** This core is FBRX Server's: Hermes Agent answers whom the server allows (ChatParams.hermes), not by edition. */
+      onServer?: boolean;
       hermes?: {
         run: (o: { prompt: string; sessionId?: string | null; profile?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: HermesStreamEvent) => void }) => Promise<HermesRunResult>;
         session: (conversationId: string) => string | null;
@@ -787,13 +794,19 @@ export class AgentRuntime {
    * The agents behind this chat, in order (Settings → Agent → Agents for the chat). Hermes Agent answers only for the
    * person at this computer, in Ultra and up, when nothing narrows the run (it works under its own settings, so FBRX
    * could not hold it to narrower limits), and only in an online chat: it may use a cloud model, and an offline chat
-   * never goes to the cloud. The model picked in the chat is the one FBRX's own agent uses in its turn.
+   * never goes to the cloud. The model picked in the chat is the one FBRX's own agent uses in its turn. On FBRX
+   * Server it answers the people the server's console allows (p.hermes), and computers' chats when the settings say so.
    */
   private chain(p: ChatParams): AgentConnection[] {
     const settings = this.d.settings.get();
     const set = settings.ai.agents ?? [{ kind: 'fbrx' }];
     const offline = p.conversationId && this.d.store.exists(p.conversationId) ? this.d.store.isOffline(p.conversationId) : (p.offline ?? (p.origin === 'user' && settings.ai.newChatsOffline));
-    const hermesOk = !!this.d.hermes && !offline && p.origin === 'user' && !p.limits && !p.instructions && !this.d.learner?.() && atLeast(this.d.license.status().tier, 'ultra');
+    const free = !!this.d.hermes && !offline && !p.limits && !p.instructions && !this.d.learner?.();
+    const hermesOk =
+      free &&
+      (this.d.onServer
+        ? (p.origin === 'user' && p.hermes === true) || (p.origin === 'remote' && settings.ai.hermesForComputers === true)
+        : p.origin === 'user' && atLeast(this.d.license.status().tier, 'ultra'));
     const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
     return chain.length ? chain : [{ kind: 'fbrx' }];
   }

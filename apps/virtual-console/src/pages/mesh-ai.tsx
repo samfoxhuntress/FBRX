@@ -9,7 +9,10 @@ import {
   type AssistSession,
   type AssistTools,
   type CatalogModel,
+  type DirectoryStatus,
   type DownloadProgress,
+  type HermesPolicy,
+  type HermesServerView,
   type InstalledModel,
   isCidr,
   modelFit,
@@ -30,7 +33,7 @@ import {
   type RuntimeStatus,
   type Settings,
 } from '@fbrx/shared';
-import { Button, Callout, Card, CopyText, Empty, Field, Grid, Input, KeyValue, Page, Select, Status, Tabs, TextArea, Toggle, formatBytes, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
+import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, KeyValue, Page, Select, Status, Tabs, TextArea, Toggle, formatBytes, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { coreCall, useCore, type CoreState } from '../core';
 import { useApp, usePoll, useRoute } from '../state';
@@ -63,7 +66,7 @@ const PERMS: Array<{ key: keyof MeshPermissions; label: string; help: string }> 
   { key: 'command', label: 'Controller', help: 'Its work runs here without asking, may be urgent, and may stop lower-priority help. Still follows this server’s policy.' },
 ];
 
-type Tab = 'assist' | 'queue' | 'log' | 'computers' | 'network' | 'provider' | 'models';
+type Tab = 'assist' | 'queue' | 'log' | 'computers' | 'network' | 'provider' | 'models' | 'hermes';
 
 /**
  * Mesh & AI: the FBRX core on this server lends its AI to the other computers on FBRX Mesh and borrows theirs (Mesh
@@ -74,7 +77,7 @@ export function MeshAiPage({ tab }: { tab?: string }) {
   const [, go] = useRoute();
   const state = usePoll<CoreState>('/v1/core', 15000);
   const app = useApp();
-  const active = (['assist', 'queue', 'log', 'computers', 'network', 'provider', 'models'].includes(tab ?? '') && (tab !== 'log' || app.can('admin')) ? tab : 'assist') as Tab;
+  const active = (['assist', 'queue', 'log', 'computers', 'network', 'provider', 'models', 'hermes'].includes(tab ?? '') && (tab !== 'log' || app.can('admin')) && (tab !== 'hermes' || app.can('operator')) ? tab : 'assist') as Tab;
   const s = state.data;
   return (
     <Page title="Mesh & AI" description="This server's AI, the computers it works with on FBRX Mesh, and Mesh Assist: lending AI to each other when one runs out of steps or credits, and handing out work.">
@@ -104,6 +107,7 @@ export function MeshAiPage({ tab }: { tab?: string }) {
               { id: 'network', label: 'Prefer Mesh' },
               { id: 'models', label: 'Models on this server' },
               { id: 'provider', label: 'AI provider' },
+              ...(app.can('operator') ? [{ id: 'hermes' as const, label: 'Hermes Agent' }] : []),
             ]}
           />
           {active === 'assist' && <Assist />}
@@ -113,6 +117,7 @@ export function MeshAiPage({ tab }: { tab?: string }) {
           {active === 'network' && <PreferMesh />}
           {active === 'provider' && <Provider />}
           {active === 'models' && <Models />}
+          {active === 'hermes' && <Hermes />}
         </>
       )}
     </Page>
@@ -581,6 +586,133 @@ function Provider() {
         })}
         <div className="fx-help">Keys are kept encrypted in this server's FBRX vault and never shown again, here or anywhere else.</div>
       </Card>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ Hermes Agent
+
+const WHO: Array<{ value: HermesPolicy['who']; title: string; description: string }> = [
+  { value: 'admins', title: 'Administrators', description: 'The console’s administrators. Everyone else gets Fabrix’s own agent.' },
+  { value: 'chosen', title: 'People and groups you choose', description: 'The administrators, and the people and directory groups below.' },
+  { value: 'everyone', title: 'Everyone who may chat here', description: 'Every operator and administrator of this server.' },
+];
+
+function Hermes() {
+  const app = useApp();
+  const admin = app.can('admin');
+  const h = usePoll<HermesServerView>('/v1/hermes', 30000);
+  const dir = usePoll<DirectoryStatus>(admin ? '/v1/directory' : null, 60000);
+  const { run, busy } = useAction();
+  const v = h.data;
+  if (h.error && !v) return <Callout tone="critical">{h.error}</Callout>;
+  if (!v) return <Empty title="Loading…" />;
+  const save = (change: Partial<Pick<HermesServerView, 'on' | 'first' | 'profile' | 'model' | 'computers' | 'policy'>>, ok = 'Saved') => void run('save', () => api('PUT', '/v1/hermes', change), ok).then((r) => r && void h.reload());
+  const policy = (patch: Partial<HermesPolicy>) => save({ policy: { ...v.policy, ...patch } });
+  const st = v.status;
+  const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for the AI role'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
+  const users = (dir.data?.users ?? []).filter((u) => u.enabled && (u.console === 'admin' || u.console === 'operator'));
+  const groups = (dir.data?.groups ?? []).filter((g) => !g.builtIn);
+  return (
+    <>
+      <Card title="Hermes Agent on this server" subtitle="Hermes answers in Fabrix’s chat here, in the same chat. It runs as the AI role’s own account: it can look around this server but not change it as root, and anything FBRX does for it that needs a yes still waits for an administrator.">
+        <div className="fx-row" style={{ gap: 10, marginBottom: 12 }}>
+          <Status tone={tone}>{words}</Status>
+          {st?.path && <span className="mono fx-muted">{st.path}</span>}
+          <span style={{ flex: 1 }} />
+          <Button size="sm" icon="refresh" loading={busy === 'look'} onClick={() => void run('look', () => h.reload())}>
+            Look again
+          </Button>
+        </div>
+        {st?.error && <Callout tone="critical">{st.error}</Callout>}
+        {st && !st.found && (
+          <Callout tone="info" title="Install it for the AI role">
+            <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>
+                In <b>Terminal</b> (or over SSH), open a shell as the AI role’s account:
+                <CopyText value={v.install} />
+              </li>
+              <li>Install Hermes Agent there with its own installer, then set it up (its model and keys) until <span className="mono">hermes</span> works in that shell.</li>
+              <li>
+                Come back here and choose <b>Look again</b>. On a pair, do the same on the other server.
+              </li>
+            </ol>
+          </Callout>
+        )}
+        {!admin && <Callout tone="info">Only administrators change these.</Callout>}
+        <div style={{ marginTop: 12 }}>
+          <Grid cols={2}>
+            <Field label="Behind this server’s chats">
+              <Select
+                disabled={!admin}
+                value={!v.on ? 'off' : v.first ? 'first' : 'second'}
+                onChange={(e) => save(e.target.value === 'off' ? { on: false } : { on: true, first: e.target.value === 'first' })}
+                options={[
+                  { value: 'off', label: 'Fabrix’s own agent only' },
+                  { value: 'first', label: 'Hermes first, then Fabrix’s own agent' },
+                  { value: 'second', label: 'Fabrix’s own agent first, then Hermes' },
+                ]}
+              />
+            </Field>
+            <Field label="Your chats" help="Offline chats always stay with Fabrix’s own agent.">
+              <div style={{ paddingTop: 6 }}>{v.mine.console ? 'Hermes answers your chats in this console.' : 'Fabrix’s own agent answers your chats here.'}</div>
+            </Field>
+            <Field label="Hermes profile" help="Empty: its default profile.">
+              <Input disabled={!admin || !v.on} defaultValue={v.profile} key={`p${v.profile}`} onBlur={(e) => e.target.value.trim() !== v.profile && save({ profile: e.target.value.trim() })} placeholder="default" />
+            </Field>
+            <Field label="Hermes model" help="Empty: the model it is set up with.">
+              <Input disabled={!admin || !v.on} defaultValue={v.model} key={`m${v.model}`} onBlur={(e) => e.target.value.trim() !== v.model && save({ model: e.target.value.trim() })} placeholder="its own" />
+            </Field>
+          </Grid>
+        </div>
+      </Card>
+
+      {admin && (
+        <Card title="Whose chats it answers" subtitle="Everyone else’s chats, and every offline chat, get Fabrix’s own agent.">
+          <ChoiceCards<HermesPolicy['who']> label="Whose chats Hermes answers" value={v.policy.who} onChange={(who) => policy({ who })} options={WHO} />
+          {v.policy.who === 'chosen' && (
+            <div style={{ marginTop: 16 }}>
+              <Grid cols={2}>
+                <Field label="People">
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {users.length ? (
+                      users.map((u) => {
+                        // Administrators always, and people in a group ticked on the right through it.
+                        const via = u.console === 'admin' ? 'administrator' : u.groups.find((g) => v.policy.groups.includes(g));
+                        return (
+                          <Toggle
+                            key={u.username}
+                            checked={!!via || v.policy.people.includes(u.username)}
+                            disabled={!!via}
+                            onChange={(on) => policy({ people: on ? [...v.policy.people, u.username] : v.policy.people.filter((x) => x !== u.username) })}
+                            label={via ? `${u.fullName || u.username} (${via})` : u.fullName || u.username}
+                          />
+                        );
+                      })
+                    ) : (
+                      <span className="fx-muted">No one else signs in to this console yet.</span>
+                    )}
+                  </div>
+                </Field>
+                <Field label="Groups">
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {groups.length ? (
+                      groups.map((g) => <Toggle key={g.name} checked={v.policy.groups.includes(g.name)} onChange={(on) => policy({ groups: on ? [...v.policy.groups, g.name] : v.policy.groups.filter((x) => x !== g.name) })} label={g.name} />)
+                    ) : (
+                      <span className="fx-muted">No groups in the directory yet (Accounts, Groups).</span>
+                    )}
+                  </div>
+                </Field>
+              </Grid>
+            </div>
+          )}
+          <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+            <Toggle checked={v.policy.console} onChange={(on) => policy({ console: on })} label="Chats in this console" />
+            <Toggle checked={v.policy.phones} onChange={(on) => policy({ phones: on })} label="Chats on phones and tablets (Fabrix on your network)" info="People with answers-only access there always get Fabrix’s own agent." />
+            <Toggle checked={v.computers} onChange={(on) => save({ computers: on })} label="Chats computers run on this server (FBRX Endpoint)" info="Computers that run their chat on this server. Hermes answers them as this server, with what the AI role’s account may do." />
+          </div>
+        </Card>
+      )}
     </>
   );
 }

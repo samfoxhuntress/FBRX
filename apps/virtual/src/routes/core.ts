@@ -281,7 +281,9 @@ export async function coreRoutes(app: FastifyInstance, ctx: VirtualContext) {
     if (!rule) throw forbidden(`This console does not call ${method}`);
     need(req, rule.role);
     const run: Runner = (m, p) => ctx.core.call(m, p ?? {}, actor(req));
-    const args = rule.params ? await rule.params(params ?? {}, run, user.role) : {};
+    let args = rule.params ? await rule.params(params ?? {}, run, user.role) : {};
+    // Hermes Agent answers this person's chats when the server has it and they may have it here (Hermes, on AI).
+    if (method === 'ai.chat' && ctx.hermes.allows(user.username, user.role, 'console')) args = { ...(args as object), hermes: true };
     // A chat started on the Fabrix page is that person's own: the console neither lists nor opens it.
     const chat = (args as { id?: unknown; conversationId?: unknown }).conversationId ?? (method.startsWith('ai.conversations.') ? (args as { id?: unknown }).id : undefined);
     if (typeof chat === 'string' && ctx.fabrixWeb.isPageChat(chat)) throw forbidden('That chat is someone’s own, on the Fabrix page');
