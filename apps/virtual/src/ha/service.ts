@@ -1498,6 +1498,9 @@ export class HaService {
     if (step === 'try') {
       const { port, address } = z.object({ port: z.string().regex(/^[A-Za-z0-9._-]{1,15}$/), address: z.string() }).parse(m);
       if (address !== mine) throw badRequest('That is not this server’s cable address');
+      // Only one of this server's own free ports: never a port in use, or one it is told to leave alone.
+      if (p.settings.cable === 'off' || p.settings.linkAddress) throw conflict(`${this.o.name} does not look for a cable`);
+      if (!(await ports.free()).some((x) => x.name === port)) throw badRequest(`${port} is not a free port on ${this.o.name}`);
       await ports.assign(port, mine);
       return { ok: true };
     }

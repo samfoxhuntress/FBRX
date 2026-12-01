@@ -138,6 +138,13 @@ describe('a cable straight between the two servers of a pair', () => {
     expect(wire.assigned.get('a:eth1')).toBeTruthy();
   }, 40_000);
 
+  it('puts its address only on a free port of its own when the partner asks', async () => {
+    // As the partner would ask: a port this server does not have free (its network port, say) is refused.
+    const ask = (port: string) => (B.s.ctx.ha as unknown as { cableStep: (m: object) => Promise<unknown> }).cableStep({ step: 'try', port, address: `${cableAddresses(B.s.ctx.ha.pairNet()!.pairId).standby}/30` });
+    await expect(ask('eth0')).rejects.toThrow(/not a free port/);
+    await expect(ask(cable(B).port!)).resolves.toEqual({ ok: true });
+  });
+
   it('takes its addresses off when turned off, and when the pair ends', async () => {
     expect((await B.call('PUT', '/v1/ha/settings', { cable: 'off' })).status).toBe(200);
     expect(cable(A).state).toBe('off');
