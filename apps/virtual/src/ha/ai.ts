@@ -6,8 +6,8 @@ import type { HaStream } from './service';
  * The AI in a pair (chunk 7 of the 2.7.0 work): the standby keeps the same local model as the active server, downloaded
  * and loaded, so after a takeover Fabrix answers at once instead of after a download of many gigabytes and a minute of
  * loading. Only the model in use goes (the others stay where they are). Its chats are copied with the console's own
- * data. The agents behind the chats (Hermes Agent, and whether it answers computers) go too, and the page says when
- * the standby does not have Hermes; each server's other AI settings stay its own.
+ * data. The agents behind the chats (Hermes Agent among them) go too, and the page says when the standby does not
+ * have Hermes (who may have it goes with the server's settings); each server's other AI settings stay its own.
  */
 
 /** The FBRX core on this server (its runtime calls). */
@@ -39,9 +39,8 @@ const AiOpSchema = z.object({
   name: z.string().max(200).nullable(),
   imported: z.boolean(),
   running: z.boolean(),
-  /** The agents behind the chats, and whether Hermes answers computers (from 2.7.0). */
+  /** The agents behind the chats (from 2.7.0). */
   agents: z.array(AgentConnectionSchema).min(1).max(3).optional(),
-  computers: z.boolean().optional(),
 });
 
 /** What the standby answers: how far it is from having the active server's model loaded. */
@@ -106,7 +105,7 @@ export class AiMirror implements HaStream {
       const st = await this.o.core.call<RuntimeView>('runtime.status', {}, ACTOR, 10_000);
       const model = st.modelId ? ((await this.o.core.call<Installed[]>('runtime.installed', {}, ACTOR, 10_000)).find((m) => m.id === st.modelId) ?? null) : null;
       const ai = await this.o.core.call<EffectiveSettings>('settings.get', {}, ACTOR, 10_000).then((e) => e.settings.ai, () => null);
-      const op = { kind: 'ai', model: st.modelId, name: model?.name ?? null, imported: model?.source === 'imported', running: st.state === 'running' || st.state === 'starting', ...(ai ? { agents: ai.agents, computers: ai.hermesForComputers } : {}) };
+      const op = { kind: 'ai', model: st.modelId, name: model?.name ?? null, imported: model?.source === 'imported', running: st.state === 'running' || st.state === 'starting', ...(ai ? { agents: ai.agents } : {}) };
       const reply = (await this.o.send(op, 30_000)) as (AiReply & { absent?: boolean }) | null;
       if (reply?.absent) {
         this.absent = true;
@@ -151,7 +150,7 @@ export class AiMirror implements HaStream {
     const c = this.o.core;
     const status = () => c.call<RuntimeView>('runtime.status', {}, ACTOR, 10_000);
     let st = await status();
-    const hermes = m.agents ? await this.agents(m.agents, m.computers ?? false) : null;
+    const hermes = m.agents ? await this.agents(m.agents) : null;
     const reply = (problem: string | null = null, downloading: number | null = null): AiReply => ({ using: st.modelId, state: st.state, downloading, problem, hermes });
     if (!m.model) return reply();
     const installed = await c.call<Installed[]>('runtime.installed', {}, ACTOR, 10_000);
@@ -179,12 +178,12 @@ export class AiMirror implements HaStream {
   }
 
   /** On the standby: the same agents behind the chats; what keeps Hermes from answering here, if anything. */
-  private async agents(agents: z.infer<typeof AgentConnectionSchema>[], computers: boolean): Promise<string | null> {
+  private async agents(agents: z.infer<typeof AgentConnectionSchema>[]): Promise<string | null> {
     const c = this.o.core;
     try {
       const ai = (await c.call<EffectiveSettings>('settings.get', {}, ACTOR, 10_000)).settings.ai;
-      if (JSON.stringify(ai.agents) !== JSON.stringify(agents) || ai.hermesForComputers !== computers) {
-        await c.call('settings.update', { patch: { ai: { agents, hermesForComputers: computers } } }, ACTOR, 10_000);
+      if (JSON.stringify(ai.agents) !== JSON.stringify(agents)) {
+        await c.call('settings.update', { patch: { ai: { agents } } }, ACTOR, 10_000);
         this.o.log('info', 'High availability: the agents behind the chats are now as on the other server');
       }
     } catch (e) {

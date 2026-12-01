@@ -607,7 +607,7 @@ function Hermes() {
   const v = h.data;
   if (h.error && !v) return <Callout tone="critical">{h.error}</Callout>;
   if (!v) return <Empty title="Loading…" />;
-  const save = (change: Partial<Pick<HermesServerView, 'on' | 'first' | 'profile' | 'model' | 'computers' | 'policy'>>, ok = 'Saved') => void run('save', () => api('PUT', '/v1/hermes', change), ok).then((r) => r && void h.reload());
+  const save = (change: Partial<Pick<HermesServerView, 'on' | 'first' | 'profile' | 'model' | 'policy'>>, ok = 'Saved') => void run('save', () => api('PUT', '/v1/hermes', change), ok).then((r) => r && void h.reload());
   const policy = (patch: Partial<HermesPolicy>) => save({ policy: { ...v.policy, ...patch } });
   const st = v.status;
   const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for the AI role'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
@@ -709,7 +709,19 @@ function Hermes() {
           <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
             <Toggle checked={v.policy.console} onChange={(on) => policy({ console: on })} label="Chats in this console" />
             <Toggle checked={v.policy.phones} onChange={(on) => policy({ phones: on })} label="Chats on phones and tablets (Fabrix on your network)" info="People with answers-only access there always get Fabrix’s own agent." />
-            <Toggle checked={v.computers} onChange={(on) => save({ computers: on })} label="Chats computers run on this server (FBRX Endpoint)" info="Computers that run their chat on this server. Hermes answers them as this server, with what the AI role’s account may do." />
+            <Toggle
+              checked={v.policy.computers}
+              onChange={(on) => policy({ computers: on })}
+              label="Chats on their computers (FBRX Endpoint, when chats run on this server)"
+              info="The person signed in on a computer in this server’s directory, when it runs its chats here. With Everyone, every computer that may chat here. Hermes answers them as this server, with what the AI role’s account may do."
+            />
+            {v.policy.computers && v.policy.who !== 'everyone' && (
+              <div className="fx-help" style={{ marginLeft: 52 }}>
+                {v.computersKnown
+                  ? `${v.computersKnown} computer${v.computersKnown === 1 ? '' : 's'} in the directory ${v.computersKnown === 1 ? 'is' : 'are'} known on FBRX Mesh. A computer shows up here after its next directory sync with FBRX OS 2.7.0.`
+                  : 'No computer in the directory is known on FBRX Mesh yet: each shows up after its next directory sync with FBRX OS 2.7.0, with FBRX Mesh on.'}
+              </div>
+            )}
           </div>
         </Card>
       )}

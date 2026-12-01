@@ -49,6 +49,9 @@ import {
   type AgentSetupPreview,
   VIEW_REQUEST_FILE,
   type ViewRequest,
+  DIRECTORY_USER_RE,
+  type ChatServerAgents,
+  type HermesComputers,
 } from '@fbrx/shared';
 import { AppRegistry, HANDOVER_FILE } from './apps/app-registry';
 import { ComputerLearning } from './ai/learning';
@@ -189,6 +192,8 @@ const LOCAL_API_AGENT_TOKEN = 'fbrx.localapi.agentToken';
 const MESH_KEY = 'fbrx.mesh.key';
 /** Mesh Assist's queue is paused (kept across restarts). */
 const ASSIST_PAUSED = 'fbrx.assist.paused';
+/** FBRX Server: the computers whose chats Hermes Agent may answer, and for whom (from the server's console). */
+const HERMES_COMPUTERS = 'fbrx.hermes.computers';
 
 /** The system user FBRX runs as (null when the system will not say). */
 function systemUser(): string | null {
@@ -547,6 +552,7 @@ export class Kernel {
               call: <T>(id: string, method: string, params: unknown, timeoutMs?: number) => this.mesh.call<T>(id, method, params, timeoutMs),
               link: (conversationId: string) => this.meta.get<{ server: string; chat: string | null }>(`serverchat.link.${conversationId}`),
               setLink: (conversationId: string, link: { server: string; chat: string | null }) => this.meta.set(`serverchat.link.${conversationId}`, link),
+              person: () => this.chatPerson(),
             },
           }),
     });
@@ -1063,6 +1069,14 @@ export class Kernel {
       os: dirOs,
       me: () => userInfo().username,
       computerName: () => this.deviceName(),
+      // So the server knows this computer on FBRX Mesh too (for whose chats its Hermes Agent answers).
+      meshId: () => {
+        try {
+          return this.settings.get().mesh.enabled ? this.mesh.identity().fingerprint : null;
+        } catch {
+          return null;
+        }
+      },
       readAccounts: (groups) => readAccountsHere(dirOs!, groups),
       run: (plan, local, workDir) => runHere(dirOs!, plan, local, workDir),
       tmpDir: this.paths.tmp,
@@ -1155,7 +1169,7 @@ export class Kernel {
               return errorMessage(err);
             }
           },
-          start: (p) => this.agent.start({ message: p.message, conversationId: p.conversationId ?? undefined, offline: p.offline, origin: 'remote', actor: p.actor }),
+          start: (p) => this.agent.start({ message: p.message, conversationId: p.conversationId ?? undefined, offline: p.offline, origin: 'remote', actor: p.actor, ...(p.hermes ? { hermes: true } : {}) }),
           exists: (id) => this.conversations.exists(id),
           setOffline: (id, offline) => void this.conversations.setOffline(id, offline),
           owner: (id) => this.meta.get<string>(`serverchat.owner.${id}`),
@@ -1165,6 +1179,11 @@ export class Kernel {
           resolveApproval: (id, decision, by) => this.approvals.resolve(id, decision, by),
           cancel: (runId) => void this.agent.cancel(runId),
           mayApprove: (peer) => this.mesh.may(peer, 'approve'),
+          hermesFor: (peer, person) => {
+            const c = this.meta.get<HermesComputers>(HERMES_COMPUTERS);
+            return !!c && (c.all || (!!person && (c.devices[peer.id] ?? []).includes(person)));
+          },
+          agents: () => this.settings.get().ai.agents.map((a) => a.kind),
           audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
         })
       : null;
@@ -2150,6 +2169,31 @@ export class Kernel {
   /** FBRX Server: whether a chat here is a paired computer's own (it runs its chats on this server's agent). */
   peerChat(conversationId: string): boolean {
     return !!this.serverChat && !!this.meta.get<string>(`serverchat.owner.${conversationId}`);
+  }
+
+  /** FBRX Server: what its console says about computers' chats and Hermes Agent (kept until it says otherwise). */
+  setHermesComputers(c: HermesComputers): { ok: true } {
+    const was = this.meta.get<HermesComputers>(HERMES_COMPUTERS);
+    if (JSON.stringify(was) === JSON.stringify(c)) return { ok: true };
+    this.meta.set(HERMES_COMPUTERS, c);
+    this.audit.append({ category: 'agent', action: 'hermes.computers', actor: 'console', outcome: 'success', details: { all: c.all, computers: Object.keys(c.devices).length, people: Object.values(c.devices).reduce((n, x) => n + x.length, 0) } });
+    return { ok: true };
+  }
+
+  /** The account chatting here, for an FBRX Server's people and groups: this computer's, when it is in a directory. */
+  chatPerson(): string | null {
+    if (!this.directory.status().joined) return null;
+    const me = userInfo().username.toLowerCase();
+    return DIRECTORY_USER_RE.test(me) ? me : null;
+  }
+
+  /** Who answers this computer's chats on that FBRX Server (for the person here), as the server says. */
+  async chatServerAgents(id: string): Promise<ChatServerAgents> {
+    if (!this.chatServers().some((x) => x.id === id)) throw new CoreError('NOT_FOUND', 'That FBRX Server is not paired with this computer');
+    const person = this.chatPerson();
+    const r = await this.mesh.call<{ name: string; unavailable: string | null; answers?: unknown; hermesThere?: unknown }>(id, 'server.chat.offer', person ? { person } : {}, 15_000);
+    const answers = Array.isArray(r.answers) ? r.answers.filter((a): a is 'hermes' | 'fbrx' => a === 'hermes' || a === 'fbrx') : null;
+    return { name: String(r.name ?? '').slice(0, 80), unavailable: r.unavailable ? String(r.unavailable).slice(0, 300) : null, answers: answers?.length ? answers : null, hermesThere: r.hermesThere === true };
   }
 
   /** The FBRX Servers paired over FBRX Mesh that this computer's chats can run on (the ones with the AI role). */

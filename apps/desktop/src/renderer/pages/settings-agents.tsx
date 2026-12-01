@@ -7,11 +7,38 @@ type Choice = 'fbrx' | 'hermes' | 'none';
 
 const label = (agentName: string, k: Choice) => (k === 'fbrx' ? `${agentName}'s own agent (the models in AI models)` : k === 'hermes' ? 'Hermes Agent (on this computer)' : 'None');
 
+/** Who answers on that FBRX Server: Hermes Agent there, and the server's own agent. */
+const serverWords = (answers: Array<'hermes' | 'fbrx'>, own: string) => {
+  const [first, next] = answers.map((a) => (a === 'hermes' ? 'Hermes Agent' : own));
+  return next ? `There, ${first} answers them, and ${next} when it cannot.` : `There, ${first} answers them.`;
+};
+
+/**
+ * When new chats run on an FBRX Server: the server's agents answer them, as the server says for the person here (its
+ * Hermes Agent only for the people its console lets have it). The agents below are for chats on this computer.
+ */
+function ServerAnswers({ server, agentName }: { server: string; agentName: string }) {
+  const servers = useCore('ai.servers', undefined, ['mesh.changed'], 30_000).data ?? [];
+  const who = useCore('ai.servers.agents', { id: server }, ['mesh.changed'], 60_000);
+  const name = servers.find((x) => x.id === server)?.name;
+  if (!name) return null;
+  const a = who.data;
+  const own = `${name}'s own agent`;
+  return (
+    <Callout tone="info" title={`New chats run on ${name}`}>
+      {who.error ? `${name} does not answer right now (${who.error}).` : !a ? `Asking ${name} who answers there…` : a.answers ? serverWords(a.answers, own) : `${name} decides who answers them.`}
+      {a?.unavailable && ` It cannot take a chat now: ${a.unavailable}`}
+      {a?.hermesThere && a.answers && !a.answers.includes('hermes') && ` Hermes Agent answers there only for the people ${name}'s administrators choose.`} The agents below answer the chats that run on
+      this computer (one you set to this computer, or one with files). Either way you chat with {agentName} here.
+    </Callout>
+  );
+}
+
 /**
  * Settings → Agent → Agents for the chat: who answers in the chat, primary, secondary and tertiary. The chat looks the
  * same whichever answers; when one cannot (not there, or it fails), the next carries on with the same message.
  */
-export function AgentsForTheChat({ agentName, agents, locked, ultra, newChatsOffline, onStartOnline, onChange }: { agentName: string; agents: AgentConnection[]; locked: boolean; ultra: boolean; newChatsOffline: boolean; onStartOnline: (() => void) | null; onChange: (next: AgentConnection[]) => Promise<void> }) {
+export function AgentsForTheChat({ agentName, agents, locked, ultra, newChatsOffline, onStartOnline, onChange, server = null }: { agentName: string; agents: AgentConnection[]; locked: boolean; ultra: boolean; newChatsOffline: boolean; onStartOnline: (() => void) | null; onChange: (next: AgentConnection[]) => Promise<void>; server?: string | null }) {
   const status = useCore('ai.hermes.status', undefined, [], 60_000);
   const [profile, setProfile] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
@@ -31,6 +58,7 @@ export function AgentsForTheChat({ agentName, agents, locked, ultra, newChatsOff
   return (
     <Card title="Agents for the chat" subtitle={`Who answers when you chat with ${agentName}. The chat looks the same whichever does; when the first cannot answer, the next carries on with the same message.`}>
       <div className="fx-form">
+        {server && <ServerAnswers server={server} agentName={agentName} />}
         {AGENT_SLOTS.map((slot, i) => (
           <Field key={slot} label={slot}>
             <Select

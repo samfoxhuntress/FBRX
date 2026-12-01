@@ -2,7 +2,7 @@ import { SETUP_USES } from '../ai/personas';
 import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast } from '@fbrx/shared';
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast, HermesComputersSchema } from '@fbrx/shared';
 import { CoreError } from '../errors';
 import type { Kernel } from '../kernel';
 import { validatePassphrase } from '../vault/vault';
@@ -116,6 +116,7 @@ const USER_ONLY = new Set<string>([
   'connectors.create',
   'connectors.update',
   'settings.update',
+  'ai.hermes.computers',
   'approvals.resolve',
   'updates.install',
   'release.skip',
@@ -298,6 +299,13 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.usage': () => k.aiUsage(),
     'ai.hermes.status': async () => ({ ...(await k.hermes.status()), allowed: atLeast(k.license.status().tier, 'ultra') }),
     'ai.servers': () => k.chatServers(),
+    // FBRX Endpoint: who answers this computer's chats on that FBRX Server (its agents, for the person here).
+    'ai.servers.agents': (p) => k.chatServerAgents(z.object({ id: z.string().min(1).max(64) }).parse(p).id),
+    // FBRX Server's console: the computers whose chats Hermes Agent may answer, and for which of their people.
+    'ai.hermes.computers': (p, ctx) => {
+      if (!k.server || !ctx.actor.startsWith('console:')) throw new CoreError('FORBIDDEN', 'Only FBRX Server’s console says whose chats Hermes Agent answers');
+      return k.setHermesComputers(HermesComputersSchema.parse(p));
+    },
     'ai.chat': (p, ctx) => {
       const q = z
         .object({

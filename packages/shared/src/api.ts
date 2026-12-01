@@ -8,6 +8,7 @@
 import type { ViewRequest } from './view';
 import type { LicenseStatus } from './license';
 import type { AppId, AppStatus } from './apps';
+import type { ChatServerAgents, HermesComputers } from './virtual';
 import type { AccountDevice, AccountStatus, InvitationPreview, LocalAccountStatus } from './accounts';
 import type { CloudAiUsage, PromoRedeemed } from './cloud-ai';
 import type { AttachmentInfo } from './attachments';
@@ -803,6 +804,10 @@ export interface CoreMethods extends ExtMethods {
   'ai.hermes.status': () => HermesAgentStatus;
   /** The FBRX Servers paired over FBRX Mesh that chats can run on. */
   'ai.servers': () => ChatServer[];
+  /** Who answers this computer's chats on that FBRX Server, as the server says. */
+  'ai.servers.agents': (p: { id: string }) => ChatServerAgents;
+  /** FBRX Server's console: the computers whose chats Hermes Agent may answer, and for whom. */
+  'ai.hermes.computers': (p: HermesComputers) => { ok: true };
   /** Attaches a file (its bytes in base64) for the next message; it is read and kept until sent or removed. */
   'ai.attachments.add': (p: { name: string; data: string; mime?: string }) => AttachmentInfo;
   /** Removes an attachment that was not sent. */

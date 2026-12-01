@@ -8,7 +8,7 @@ class FakeCore implements AiCore {
   state = 'no-model';
   downloads: Array<{ modelId: string; receivedBytes: number; totalBytes: number; state: 'downloading' | 'completed' }> = [];
   calls: string[] = [];
-  ai: { agents: Array<{ kind: string; profile?: string }>; hermesForComputers: boolean } = { agents: [{ kind: 'fbrx' }], hermesForComputers: false };
+  ai: { agents: Array<{ kind: string; profile?: string }> } = { agents: [{ kind: 'fbrx' }] };
   hermes: { found: boolean; error: string | null } = { found: false, error: null };
   async call<T>(method: string, params: { modelId?: string; patch?: { ai: FakeCore['ai'] } }): Promise<T> {
     this.calls.push(method);
@@ -71,7 +71,7 @@ describe('High availability: the AI on the standby', () => {
     expect(p.b.calls).not.toContain('settings.update');
     expect(p.active.view()).toMatchObject({ state: 'caught-up' });
     expect(p.active.view().problems).toBeUndefined();
-    p.a.ai = { agents: [{ kind: 'hermes', profile: 'server' }, { kind: 'fbrx' }], hermesForComputers: true };
+    p.a.ai = { agents: [{ kind: 'hermes', profile: 'server' }, { kind: 'fbrx' }] };
     await p.active.flush();
     expect(p.b.ai).toEqual(p.a.ai);
     expect(p.active.view().problems).toEqual([expect.stringMatching(/^Hermes Agent is not installed on the standby/)]);

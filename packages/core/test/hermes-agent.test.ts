@@ -226,10 +226,9 @@ describe('Hermes Agent behind the chat', () => {
       await waitFor(() => h.asked.some((a) => a.prompt === 'from the console'));
       await new Promise((r) => setTimeout(r, 300));
       expect(h.asked.map((a) => a.prompt)).toEqual(['allowed', 'from the console']);
-      // A computer's chat (FBRX Endpoint's on this server): only with Hermes for computers on.
+      // A computer's chat (FBRX Endpoint's on this server): only when the server's console lets that person have it.
       expect(await ask('a computer', { origin: 'remote', actor: 'mesh:desk' })).toBe('FBRX’s own answer.');
-      kernel.settings.update({ ai: { hermesForComputers: true } });
-      expect(await ask('a computer again', { origin: 'remote', actor: 'mesh:desk' })).toBe('Hermes answer.');
+      expect(await ask('a computer again', { origin: 'remote', actor: 'mesh:desk', hermes: true })).toBe('Hermes answer.');
       // No edition gate on the server: FBRX Server's console decides.
       expect(h.asked.at(-1)!.prompt).toBe('a computer again');
     } finally {

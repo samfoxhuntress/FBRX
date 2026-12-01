@@ -157,12 +157,6 @@ export const SettingsSchema = z.object({
      */
     agents: z.array(AgentConnectionSchema).min(1).max(3),
     /**
-     * On FBRX Server: Hermes Agent (when it is among the agents) may answer the chats computers run on this server too
-     * (FBRX Endpoint's chats on the server's agent). The console's and the phones' chats are allowed person by person
-     * by the server's console.
-     */
-    hermesForComputers: z.boolean().default(false),
-    /**
      * Where new chats run: an FBRX Server paired over FBRX Mesh (its Mesh id), with its agent, tools and memory, or
      * null for this computer. Each chat can be set where it starts.
      */
@@ -654,7 +648,6 @@ export const DEFAULT_SETTINGS: Settings = {
     defaultModel: '',
     fallbacks: [],
     agents: [{ kind: 'fbrx' }],
-    hermesForComputers: false,
     server: null,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     temperature: 0.2,

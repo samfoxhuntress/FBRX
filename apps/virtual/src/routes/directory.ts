@@ -127,9 +127,10 @@ export async function directoryRoutes(app: FastifyInstance, ctx: VirtualContext)
     }
   });
 
-  app.get('/v1/directory/policy', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Querystring: { mesh?: string } }>('/v1/directory/policy', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
-    return dir().policy(device(req));
+    // FBRX OS says its FBRX Mesh id too, so this server knows its chats on the server's agent.
+    return dir().policy(device(req), typeof req.query.mesh === 'string' ? req.query.mesh : null);
   });
 
   app.post('/v1/directory/report', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {

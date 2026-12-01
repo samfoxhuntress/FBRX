@@ -348,7 +348,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     log: app.log,
     tls: tls ? { fingerprint: tls.fingerprint, selfSigned: tls.selfSigned, notAfter: tls.notAfter } : null,
   };
-  ctx.hermes = new HermesAccess({ db, core: ctx.core, directory: ctx.directory });
+  ctx.hermes = new HermesAccess({ db, core: ctx.core, directory: ctx.directory, log: (msg) => app.log.debug(msg) });
   ctx.fabrixWeb = new FabrixWeb(ctx, { tls, build: (web) => buildFabrixWebServer(ctx, web, tls) });
 
   try {
@@ -731,6 +731,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   timer.unref();
   // Fabrix on your network listens on its own port, when it is on.
   await ctx.fabrixWeb.start();
+  // The core learns which computers' people may have Hermes Agent (and again after each change).
+  ctx.hermes.start();
 
   return {
     app,
@@ -745,6 +747,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       vmCopy?.stop();
       vmRole?.stop();
       aiCopy?.stop();
+      ctx.hermes.stop();
       ctx.alerts.stop();
       ctx.time?.stop();
       ctx.files?.stop();

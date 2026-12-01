@@ -28,6 +28,7 @@ const req = async (method: string, url: string, token: string, payload?: unknown
   return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
 };
 const core = (token: string, method: string, params?: unknown) => req('POST', '/v1/core/call', token, { method, params });
+const login = async (username: string, password: string) => (await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username, password } })).json().token as string;
 /** Asks in the console's chat and gives back the answer. */
 const ask = async (token: string, message: string) => {
   const sent = await core(token, 'ai.chat', { message });
@@ -73,7 +74,6 @@ beforeAll(async () => {
     FBRX_V_CORE_TOKEN_FILE: tokenFile,
   });
   s = await buildServer(config, { hypervisor: new SimulatedHypervisor({ dataDir: dir, isosDir: config.isosDir, seed: false }) });
-  const login = async (username: string, password: string) => (await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username, password } })).json().token as string;
   admin = await login('sam', 'correct horse battery');
   await req('POST', '/v1/users', admin, { username: 'olly', password: 'operator password', role: 'operator' });
   await req('POST', '/v1/users', admin, { username: 'vic', password: 'viewer password', role: 'viewer' });
@@ -124,16 +124,54 @@ describe('Hermes Agent on FBRX Server', () => {
     expect(s.ctx.hermes.allows('olly', 'operator', 'console')).toBe(false);
   });
 
-  it('answers computers’ chats when told to, and goes back to Fabrix’s own agent alone when turned off', async () => {
-    expect((await req('PUT', '/v1/hermes', admin, { computers: true })).status).toBe(200);
-    expect(kernel.settings.get().ai.hermesForComputers).toBe(true);
+  it('tells the core which people on which computers it answers, as the computers in the directory say who they are', async () => {
+    const told = () => kernel.meta.get<{ all: boolean; devices: Record<string, string[]> }>('fbrx.hermes.computers');
+    const mesh = { desk: 'a'.repeat(32), front: 'b'.repeat(32) };
+    // Two computers join the directory; Olly has an account on both, Robin (helpdesk) on the front desk only.
+    const join = async (name: string) => {
+      const code = (await req('POST', '/v1/directory/codes', admin, { uses: 1 })).body.value as string;
+      return (await s.app.inject({ method: 'POST', url: '/v1/directory/join', payload: { code, name, os: 'windows' } })).json() as { computerId: string; token: string };
+    };
+    const desk = await join('Desk');
+    const front = await join('Front desk');
+    // The console's accounts moved into the directory with no computers: Sam and Olly get one on every computer.
+    // (A new password signs them out here: Sam signs in again with it.)
+    for (const u of ['olly', 'sam']) expect((await req('PUT', `/v1/directory/users/${u}`, admin, { computers: 'all', password: 'First-password-123' })).body).toMatchObject({ user: { computers: 'all' } });
+    admin = await login('sam', 'First-password-123');
+    expect((await req('POST', '/v1/directory/users', admin, { username: 'robin', fullName: 'Robin Ash', password: 'Robin-first-12345', groups: ['helpdesk'], computers: [front.computerId] })).body).toMatchObject({ user: { username: 'robin' } });
+    const sync = (c: { token: string }, id?: string) => s.app.inject({ method: 'GET', url: `/v1/directory/policy${id ? `?mesh=${id}` : ''}`, headers: { authorization: `Bearer ${c.token}` } });
+    expect((await sync(desk, mesh.desk)).statusCode).toBe(200);
+    expect((await sync(front, 'not-a-mesh-id')).statusCode).toBe(200);
+    expect((await sync(front, mesh.front)).statusCode).toBe(200);
+    // Not on for computers yet: the core is told nobody.
+    expect((await req('PUT', '/v1/hermes', admin, { policy: { who: 'chosen', people: [], groups: ['helpdesk'], console: true, phones: false, computers: false } })).status).toBe(200);
+    expect(told()).toEqual({ all: false, devices: {} });
+    expect(((await req('GET', '/v1/hermes', admin)).body as HermesServerView).computersKnown).toBe(2);
+    // On for computers: the administrators everywhere, helpdesk where they have an account.
+    expect((await req('PUT', '/v1/hermes', admin, { policy: { who: 'chosen', people: [], groups: ['helpdesk'], console: true, phones: false, computers: true } })).status).toBe(200);
+    expect(told()).toEqual({ all: false, devices: { [mesh.desk]: ['olly', 'sam'], [mesh.front]: ['olly', 'robin', 'sam'] } });
+    // A change in the directory reaches the core by itself.
+    expect((await req('PUT', '/v1/directory/users/robin', admin, { groups: [] })).status).toBe(200);
+    await waitFor(() => !told()!.devices[mesh.front]!.includes('robin'));
+    // A computer that joined again with the same mesh id takes it over.
+    const again = await join('Front desk again');
+    expect((await sync(again, mesh.front)).statusCode).toBe(200);
+    expect(s.ctx.directory.meshComputers().filter((c) => c.meshId === mesh.front).map((c) => c.computerId)).toEqual([again.computerId]);
+    // Everyone: every computer that may chat here.
+    expect((await req('PUT', '/v1/hermes', admin, { policy: { who: 'everyone', people: [], groups: [], console: true, phones: false, computers: true } })).status).toBe(200);
+    expect(told()).toEqual({ all: true, devices: {} });
+    expect(kernel.audit.query({ category: 'agent' }).find((e) => e.action === 'hermes.computers')).toMatchObject({ details: { all: true } });
+  });
+
+  it('puts Hermes second or turns it off, and who it answers stays for next time', async () => {
     // Second in line: Fabrix's own agent answers first.
     const v = (await req('PUT', '/v1/hermes', admin, { first: false })).body as HermesServerView;
-    expect(v).toMatchObject({ on: true, first: false, profile: 'server', computers: true });
+    expect(v).toMatchObject({ on: true, first: false, profile: 'server' });
     expect(kernel.settings.get().ai.agents).toEqual([{ kind: 'fbrx' }, { kind: 'hermes', profile: 'server' }]);
     expect((await req('PUT', '/v1/hermes', admin, { on: false })).status).toBe(200);
     expect(kernel.settings.get().ai.agents).toEqual([{ kind: 'fbrx' }]);
     // Who it answers stays for next time, and goes to the standby with the server's settings.
     expect(s.ctx.hermes.policy().who).toBe('everyone');
+    expect((await req('PUT', '/v1/hermes', admin, { computers: true })).status).toBe(400);
   });
 });

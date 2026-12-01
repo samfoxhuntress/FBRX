@@ -23,6 +23,10 @@ and you chat on this computer as always. Your computer does not need an AI of it
 1. Open **Settings → Agent**.
 2. In **Where your chats run**, set **New chats run** to **On** your server.
 3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server.
+4. **Agents for the chat** now says who answers there: the server's own agent, or Hermes Agent on the server if its
+   administrators let you have it. The agents chosen below it are for chats on this computer.
+
+![Agents for the chat, saying who answers on the server](img/server-chat-agents.png)
 
 ![Where your chats run, with the server chosen](img/server-chat-settings.png)
 

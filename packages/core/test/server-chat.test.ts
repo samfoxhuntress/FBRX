@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PROVIDERS, type OpenConversation } from '@fbrx/shared';
 import { freePort, makeKernel, waitFor, USER } from './helpers';
 import type { Kernel } from '../src/kernel';
@@ -172,6 +172,49 @@ describe("FBRX Endpoint's chat on an FBRX Server", () => {
     expect((kl.agent as any).serverFor({ message: 'x', origin: 'user', actor: 'test' })).toBe(serverOnLaptop);
     expect((kl.agent as any).serverFor({ message: 'x', origin: 'user', actor: 'test', server: null })).toBeNull();
     kl.settings.update({ ai: { server: null } });
+  }, 30_000);
+
+  it('has Hermes Agent answer the people the server’s console allows, on their computers', async () => {
+    await ks.call('mesh.setPermissions', { id: laptopOnServer, permissions: { ask: true, approve: true } }, USER);
+    script = () => ({ text: 'The server’s own answer.' });
+    const asked: string[] = [];
+    const hermes = vi.spyOn(ks.hermes, 'run').mockImplementation((async (o: { prompt: string }) => {
+      asked.push(o.prompt);
+      return { ok: true, text: 'Hermes on the server.', sessionId: 'hs-1', model: 'hermes-4', exitCode: 0, error: null, tokens: { input: 0, output: 0 } };
+    }) as never);
+    const person = vi.spyOn(kl, 'chatPerson').mockReturnValue('robin');
+    ks.settings.update({ ai: { newChatsOffline: false, agents: [{ kind: 'hermes' }, { kind: 'fbrx' }] } });
+    const ask = async (message: string) => (await kl.agent.runToCompletion({ message, origin: 'user', actor: 'test', server: serverOnLaptop, offline: false })).answer;
+    try {
+      // Nobody told the server's core yet: its own agent answers, and the laptop's settings say so.
+      expect(await ask('before')).toBe('The server’s own answer.');
+      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toEqual({ name: expect.any(String), unavailable: null, answers: ['fbrx'], hermesThere: true });
+      // Only the server's console says who: not the API, not the computers.
+      await expect(ks.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'api', actor: 'localapi:full' })).rejects.toThrow(/can only be performed|Only FBRX Server/);
+      await expect(kl.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'user', actor: 'console:sam' })).rejects.toThrow(/Only FBRX Server/);
+      // Robin on this laptop.
+      await ks.call('ai.hermes.computers', { all: false, devices: { [laptopOnServer]: ['robin'] } }, { origin: 'user', actor: 'console:hermes' });
+      expect(await ask('robin asks')).toBe('Hermes on the server.');
+      expect(asked).toEqual(['robin asks']);
+      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toMatchObject({ answers: ['hermes', 'fbrx'] });
+      expect(ks.audit.query({ category: 'mesh' }).find((e) => e.action === 'server.chat.started')).toMatchObject({ details: expect.objectContaining({ person: 'robin' }) });
+      // Someone else on the same laptop, or a laptop that says nobody: the server's own agent.
+      person.mockReturnValue('kai');
+      expect(await ask('kai asks')).toBe('The server’s own answer.');
+      person.mockReturnValue(null);
+      expect(await ask('nobody asks')).toBe('The server’s own answer.');
+      // Everyone's computers.
+      await ks.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'user', actor: 'console:hermes' });
+      expect(await ask('anyone asks')).toBe('Hermes on the server.');
+      // An offline chat stays with the server's own agent.
+      expect((await kl.agent.runToCompletion({ message: 'offline asks', origin: 'user', actor: 'test', server: serverOnLaptop, offline: true })).answer).toBe('The server’s own answer.');
+      expect(asked).toEqual(['robin asks', 'anyone asks']);
+    } finally {
+      hermes.mockRestore();
+      person.mockRestore();
+      ks.settings.update({ ai: { agents: [{ kind: 'fbrx' }] } });
+      await ks.call('ai.hermes.computers', { all: false, devices: {} }, { origin: 'user', actor: 'console:hermes' });
+    }
   }, 30_000);
 
   it('is offered by an FBRX Server only', async () => {

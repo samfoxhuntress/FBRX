@@ -474,12 +474,17 @@ export const HermesPolicySchema = z.object({
   who: z.enum(['admins', 'chosen', 'everyone']),
   people: z.array(z.string().min(1).max(64)).max(500),
   groups: z.array(z.string().min(1).max(64)).max(200),
-  /** The chats it may answer: in the console, and on phones and tablets (Fabrix on your network). */
+  /**
+   * The chats it may answer: in the console, on phones and tablets (Fabrix on your network), and on their computers
+   * (FBRX Endpoint's chats on this server: the person signed in on a computer in this server's directory; with
+   * everyone, every computer that may chat here).
+   */
   console: z.boolean(),
   phones: z.boolean(),
+  computers: z.boolean().default(false),
 });
 export type HermesPolicy = z.infer<typeof HermesPolicySchema>;
-export const HERMES_POLICY_DEFAULT: HermesPolicy = { who: 'admins', people: [], groups: [], console: true, phones: false };
+export const HERMES_POLICY_DEFAULT: HermesPolicy = { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false };
 
 /** Hermes Agent on this server, for the console's AI page. */
 export interface HermesServerView {
@@ -490,11 +495,36 @@ export interface HermesServerView {
   first: boolean;
   profile: string;
   model: string;
-  /** It answers computers' chats too (FBRX Endpoint's chats on this server's agent). */
-  computers: boolean;
   policy: HermesPolicy;
+  /** Computers in this server's directory that said which they are on FBRX Mesh (their people's chats can have it). */
+  computersKnown: number;
   /** In the server's terminal: a shell as the AI role's account, to install Hermes in and set it up. */
   install: string;
   /** Whether it answers the chats of the person looking, in the console and on the Fabrix page. */
   mine: { console: boolean; phones: boolean };
+}
+
+/**
+ * What FBRX Server's console tells its core about computers' chats (FBRX Endpoint's chats on the server's agent):
+ * Hermes Agent answers every computer's (all), or on each computer (by its FBRX Mesh id) the chats of these people
+ * of the directory.
+ */
+export const HermesComputersSchema = z.object({
+  all: z.boolean(),
+  devices: z
+    .record(z.string().regex(/^[0-9a-f]{32}$/), z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,19}$/)).max(1000))
+    .refine((r) => Object.keys(r).length <= 1000, 'At most 1000 computers'),
+});
+export type HermesComputers = z.infer<typeof HermesComputersSchema>;
+
+/** FBRX Endpoint: who answers this computer's chats on an FBRX Server, in order. */
+export interface ChatServerAgents {
+  /** The server's agent's name. */
+  name: string;
+  /** Why it cannot take a chat now, or null. */
+  unavailable: string | null;
+  /** Hermes Agent there, and the server's own agent; null from a server that does not say (before 2.7.0). */
+  answers: Array<'hermes' | 'fbrx'> | null;
+  /** Hermes Agent is among the server's agents (for someone, if not for the person here). */
+  hermesThere: boolean;
 }

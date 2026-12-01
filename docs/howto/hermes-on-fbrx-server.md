@@ -35,7 +35,9 @@ The server's AI runs as its own account, `fbrx-core`, so Hermes goes there, not 
 2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.
 3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or
    **Everyone who may chat here**.
-4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats computers run on this server**.
+4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats on their computers**. On their
+   computers, it answers the people you chose when they are signed in on a computer in this server's directory that
+   runs its chats on this server (Settings → Agent → Where your chats run on that computer).
 
 ![Hermes Agent on, for chosen people and groups](img/hermes-on-server.png)
 

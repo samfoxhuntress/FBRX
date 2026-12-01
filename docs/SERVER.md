@@ -389,7 +389,11 @@ chat, get Fabrix's own agent:
   groups you tick), or **Everyone who may chat here**.
 * **Chats in this console** and **Chats on phones and tablets** (*Fabrix on your network*): where it answers them.
   People with answers-only access on the Fabrix page always get Fabrix's own agent.
-* **Chats computers run on this server**: FBRX Endpoint chats that run on this server's agent.
+* **Chats on their computers**: FBRX Endpoint chats that run on this server's agent. On a computer in this server's
+  directory, the person signed in counts: Hermes answers them when they are among the people above and have an
+  account on that computer. With **Everyone who may chat here**, it answers every computer that may chat here. Each
+  computer says which it is on FBRX Mesh as it syncs with the directory (FBRX OS 2.7.0, FBRX Mesh on), and the tab
+  says how many have. The computer's Settings → Agent shows whether Hermes answers there.
 
 **What it may do.** Hermes runs as the AI role's account, as Fabrix's own agent does: it can look around the server
 but not change it as root, and anything it does through FBRX that needs a yes still waits for an administrator. Only

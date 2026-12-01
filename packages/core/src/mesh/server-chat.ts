@@ -47,7 +47,7 @@ export interface ServerChatHostDeps {
   agentName: () => string;
   /** Why the agent here cannot take a chat now (no model, emergency stop), or null. */
   unavailable: () => string | null;
-  start: (p: { message: string; conversationId: string | null; offline: boolean; actor: string }) => {
+  start: (p: { message: string; conversationId: string | null; offline: boolean; actor: string; hermes: boolean }) => {
     runId: string;
     conversationId: string;
     done: Promise<{ status: 'completed' | 'failed' | 'cancelled'; error?: string }>;
@@ -63,13 +63,24 @@ export interface ServerChatHostDeps {
   cancel: (runId: string) => void;
   /** Whether the computer may answer this server's questions (its Approve permission). */
   mayApprove: (peer: MeshDevice) => boolean;
+  /**
+   * Whether Hermes Agent may answer this person's chats from that computer (what the server's console says, by its
+   * people and groups; the person is the computer's account, when the computer is in the server's directory).
+   */
+  hermesFor: (peer: MeshDevice, person: string | null) => boolean;
+  /** The agents behind this server's chats, in order. */
+  agents: () => Array<'hermes' | 'fbrx'>;
   audit: (action: string, actor: string, outcome: 'success' | 'failure' | 'denied' | 'info', details?: Record<string, unknown>) => void;
 }
+
+/** The computer's account chatting there, when the computer is in a directory (a directory account name). */
+const Person = z.string().regex(/^[a-z][a-z0-9_-]{0,19}$/).optional().catch(undefined);
 
 const StartParams = z.object({
   message: z.string().trim().min(1).max(SERVER_CHAT_MESSAGE_MAX),
   conversationId: z.string().max(64).optional(),
   offline: z.boolean().default(true),
+  person: Person,
 });
 
 interface Run {
@@ -97,8 +108,12 @@ export class ServerChatHost {
   async handle(peer: MeshDevice, method: string, p: any): Promise<unknown> {
     if (peer.kind !== 'desktop') throw new CoreError('FORBIDDEN', 'Only computers may run their chats on this server');
     switch (method) {
-      case 'server.chat.offer':
-        return { name: this.d.agentName(), unavailable: this.d.unavailable(), canApprove: this.d.mayApprove(peer) };
+      case 'server.chat.offer': {
+        // Who answers that computer's chats here (for its person): Hermes Agent only where the console lets it.
+        const hermes = this.d.hermesFor(peer, Person.parse(p?.person) ?? null);
+        const answers = this.d.agents().filter((a) => a === 'fbrx' || hermes);
+        return { name: this.d.agentName(), unavailable: this.d.unavailable(), canApprove: this.d.mayApprove(peer), answers: answers.length ? answers : ['fbrx'], hermesThere: this.d.agents().includes('hermes') };
+      }
       case 'server.chat.start':
         return this.start(peer, StartParams.parse(p ?? {}));
       case 'server.chat.read':
@@ -136,7 +151,7 @@ export class ServerChatHost {
     });
     let h: ReturnType<ServerChatHostDeps['start']>;
     try {
-      h = this.d.start({ message: p.message, conversationId: p.conversationId ?? null, offline: p.offline, actor: `mesh:${peer.name}` });
+      h = this.d.start({ message: p.message, conversationId: p.conversationId ?? null, offline: p.offline, actor: `mesh:${peer.name}`, hermes: this.d.hermesFor(peer, p.person ?? null) });
     } catch (err) {
       off();
       throw err;
@@ -146,7 +161,7 @@ export class ServerChatHost {
     for (const e of early) if (e.runId === r.id) this.push(r, e);
     this.runs.set(r.id, r);
     this.d.setOwner(h.conversationId, peer.id);
-    this.d.audit('server.chat.started', `mesh:${peer.name}`, 'info', { runId: r.id, conversationId: h.conversationId, followUp: !!p.conversationId });
+    this.d.audit('server.chat.started', `mesh:${peer.name}`, 'info', { runId: r.id, conversationId: h.conversationId, followUp: !!p.conversationId, ...(p.person ? { person: p.person } : {}) });
     void h.done.then(
       (x) => this.finish(r, x.status, x.error ?? null),
       (err: Error) => this.finish(r, 'failed', err.message),

@@ -54,6 +54,8 @@ export interface DirectoryClientDeps {
   /** The account FBRX runs as (the one applying changes). */
   me: () => string;
   computerName: () => string;
+  /** This computer's FBRX Mesh id, said to the server with each sync (null: FBRX Mesh is off). */
+  meshId?: () => string | null;
   /** The accounts on this computer, and the members of the directory's groups. */
   readAccounts: (groups: string[]) => Promise<LocalAccounts>;
   /** Runs the plan through the system's administrator prompt. */
@@ -189,7 +191,8 @@ export class DirectoryClient {
   }
 
   private async fetchPolicy(s: Stored): Promise<{ policy: DirectoryPolicy; dropped: string[] }> {
-    const raw = await this.d.servers.call<DirectoryPolicy>(s.serverId, 'GET', '/v1/directory/policy', this.token());
+    const mesh = this.d.meshId?.() ?? null;
+    const raw = await this.d.servers.call<DirectoryPolicy>(s.serverId, 'GET', `/v1/directory/policy${mesh && /^[0-9a-f]{32}$/.test(mesh) ? `?mesh=${mesh}` : ''}`, this.token());
     return checkPolicy(raw);
   }
 

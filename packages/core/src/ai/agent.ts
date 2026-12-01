@@ -217,6 +217,8 @@ export class AgentRuntime {
         call: <T>(deviceId: string, method: string, params: unknown, timeoutMs?: number) => Promise<T>;
         link: (conversationId: string) => { server: string; chat: string | null } | null;
         setLink: (conversationId: string, link: { server: string; chat: string | null }) => void;
+        /** Who is chatting here, for the server's people and groups (this computer's account, when it is in a directory). */
+        person?: () => string | null;
       };
       /** Mesh Assist: hands the task to another computer when this run runs out of steps or its AI fails. */
       assist?: {
@@ -805,7 +807,7 @@ export class AgentRuntime {
     const hermesOk =
       free &&
       (this.d.onServer
-        ? (p.origin === 'user' && p.hermes === true) || (p.origin === 'remote' && settings.ai.hermesForComputers === true)
+        ? (p.origin === 'user' || p.origin === 'remote') && p.hermes === true
         : p.origin === 'user' && atLeast(this.d.license.status().tier, 'ultra'));
     const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
     return chain.length ? chain : [{ kind: 'fbrx' }];
@@ -855,7 +857,8 @@ export class AgentRuntime {
       return { runId, conversationId, answer, steps, usage, status, ...(error ? { error } : {}) };
     };
     let remote: ServerChatStarted;
-    const begin = (message: string, chat: string | null) => s.call<ServerChatStarted>(server, 'server.chat.start', { message, conversationId: chat ?? undefined, offline: this.d.store.isOffline(conversationId) }, 30_000);
+    const person = s.person?.() ?? null;
+    const begin = (message: string, chat: string | null) => s.call<ServerChatStarted>(server, 'server.chat.start', { message, conversationId: chat ?? undefined, offline: this.d.store.isOffline(conversationId), ...(person ? { person } : {}) }, 30_000);
     try {
       const chat = s.link(conversationId)?.chat ?? null;
       remote = await begin(text, chat).catch((err: unknown) => {

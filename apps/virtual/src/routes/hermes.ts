@@ -21,7 +21,6 @@ export async function hermesRoutes(app: FastifyInstance, ctx: VirtualContext) {
         first: z.boolean().optional(),
         profile: z.string().regex(/^[A-Za-z0-9._-]{0,64}$/, 'A profile name is letters, digits, dots, dashes and underscores').optional(),
         model: z.string().max(200).optional(),
-        computers: z.boolean().optional(),
         policy: HermesPolicySchema.optional(),
       })
       .strict()

@@ -46,6 +46,8 @@ interface SavedComputer extends DirectoryComputer {
   tokenHash: string;
   /** The first-password versions this computer set, by account. */
   passwords: Record<string, number>;
+  /** Its FBRX Mesh id, as it says with each sync (to know its chats on this server's agent). */
+  meshId?: string;
 }
 
 interface SavedCode extends DirectoryJoinCode {
@@ -119,7 +121,14 @@ export interface DirectoryServiceOptions {
 }
 
 export class DirectoryService {
+  private readonly listeners: Array<() => void> = [];
+
   constructor(private readonly o: DirectoryServiceOptions) {}
+
+  /** Called after each change of the directory here (people, groups, computers). */
+  onChange(cb: () => void): void {
+    this.listeners.push(cb);
+  }
 
   private now() {
     return (this.o.now?.() ?? new Date()).toISOString();
@@ -142,6 +151,17 @@ export class DirectoryService {
 
   private save(s: Saved) {
     this.o.db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', KEY, JSON.stringify(s));
+    for (const cb of this.listeners) cb();
+  }
+
+  /**
+   * The computers that said their FBRX Mesh id, and the people with an account on each (enabled ones): whose chats
+   * from that computer are theirs. A computer speaks only for itself (it says its id with its own token).
+   */
+  meshComputers(): Array<{ meshId: string; computerId: string; people: DirectoryUser[] }> {
+    const s = this.load();
+    const people = this.people(s).filter((u) => u.enabled);
+    return s.computers.filter((c) => c.meshId).map((c) => ({ meshId: c.meshId!, computerId: c.id, people: people.filter((u) => directoryCovers(u, c.id)) }));
   }
 
   /** A change computers apply: the version goes up. */
@@ -536,9 +556,14 @@ export class DirectoryService {
   }
 
   /** What this computer should have; first passwords it has not set yet come along. */
-  policy(token: string | null): DirectoryPolicy {
+  policy(token: string | null, meshId?: string | null): DirectoryPolicy {
     const s = this.load();
     const c = this.computerFor(s, token);
+    if (meshId && /^[0-9a-f]{32}$/.test(meshId) && c.meshId !== meshId) {
+      // One computer per mesh id: one that said it before (joined again, say) lets go of it.
+      for (const other of s.computers) if (other.meshId === meshId) delete other.meshId;
+      c.meshId = meshId;
+    }
     this.save(s);
     const mine = s.users.filter((u) => directoryCovers(u, c.id));
     return {

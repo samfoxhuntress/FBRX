@@ -165,6 +165,10 @@ can run on the server: the server's Fabrix does the work, with its AI, its tools
 always. Under the message box, a new chat says where it runs (**On this computer** or **On** the server); an open chat
 on a server shows **On** its name. **Settings → Agent → Where your chats run** sets where new chats start.
 
+* With new chats on a server, *Agents for the chat* says who answers them there: the server's own agent, or Hermes
+  Agent on the server when its administrators let you have it (on a computer in the server's directory, the account
+  you are signed in with decides). The agents chosen below it answer the chats that run on this computer.
+
 * Its answer shows as it writes it, each tool it runs shows as a step, and under the answer the chat says the model and
   the server. A follow-up carries on in the same chat on the server, which remembers it.
 * The server decides what its Fabrix may do and asks before it changes anything. When the server lets this computer

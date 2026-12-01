@@ -41,7 +41,12 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Open **Settings → Agent**.\n2. In **Where your chats run**, set **New chats run** to **On** your server.\n3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server."
+        "text": "1. Open **Settings → Agent**.\n2. In **Where your chats run**, set **New chats run** to **On** your server.\n3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server.\n4. **Agents for the chat** now says who answers there: the server's own agent, or Hermes Agent on the server if its\n   administrators let you have it. The agents chosen below it are for chats on this computer."
+      },
+      {
+        "k": "img",
+        "src": "server-chat-agents.png",
+        "alt": "Agents for the chat, saying who answers on the server"
       },
       {
         "k": "img",
@@ -614,7 +619,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent**. Fabrix's own agent answers\n   whenever Hermes cannot.\n2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.\n3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or\n   **Everyone who may chat here**.\n4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats computers run on this server**."
+        "text": "1. In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent**. Fabrix's own agent answers\n   whenever Hermes cannot.\n2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.\n3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or\n   **Everyone who may chat here**.\n4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats on their computers**. On their\n   computers, it answers the people you chose when they are signed in on a computer in this server's directory that\n   runs its chats on this server (Settings → Agent → Where your chats run on that computer)."
       },
       {
         "k": "img",
