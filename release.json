@@ -1,20 +1,17 @@
 {
   "product": "FBRX OS",
   "stage": "Beta",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "codename": "Weft",
-  "released": "2026-11-29",
+  "released": "2026-12-01",
   "importance": "recommended",
-  "summary": "FBRX 2.6.1 Beta (Weft): your FBRX Server's Fabrix for everyone in your organization, in FBRX Endpoint's chat and on their phones; one account per person in the directory; Hermes Agent behind Fabrix's chat; and step-by-step how-tos in the Library and on the website.",
+  "summary": "FBRX 2.6.2 Beta (Weft): fixes for Hermes Agent on Windows and for FBRX Digger's Terminal.",
   "notes": [
-    "Chat on your FBRX Server (FBRX Endpoint, Pro and up): a chat can run on your organization's FBRX Server, its Fabrix doing the work with the server's AI, tools and memory, in the same chat here. The server's questions show in your chat when it lets your computer approve. Settings → Agent → Where your chats run.",
-    "Hermes Agent behind the chat (Ultra and up): Settings → Agent → Agents for the chat makes Hermes Agent the primary, secondary or tertiary agent. The chat looks the same; when one cannot answer, the next carries on, and offline chats stay with Fabrix's own agent.",
-    "FBRX how-tos: step-by-step guides with screenshots in the Library (each edition sees the ones it has) and on the website.",
-    "Fabrix on your phone: people in your FBRX Server's directory chat with Fabrix from a phone or tablet, with their one account (see FBRX Server below).",
-    "FBRX Server 1.5.1: one account per person, Fabrix on your network, and computers' chats on the server (see FBRX Server below)."
+    "Hermes Agent on Windows: FBRX finds its settings where its Windows installer puts them (%LOCALAPPDATA%\\hermes), so AI coordination connects it to FBRX OS's tools and Bring its setup over finds it. Its first starts after an install or an update, slow on Windows, are waited for (up to a minute) instead of failing with \"hermes --version ended with -1\".",
+    "FBRX Digger 1.4.1: the Terminal in its menu opens the Terminal (it showed the Network Center instead)."
   ],
-  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.1.zip",
-  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.1",
+  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.2.zip",
+  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.2",
   "server": {
     "version": "1.5.1",
     "released": "2026-11-29",
@@ -30,14 +27,14 @@
     "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.1"
   },
   "digger": {
-    "version": "1.4.0",
-    "released": "2026-11-29",
-    "summary": "FBRX Digger 1.4.0: Open in FBRX View on remote desktop and screen sharing connections.",
+    "version": "1.4.1",
+    "released": "2026-12-01",
+    "summary": "FBRX Digger 1.4.1: the Terminal in its menu opens the Terminal.",
     "notes": [
-      "A remote desktop or screen sharing connection offers Open in FBRX View when View is installed and the edition has it: View opens with the connection filled in (never a password), and you connect from there."
+      "The Terminal in Digger's menu opens the command line, FBRX/1 and the code lab; it showed the Network Center instead."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.0",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.0"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.1",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.1"
   },
   "view": {
     "version": "1.0.0",
