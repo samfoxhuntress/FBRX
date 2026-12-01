@@ -15,12 +15,37 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const answer = (body: string | Buffer, status = 200) => (async () => new Response(typeof body === 'string' ? body : new Uint8Array(body), { status })) as unknown as typeof fetch;
 
 describe('ISO quick downloads', () => {
-  it('offers Ubuntu 26.04 LTS Desktop and Server for the server’s processor', () => {
+  it('offers FBRX Server and Ubuntu 26.04 LTS Desktop and Server for the server’s processor', () => {
     expect(isoCatalog('x64').map((e) => [e.id, e.arch])).toEqual([
+      ['fbrx-server', 'amd64'],
       ['ubuntu-26.04-desktop', 'amd64'],
       ['ubuntu-26.04-server', 'amd64'],
     ]);
-    expect(isoCatalog('arm64').every((e) => e.arch === 'arm64' && e.sums.startsWith('https://cdimage.ubuntu.com/'))).toBe(true);
+    // FBRX Server's ISO is for PCs (amd64) only.
+    expect(isoCatalog('arm64').every((e) => e.arch === 'arm64' && 'sums' in e && e.sums.startsWith('https://cdimage.ubuntu.com/'))).toBe(true);
+  });
+
+  it('takes FBRX Server’s newest ISO from the release list, checked against the checksum beside it', async () => {
+    const fbrx = ISO_CATALOG.find((e) => e.id === 'fbrx-server')!;
+    const base = 'https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.1';
+    const list = (server: object) => JSON.stringify({ version: '2.6.2', server });
+    const asked: string[] = [];
+    const site = (files: Record<string, string>) =>
+      (async (u: string | URL) => {
+        asked.push(String(u));
+        const body = files[String(u)];
+        return new Response(body ?? 'not found', { status: body === undefined ? 404 : 200 });
+      }) as unknown as typeof fetch;
+    // Beside the server bundle the list names.
+    const files = { 'https://example.test/release.json': list({ version: '1.5.1', bundle: `${base}/fbrx-server-1.5.1.tar.gz` }), [`${base}/fbrx-server-1.5.1-amd64.iso.sha256`]: `${'a'.repeat(64)}  fbrx-server-1.5.1-amd64.iso\n` };
+    expect(await resolveIso(fbrx, site(files), 'https://example.test/release.json')).toEqual({ url: `${base}/fbrx-server-1.5.1-amd64.iso`, name: 'fbrx-server-1.5.1-amd64.iso', sha256: 'a'.repeat(64) });
+    // Or where the list says it is.
+    const named = { 'https://example.test/release.json': list({ version: '1.6.0', bundle: `${base}/fbrx-server-1.6.0.tar.gz`, iso: 'https://downloads.example.test/fbrx-server-1.6.0-amd64.iso' }), 'https://downloads.example.test/fbrx-server-1.6.0-amd64.iso.sha256': 'b'.repeat(64) };
+    expect((await resolveIso(fbrx, site(named), 'https://example.test/release.json')).url).toBe('https://downloads.example.test/fbrx-server-1.6.0-amd64.iso');
+    // Never one that cannot be checked, and a list that cannot be read says so.
+    await expect(resolveIso(fbrx, site({ 'https://example.test/release.json': files['https://example.test/release.json'] }), 'https://example.test/release.json')).rejects.toThrow(/no published checksum/);
+    await expect(resolveIso(fbrx, site({}), 'https://example.test/release.json')).rejects.toThrow(/Could not find the newest FBRX Server/);
+    expect(asked.every((u) => u.startsWith('https://'))).toBe(true);
   });
 
   it('takes the newest point release from the publisher’s SHA256SUMS, with its checksum', async () => {

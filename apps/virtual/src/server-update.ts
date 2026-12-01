@@ -22,6 +22,8 @@ export interface ServerRelease {
   bundle: string;
   /** Its SHA-256; without it, the checksum published next to the bundle (<bundle>.sha256). */
   sha256?: string;
+  /** The installer ISO (fbrx-server-<version>-amd64.iso); without it, the one beside the bundle. Checked by <iso>.sha256. */
+  iso?: string;
   page?: string;
 }
 

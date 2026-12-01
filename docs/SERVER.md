@@ -42,9 +42,10 @@ Roles can be added and turned off later, from the console's *Roles* page or `fbr
 
 ### A. From the FBRX Server ISO (wipes the server)
 
-1. Get the ISO: it comes with **FBRX Endpoint** for now (*Lab → FBRX Server*, with the bundle and these guides), the
-   **FBRX Server ISO** workflow in GitHub Actions builds it (artifact `fbrx-server-iso`), or build it yourself on Linux:
-   `scripts/server/bundle.sh --with-node && scripts/server/build-iso.sh` (needs `xorriso`).
+1. Get the newest ISO: from the newest FBRX release (`fbrx-server-<version>-amd64.iso`, with its `.sha256`: check it
+   with `sha256sum -c fbrx-server-<version>-amd64.iso.sha256`), or on an FBRX Server you already have, **ISOs → Quick
+   downloads → FBRX Server (newest)**, to install it in a virtual machine there. It also comes with **FBRX Endpoint**
+   (*Lab → FBRX Server*). An older ISO installs an older FBRX Server: always start from the newest.
 2. Boot the server from it: write it to a USB stick (`dd`, or any image writer; if the writer offers a choice, pick
    the raw/DD image mode), or attach it as virtual media through the server's management controller (its remote
    console), then boot once from it (the one-time boot menu, often F11 or F12). In Hyper-V, use a generation 2
@@ -67,8 +68,8 @@ finishes). Everything it did is in `/var/log/fbrx-server-install.log`.
 ### B. On a Debian 13 server you already have
 
 ```bash
-tar -xzf fbrx-server-1.0.0.tar.gz          # from the FBRX website, or FBRX Endpoint (Lab → FBRX Server)
-sudo bash fbrx-server-1.0.0/install.sh
+tar -xzf fbrx-server-1.5.1.tar.gz          # the newest, from the FBRX release, or FBRX Endpoint (Lab → FBRX Server)
+sudo bash fbrx-server-1.5.1/install.sh
 ```
 
 `install.sh` installs QEMU/KVM, libvirt, UEFI firmware (OVMF) and the software TPM (swtpm), Node.js 22 (kept in
@@ -172,8 +173,10 @@ still has their account for everything else. Every change and sign-in is in the 
 * **Changes.** Processors and memory change at the machine's next start (the page says so); the CD drive, the disk size
   and processor placement change right away.
 * **ISOs.** Upload installers, or have the server download them from a web address (faster). **Quick downloads** fetch
-  the major operating systems in one click (Ubuntu 26.04 LTS Desktop and Server, for the server's kind of processor):
-  the server takes the newest release and keeps the image only when it matches the checksum its publisher lists.
+  them in one click: **FBRX Server (newest)**, for a virtual machine that runs FBRX Server (a file server, a gate, or
+  the other server of a pair), and Ubuntu 26.04 LTS Desktop and Server, for the server's kind of processor. The server
+  takes the newest release (FBRX Server's from FBRX's release list, as `fbrx-server update check` does) and keeps the
+  image only when it matches the checksum published with it.
 * **Networks.** Each network is a card showing the way out: machines → the network or switch → where it leads, and
   which machines are plugged in. `default` is a private network with internet through the server: machines reach the
   internet, nothing on your network reaches them. To put machines **on your network** (next to your other devices,
@@ -893,17 +896,20 @@ updated in turn (with **hand back by itself** on, it gets the work back a little
 one fails, the update stops and the server that serves goes on serving. `update commit` on its own refuses to update
 the server that serves a pair (the other server would take over while it restarts): use the card, or switch over first.
 
-`fbrx-server status` says when an update is ready. A server installed before `update` existed (FBRX Server 0.1.0)
-updates by hand once, then with these commands from then on:
+`fbrx-server status` says when an update is ready. A server installed before `update` existed (FBRX Server 0.1.0,
+where `fbrx-server` has no `update`) updates by hand once, with the newest bundle, then with these commands from then
+on. A new server with nothing on it yet is quicker to install again from the newest ISO.
 
 ```bash
-curl -fsSLO https://github.com/samfoxhuntress/FBRX/releases/download/v1.9.8/fbrx-server-1.0.0.tar.gz
-curl -fsSLO https://github.com/samfoxhuntress/FBRX/releases/download/v1.9.8/fbrx-server-1.0.0.tar.gz.sha256
-sha256sum -c fbrx-server-1.0.0.tar.gz.sha256  # says OK, or stop here
-tar -xzf fbrx-server-1.0.0.tar.gz
-sudo bash fbrx-server-1.0.0/install.sh        # keeps the roles, port and settings this server has
+curl -fsSLO https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.1/fbrx-server-1.5.1.tar.gz
+curl -fsSLO https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.1/fbrx-server-1.5.1.tar.gz.sha256
+sha256sum -c fbrx-server-1.5.1.tar.gz.sha256  # says OK, or stop here
+tar -xzf fbrx-server-1.5.1.tar.gz
+sudo bash fbrx-server-1.5.1/install.sh        # keeps the roles, port and settings this server has
 sudo fbrx-server doctor
 ```
+
+(The newest version and its address are in the `server` entry of FBRX's `release.json`.)
 
 A server on 0.1.1 or later needs none of this: `sudo fbrx-server update check`, then `sudo fbrx-server update commit`.
 
