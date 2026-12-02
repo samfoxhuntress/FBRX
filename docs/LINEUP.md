@@ -20,7 +20,7 @@ product is built on. It comes in two forms, and as an app for the computers you 
 
 ## FBRX apps
 
-From 2.5.0 the pro tools move out of FBRX Endpoint into apps of their own, one new app per release. They are one
+From 2.5.0 the pro tools move out of FBRX Endpoint into apps of their own, one at a time. They are one
 family: one FBRX account and edition unlocks them, and Fabrix (which runs in FBRX Endpoint), your vault and your
 saved connections are shared between them.
 
@@ -29,9 +29,9 @@ saved connections are shared between them.
 | **FBRX Endpoint** | Every edition | Now |
 | **FBRX Digger**: every network tool | Ultra | 2.5.0 |
 | **FBRX View**: remote desktop (see [VIEW.md](VIEW.md)) | Ultra | 2.6.0 |
-| **FBRX Browser** | Every edition | 2.7.0 |
-| **FBRX Shield**, as a background service | Pro | 2.7.0 |
-| **FBRX Sandbox**: the virtual and coding labs | Ultra | 2.8.0 |
+| **FBRX Browser** | Every edition | 2.9.0 |
+| **FBRX Shield**, as a background service | Pro | 2.9.0 |
+| **FBRX Sandbox**: the virtual and coding labs | Ultra | 2.10.0 |
 
 **Settings → FBRX apps** in FBRX Endpoint lists them. For each it shows whether it is installed (and its version),
 with **Open**; **Get** when your edition includes it and it is not installed yet; and the edition it needs otherwise.
