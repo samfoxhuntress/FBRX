@@ -250,7 +250,8 @@ describe('FBRX Shield on a computer', () => {
       feed.close();
       await cleanup();
     }
-  });
+    // Two whole scans, a restore, the agent's scan and a file report: about 13 s on Windows, more on a busy runner.
+  }, 60_000);
 
   // It waits up to 15 seconds twice for the watcher, so its own time limit leaves room for both.
   it('checks new downloads as they arrive and raises an alert', async () => {
