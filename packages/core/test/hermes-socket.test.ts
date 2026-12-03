@@ -40,7 +40,9 @@ function runnerSocket(path: string, env: NodeJS.ProcessEnv): Promise<Server> {
   return new Promise((ok) => server.listen(path, () => ok(server)));
 }
 
-describe('Hermes Agent in an account of its own, through its socket', () => {
+// FBRX Server runs on Linux: the runner is started by systemd on a Unix socket and runs a POSIX command, so this runs
+// where that code runs (Windows has neither the socket nor the script's #! line).
+describe.skipIf(process.platform === 'win32')('Hermes Agent in an account of its own, through its socket', () => {
   it('tells its version, answers a question as it comes, and takes a long one on its standard input', async () => {
     const path = join(dir, 'ok.sock');
     const server = await runnerSocket(path, { FBRX_HERMES_BIN: fake });
