@@ -1,54 +1,32 @@
 import { useState } from 'react';
-import type { VirtualAuditEntry, VirtualRole, VirtualUser } from '@fbrx/shared';
+import type { VirtualAuditEntry } from '@fbrx/shared';
 import { Button, Card, Empty, Field, formatDate, Grid, Input, Page, Status, Table, Tabs, timeAgo, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
 import { usePoll, useRoute } from '../state';
 
-const ROLE_WORDS: Record<VirtualRole, string> = { admin: 'Administrator: everything, including the server, BIOS and users', operator: 'Operator: runs virtual machines (create, start, screens, snapshots, ISOs)', viewer: 'Viewer: looks only' };
-
+/**
+ * Audit & apps (Users & audit before 2.7.1): everything people did here, the apps that may look, and your own
+ * password. People and what each may do here are in Directory, everyone's one account: Who may use this console says
+ * so, with the way there.
+ */
 export function AccessPage() {
-  const [tab, setTab] = useState<'users' | 'audit' | 'me'>('users');
-  return (
-    <Page title="Users & audit" description="Who may use this console, and everything they did.">
-      <Tabs active={tab} onChange={setTab} tabs={[{ id: 'users', label: 'Users' }, { id: 'audit', label: 'Audit log' }, { id: 'me', label: 'My password' }]} />
-      {tab === 'users' && (
-        <>
-          <Users />
-          <Apps />
-        </>
-      )}
-      {tab === 'audit' && <Audit />}
-      {tab === 'me' && <MyPassword />}
-    </Page>
-  );
-}
-
-/** Who may use this console: everyone's one account is in Directory, with what each may do here. */
-function Users() {
   const [, go] = useRoute();
-  const users = usePoll<{ users: VirtualUser[] }>('/v1/users', 30000);
+  const [tab, setTab] = useState<'audit' | 'apps' | 'me'>('audit');
   return (
-    <Card
-      title="Who may use this console"
-      subtitle="Everyone has one account, in Directory: there you add people and choose what each may do here (administrator, operator, viewer or nothing)."
+    <Page
+      title="Audit & apps"
+      description="Everything people did on this server, the apps that may look at it, and your password. People and what each may do here are in Directory."
       actions={
-        <Button variant="primary" icon="users" onClick={() => go('directory')}>
-          Open Directory
+        <Button icon="users" onClick={() => go('directory')}>
+          People are in Directory
         </Button>
       }
-      flush
     >
-      <Table
-        rows={users.data?.users ?? []}
-        rowKey={(u) => u.id}
-        empty={<Empty title="Loading…" />}
-        columns={[
-          { key: 'u', header: 'Person', render: (u) => <div><div className="fx-cell-title">{u.name}</div><div className="fx-cell-sub mono">{u.username}</div></div> },
-          { key: 'r', header: 'This console', render: (u) => <span className="fx-badge">{ROLE_WORDS[u.role].split(':')[0]}</span> },
-          { key: 'l', header: 'Last signed in', render: (u) => (u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never') },
-        ]}
-      />
-    </Card>
+      <Tabs active={tab} onChange={setTab} tabs={[{ id: 'audit', label: 'Audit log' }, { id: 'apps', label: 'Apps with access' }, { id: 'me', label: 'My password' }]} />
+      {tab === 'audit' && <Audit />}
+      {tab === 'apps' && <Apps />}
+      {tab === 'me' && <MyPassword />}
+    </Page>
   );
 }
 
@@ -68,7 +46,8 @@ function Apps() {
   const { busy, run } = useAction();
   const { confirm, dialog } = useConfirm();
   const apps = usePoll<{ tokens: AppToken[] }>('/v1/auth/app-tokens', 30000);
-  if (!apps.data?.tokens.length) return null;
+  if (!apps.data) return <Empty title="Loading…" />;
+  if (!apps.data.tokens.length) return <Empty title="No app has access">Fabrix on a computer gets a look at this server when someone lets it (FBRX OS → FBRX Server → Let Fabrix look).</Empty>;
   return (
     <Card title="Apps with access" subtitle="They can look at this server, its gate and MiniDome, but never change anything." flush>
       <Table

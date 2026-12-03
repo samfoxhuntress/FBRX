@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { HA_EVENT_TONE, HA_EVENT_WORDS, HA_STATE_NAMES, HA_TAKEOVER_MAX_MS, VmCopyScheduleSchema, type VmCopySchedule, type HaCopyView, type HaEvent, type HaPath, type HaState, type HaStatus } from '@fbrx/shared';
 import { Badge, Button, Callout, Card, CopyText, Empty, Field, formatDate, Input, KeyValue, Modal, Page, Select, Status, Table, timeAgo, Toggle, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
@@ -10,11 +10,13 @@ import { useApp, usePoll } from '../state';
  * over and handing back, the settings, the third vote, and what happened. And this server as the third vote of
  * another pair.
  */
-export function HaPage() {
+/** Availability → High availability (its own page before 2.7.1): `tabs` is the page's tab bar. */
+export function HaPage({ tabs }: { tabs?: ReactNode }) {
   const st = usePoll<HaStatus>('/v1/ha', 2000);
   const s = st.data;
   return (
-    <Page title="High availability" description="Two FBRX Servers as one: the standby keeps a copy and takes over when the active one stops answering.">
+    <Page title={tabs ? 'Availability' : 'High availability'} description="Two FBRX Servers as one: the standby keeps a copy and takes over when the active one stops answering.">
+      {tabs}
       {!s ? (
         st.error ? <Callout tone="critical" title="High availability does not answer">{st.error}</Callout> : <Empty title="Loading…" />
       ) : (

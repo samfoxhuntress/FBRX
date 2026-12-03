@@ -67,20 +67,37 @@ const PERMS: Array<{ key: keyof MeshPermissions; label: string; help: string }> 
 ];
 
 type Tab = 'assist' | 'queue' | 'log' | 'computers' | 'network' | 'provider' | 'models' | 'hermes';
+const MESH_TABS: readonly Tab[] = ['assist', 'queue', 'log', 'computers', 'network'];
+const AI_TABS: readonly Tab[] = ['models', 'provider', 'hermes'];
 
 /**
- * Mesh & AI: the FBRX core on this server lends its AI to the other computers on FBRX Mesh and borrows theirs (Mesh
- * Assist), and an administrator decides how. Everything here is the server's own setting, changed only by its
+ * Mesh and AI, two pages (one page, Mesh & AI, before 2.7.1). Mesh: the FBRX core on this server lends its AI to the
+ * other computers on FBRX Mesh and borrows theirs (Mesh Assist), hands out work, and marks its own traffic. AI: the
+ * models it runs, its AI provider and Hermes Agent. Everything is the server's own setting, changed only by its
  * administrators; operators answer requests for help and hand out work.
  */
-export function MeshAiPage({ tab }: { tab?: string }) {
+export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string }) {
   const [, go] = useRoute();
   const state = usePoll<CoreState>('/v1/core', 15000);
   const app = useApp();
-  const active = (['assist', 'queue', 'log', 'computers', 'network', 'provider', 'models', 'hermes'].includes(tab ?? '') && (tab !== 'log' || app.can('admin')) && (tab !== 'hermes' || app.can('operator')) ? tab : 'assist') as Tab;
+  // A link from before the split (mesh/hermes, say) opens the tab where it is now.
+  const other = kind === 'mesh' ? AI_TABS : MESH_TABS;
+  useEffect(() => {
+    if (tab && other.includes(tab as Tab)) go(kind === 'mesh' ? 'ai' : 'mesh', tab);
+  }, [tab, kind]);
+  const mine = kind === 'mesh' ? MESH_TABS : AI_TABS;
+  const fallback: Tab = kind === 'mesh' ? 'assist' : 'models';
+  const active = (mine.includes(tab as Tab) && (tab !== 'log' || app.can('admin')) && (tab !== 'hermes' || app.can('operator')) ? tab : fallback) as Tab;
   const s = state.data;
   return (
-    <Page title="Mesh & AI" description="This server's AI, the computers it works with on FBRX Mesh, and Mesh Assist: lending AI to each other when one runs out of steps or credits, and handing out work.">
+    <Page
+      title={kind === 'mesh' ? 'Mesh' : 'AI'}
+      description={
+        kind === 'mesh'
+          ? 'The computers this server works with on FBRX Mesh, and Mesh Assist: lending AI to each other when one runs out of steps or credits, and handing out work.'
+          : 'The AI behind this server’s Fabrix: the models it runs here, an AI provider, and Hermes Agent.'
+      }
+    >
       {!s ? (
         <Empty title="Loading…" />
       ) : !s.installed ? (
@@ -98,17 +115,22 @@ export function MeshAiPage({ tab }: { tab?: string }) {
         <>
           <Tabs<Tab>
             active={active}
-            onChange={(t) => go('mesh', t)}
-            tabs={[
-              { id: 'assist', label: 'Mesh Assist' },
-              { id: 'queue', label: 'Work queue' },
-              ...(app.can('admin') ? [{ id: 'log' as const, label: 'Log' }] : []),
-              { id: 'computers', label: 'Computers on the mesh' },
-              { id: 'network', label: 'Prefer Mesh' },
-              { id: 'models', label: 'Models on this server' },
-              { id: 'provider', label: 'AI provider' },
-              ...(app.can('operator') ? [{ id: 'hermes' as const, label: 'Hermes Agent' }] : []),
-            ]}
+            onChange={(t) => go(kind, t)}
+            tabs={
+              kind === 'mesh'
+                ? [
+                    { id: 'assist', label: 'Mesh Assist' },
+                    { id: 'queue', label: 'Work queue' },
+                    ...(app.can('admin') ? [{ id: 'log' as const, label: 'Log' }] : []),
+                    { id: 'computers', label: 'Computers on the mesh' },
+                    { id: 'network', label: 'Prefer Mesh' },
+                  ]
+                : [
+                    { id: 'models', label: 'Models on this server' },
+                    { id: 'provider', label: 'AI provider' },
+                    ...(app.can('operator') ? [{ id: 'hermes' as const, label: 'Hermes Agent' }] : []),
+                  ]
+            }
           />
           {active === 'assist' && <Assist />}
           {active === 'queue' && <WorkQueue />}
@@ -1037,6 +1059,11 @@ function PreferMesh() {
         actions={<Toggle disabled={!admin} checked={n.preferMesh} onChange={(v) => set({ preferMesh: v })} label={n.preferMesh ? 'On' : 'Off'} />}
       >
         {!admin && <Callout tone="info">Only administrators change these.</Callout>}
+        {app.has('gate') && (
+          <p className="fx-secondary">
+            This marks the traffic of this server itself. Putting marked traffic first across your networks is the gate’s half: <a href="#/gate-traffic">Gate → Traffic &amp; Prefer Mesh</a>.
+          </p>
+        )}
         <Grid cols={2}>
           <fieldset className="vt-fieldset" disabled={!admin}>
             <Field label="Mesh networks, in order" help="This server reaches the others through these first; its usual network stays the fallback.">
