@@ -283,7 +283,7 @@ export const SettingsSchema = z.object({
   }),
   /**
    * Your own macros: a keyboard shortcut that types a command or text into whatever app you are in (FBRX puts it on the
-   * clipboard and pastes it; on a Mac you press ⌘V). Placeholders as in quick snippets. Added in Settings → Macros, or
+   * clipboard and pastes it; on a Mac you press ⌘V). Placeholders as in quick snippets. Added in Snippets → Macros, or
    * from a command anywhere in FBRX with "Add to macros".
    */
   keyMacros: z

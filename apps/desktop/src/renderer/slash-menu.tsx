@@ -8,7 +8,7 @@ import { navigate } from './app';
 
 /**
  * The "/" menu: type a slash in the chat, the Terminal, FBRX/1 or the clipboard editor and your quick snippets pop up.
- * "/snip" lists the snippet library (keep typing to search it). Quick snippets are edited in Settings → Snippets.
+ * "/snip" lists the snippet library (keep typing to search it). Quick snippets are edited in Snippets → Quick snippets.
  */
 
 export type SlashScope = 'chat' | 'terminal' | 'text';
@@ -113,7 +113,7 @@ export function useSlashMenu<T extends HTMLTextAreaElement | HTMLInputElement>(o
         hint: 'Add or edit your quick snippets',
         icon: 'settings',
         apply: async () => {
-          navigate('settings/snippets');
+          navigate('snippets/quick');
           return { text: '' };
         },
       },
@@ -123,7 +123,7 @@ export function useSlashMenu<T extends HTMLTextAreaElement | HTMLInputElement>(o
         hint: 'Keyboard shortcuts, like the clipboard history',
         icon: 'settings',
         apply: async () => {
-          navigate('settings/macros');
+          navigate('snippets/macros');
           return { text: '' };
         },
       },

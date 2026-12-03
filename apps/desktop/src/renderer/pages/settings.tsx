@@ -107,21 +107,37 @@ const LEARNER_SECTIONS = new Set<SectionId>(['general', 'appearance', 'presentin
 
 const sectionFromRoute = (): SectionId | null => (SECTIONS.some((x) => x.id === routeArg()) ? (routeArg() as SectionId) : null);
 
+/**
+ * Settings that live with what they set (2.7.1), each in one place: skills in AI Toolkit, quick snippets and macros on
+ * the Snippets page, FBRX's own updates beside the computer's, Messages' settings on Messages. An old link to one of
+ * them opens it there. Digger and View keep Updates here: they have no Updates page.
+ */
+const MOVED: Partial<Record<string, string>> = {
+  skills: 'toolkit/skills',
+  snippets: 'snippets/quick',
+  macros: 'snippets/macros',
+  messages: 'messages/settings',
+  ...(SIDE_APP ? {} : { updates: 'updates/fbrx' }),
+};
+
 export function SettingsPage({ onRerunSetup }: { onRerunSetup: () => void }) {
   const tier = useTier();
   const ultra = atLeast(tier, 'ultra');
   const funUnlocked = useCore('settings.get', undefined, ['settings.changed']).data?.settings.appearance.funUnlocked ?? false;
   const learner = useLearner();
   const vertical = useVertical();
-  const sections = SECTIONS.filter((x) => (SIDE_APP ? DIGGER_TABS.includes(x.id) : learner ? LEARNER_SECTIONS.has(x.id) : (ultra || !x.ultra) && !(tier === 'essentials' && x.notEssentials) && (!x.linux || bridge.platform === 'linux')));
+  const sections = SECTIONS.filter((x) => !MOVED[x.id] && (SIDE_APP ? DIGGER_TABS.includes(x.id) : learner ? LEARNER_SECTIONS.has(x.id) : (ultra || !x.ultra) && !(tier === 'essentials' && x.notEssentials) && (!x.linux || bridge.platform === 'linux')));
   const [picked, setTab] = useState<SectionId>(() => sectionFromRoute() ?? 'general');
   const tab = sections.some((x) => x.id === picked) ? picked : 'general';
   // A link to a section (such as "See it" on a trophy) while Settings is already open.
   useEffect(() => {
     const on = () => {
+      const moved = MOVED[routeArg() ?? ''];
+      if (moved) return navigate(moved);
       const t = sectionFromRoute();
       if (t) setTab(t);
     };
+    on();
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
@@ -163,7 +179,7 @@ export function SettingsPage({ onRerunSetup }: { onRerunSetup: () => void }) {
           {tab === 'spotlight' && <SpotlightSettings />}
           {tab === 'browser' && <BrowserSettings />}
           {tab === 'trophies' && <Trophies />}
-          {tab === 'updates' && <Updates />}
+          {tab === 'updates' && <FbrxUpdates />}
           {tab === 'account' && <AccountSettings />}
           {tab === 'edition' && <EditionSettings />}
           {tab === 'license' && <License />}
@@ -391,7 +407,7 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
   return (
     <Grid cols={2}>
       <div style={{ gridColumn: '1 / -1' }}>
-        <Card title="You" subtitle={`Dash and ${s.ai.agentName} greet you by this name.`}>
+        <Card title="You" subtitle={SIDE_APP ? `${s.ai.agentName} greets you by this name.` : `Dash and ${s.ai.agentName} greet you by this name.`}>
           <div className="fx-form">
             <ProfileFields name={prof.name} callMe={prof.callMe} onChange={setProfile} />
             <div>
@@ -415,7 +431,9 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
           <Field label={<>Theme <Locked show={L('general.theme')} /></>}>
             <Select value={s.general.theme} disabled={L('general.theme')} onChange={(e) => void patch({ general: { theme: e.target.value as Settings['general']['theme'] } })} options={[{ value: 'system', label: 'Match system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
           </Field>
+          {/* FBRX Endpoint's menu and Lab: Digger and View have menus of their own (2.7.1). */}
           {!learner &&
+            !SIDE_APP &&
             (tier === 'essentials' ? (
               <EssentialsMenu onAdvanced={() => patch({ general: { mode: 'advanced' } })} />
             ) : (
@@ -423,7 +441,7 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
                 <Select value={s.general.mode} disabled={L('general.mode')} onChange={(e) => void patch({ general: { mode: e.target.value as Settings['general']['mode'] } })} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} />
               </Field>
             ))}
-          {!learner && (
+          {!learner && !SIDE_APP && (
             <Toggle
               checked={labShown(s, tier === 'essentials' || s.general.mode === 'simple')}
               disabled={L('lab.show') || !s.lab.terminal}
@@ -443,7 +461,7 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
           {(ultra || enrolled) && <Toggle checked={s.general.telemetry} disabled={L('general.telemetry')} onChange={(v) => void patch({ general: { telemetry: v } })} label="Share health telemetry with my organization's control plane" />}
         </div>
       </Card>
-      {bridge.popOut && !learner && (
+      {bridge.popOut && !learner && !VIEW && (
         <Card title="Windows" subtitle="Open these in a window of their own, to keep them beside FBRX or any other app. Right-click a page in the sidebar to open any page in a new window.">
           <div className="fx-form">
             {ultra && <Toggle checked={s.windows.terminal} disabled={L('windows.terminal')} onChange={(v) => void patch({ windows: { terminal: v } })} label="The Terminal opens in its own window" />}
@@ -451,7 +469,7 @@ function General({ onRerunSetup }: { onRerunSetup: () => void }) {
           </div>
         </Card>
       )}
-      {!learner && (
+      {!learner && !SIDE_APP && (
         <Card title="First-time setup" subtitle={`What you use FBRX for, ${s.ai.agentName}'s persona and toolkits, the theme and the menu. ${s.ai.agentName}'s instructions are in Settings → Agent.`}>
           <div>
             <Button size="sm" onClick={onRerunSetup}>
@@ -754,7 +772,7 @@ function PresentingSettings() {
   );
 }
 
-function MessagesSettings() {
+export function MessagesSettings() {
   const { s, locked, patch } = useSettings();
   const fleet = useCore('fleet.status', undefined, ['fleet.changed']).data;
   const home = useVertical() === 'home';
@@ -1155,7 +1173,7 @@ function SpotlightSettings() {
     <Card title="Spotlight" subtitle="One search box for apps, files, settings, commands, calculations and quick answers, from anywhere">
       <div className="fx-form">
         <Toggle checked={s.spotlight.enabled} onChange={(v) => void patch({ spotlight: { enabled: v } })} label="Turn on Spotlight" />
-        <Field label="Keyboard shortcut (a macro)" help="Click it and press the new keys, for example Alt+Space or Ctrl+Shift+F. Inside FBRX, Ctrl+K also opens it. All shortcuts are in Settings → Macros.">
+        <Field label="Keyboard shortcut (a macro)" help="Click it and press the new keys, for example Alt+Space or Ctrl+Shift+F. Inside FBRX, Ctrl+K also opens it. All shortcuts are in Snippets → Macros.">
           <KeyRecorder value={s.spotlight.hotkey} disabled={!s.spotlight.enabled} onChange={(v) => void patch({ spotlight: { hotkey: v } })} />
         </Field>
         <Toggle checked={s.spotlight.fileSearch} onChange={(v) => void patch({ spotlight: { fileSearch: v } })} label="Search files (uses the Windows search index)" />
@@ -1248,7 +1266,8 @@ function BrowserSettings() {
   );
 }
 
-function Updates() {
+/** FBRX's own updates: on the Updates page's FBRX tab in FBRX Endpoint, in Settings in Digger and View. */
+export function FbrxUpdates() {
   const { data: u } = useCore('updates.status', undefined, ['updates.changed']);
   const { s, locked, patch } = useSettings();
   const ultra = useAtLeast('ultra');

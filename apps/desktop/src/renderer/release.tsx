@@ -8,7 +8,7 @@ import { DIGGER, SIDE_APP, VIEW } from './app';
 
 /**
  * New versions published in the FBRX repository: a pill in the top bar, a dialog with what's new, and the panel in
- * Settings → Updates. Updating is always the person's choice.
+ * Updates → FBRX (Settings → Updates in Digger and View). Updating is always the person's choice.
  */
 
 export function useRelease() {
@@ -106,7 +106,7 @@ const PHASE: Record<NonNullable<ReleaseCheck['installing']>['phase'], string> = 
   failed: 'The update could not be prepared',
 };
 
-/** Settings → Updates. */
+/** Updates → FBRX in FBRX Endpoint; Settings → Updates in Digger and View. */
 export function ReleasePanel({ checkRepo, locked, onToggle, autoInstall }: { checkRepo: boolean; locked: boolean; onToggle: (v: boolean) => void; autoInstall?: { on: boolean; locked: boolean; onChange: (v: boolean) => void } }) {
   const r = useRelease().data;
   const { run, busy } = useAction();

@@ -1222,7 +1222,7 @@ export class Kernel {
       settings: () => this.settings.get(),
       monitor: this.monitor,
       workspace: this.workspace,
-      notify: (title, body, level, ruleId) => this.notify({ title, body, level, source: ruleId === 'update_available' ? 'updates' : 'alerts', open: ruleId === 'update_available' ? 'settings/updates' : 'alerts' }),
+      notify: (title, body, level, ruleId) => this.notify({ title, body, level, source: ruleId === 'update_available' ? 'updates' : 'alerts', open: ruleId === 'update_available' ? (this.sideApp ? 'settings/updates' : 'updates/fbrx') : 'alerts' }),
       toMobile: (a) => this.mesh.pushAlert(a),
       // The FBRX Alert itself rides along, so FBRX Command keeps one problem from its alert to its all-clear.
       toOrganisation: (a, v) => {

@@ -125,7 +125,7 @@ export class ReleaseChecker {
         this.writeState({ notified: latest.version });
         await this.d.notify(
           this.d.flavor === 'digger' ? `${DIGGER_NAME} ${latest.version} is available` : this.d.flavor === 'view' ? `${VIEW_NAME} ${latest.version} is available` : `FBRX OS ${latest.stage} ${latest.version} is available`,
-          `${latest.summary || 'A new version is ready.'} Open Settings → Updates to install it when it suits you.`,
+          `${latest.summary || 'A new version is ready.'} Open Updates → FBRX to install it when it suits you.`,
           latest.version,
         );
       }
@@ -141,7 +141,7 @@ export class ReleaseChecker {
   private autoTimer: NodeJS.Timeout | null = null;
 
   /**
-   * "Install automatically" (Settings → Updates, or the organization's FBRX Command): installs a newer version from the
+   * "Install automatically" (Updates → FBRX, or the organization's FBRX Command): installs a newer version from the
    * repository by itself, once per version, waiting for a quiet moment so it never interrupts a lesson.
    */
   private maybeAutoInstall(): void {

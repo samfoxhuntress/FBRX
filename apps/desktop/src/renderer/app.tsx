@@ -489,6 +489,8 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     { id: 'agent', label: agentName, icon: 'sparkles', section: 'Command' },
     // Every edition: the actions the AI runs, and the ones it built, to look over and change.
     { id: 'toolkit', label: 'AI Toolkit', icon: 'braces', section: 'Command' },
+    // The models the AI runs on, beside the AI and its toolkit (in Connect before 2.7.1).
+    { id: 'runtime', label: 'AI models', icon: 'cpu', section: 'Command' },
     { id: 'alerts', label: 'Alerts', icon: 'bell', count: alertCounts?.unread, section: 'Command' },
     // Chat with your other devices and the organization's (or family's) computers, in every edition.
     ...(messagesOn ? [{ id: 'messages', label: 'Messages', icon: 'message' as IconName, count: unreadMessages || undefined, section: 'Command' }] : []),
@@ -517,7 +519,6 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     { id: 'library', label: 'Library', icon: 'book', section: 'Utilities' },
     { id: 'mesh', label: 'Mesh & phone', icon: 'phone', section: 'Connect', need: 'basic' },
     { id: 'vpn', label: 'FBRX VPN', icon: 'lock', section: 'Connect', need: 'ultra' },
-    { id: 'runtime', label: 'AI models', icon: 'cpu', section: 'Connect' },
     { id: 'ai-usage', label: 'AI usage', icon: 'gauge', section: 'Connect' },
     { id: 'aicoord', label: 'AI coordination', icon: 'zap', section: 'Connect', need: 'ultra' },
     { id: 'connections', label: 'Connections', icon: 'link', section: 'Connect', need: 'ultra' },
@@ -1141,11 +1142,11 @@ const STANDARD_WHAT: Partial<Record<Route, string>> = {
 };
 
 const SECTIONS: Array<{ id: string; section: string; label: string; hint: string; basicHint?: string; learnerHint?: string; icon: IconName }> = [
-  { id: 'glass', section: 'Command', label: 'Home', hint: 'Dash, agent, messages, alerts', learnerHint: 'Home, helper, messages', icon: 'compass' },
+  { id: 'glass', section: 'Command', label: 'Home', hint: 'Dash, agent, AI models, alerts', learnerHint: 'Home, helper, messages', icon: 'compass' },
   { id: 'studio', section: 'Workspace', label: 'Studio', hint: 'Calendar, tasks, notes, automations', learnerHint: 'Calendar, notes and to-dos', icon: 'layers' },
   { id: 'pitstop', section: 'PC care', label: 'Pit Stop', hint: 'Storage, security, repairs', icon: 'wrench' },
   { id: 'workbench', section: 'Utilities', label: 'Workbench', hint: 'Files, tools, clipboard', learnerHint: 'Tools and stories', icon: 'toolbox' },
-  { id: 'orbit', section: 'Connect', label: 'Orbit', hint: 'Phone, mesh, VPN, AI models', basicHint: 'AI models', icon: 'orbit' },
+  { id: 'orbit', section: 'Connect', label: 'Orbit', hint: 'Phone, mesh, VPN, AI usage', basicHint: 'Phone, mesh, AI usage', icon: 'orbit' },
   { id: 'stronghold', section: 'Protect', label: 'Stronghold', hint: 'Antivirus, approvals, keys, backups', icon: 'castle' },
   { id: 'lab', section: 'Advanced', label: 'Lab', hint: 'Terminal, virtual lab, FBRX Server', icon: 'flask' },
   { id: 'control', section: 'System', label: 'Control', hint: 'Organization, settings', basicHint: 'Settings, license', learnerHint: 'Settings', icon: 'settings' },

@@ -101,7 +101,7 @@ export class Messages {
     const fleet = this.d.fleet.status();
     let org: MessagesOverview['org'] = { on: false, name: fleet.tenantName ?? null, note: null };
     if (fleet.state === 'unenrolled') org.note = null;
-    else if (!s.organization) org.note = fleet.lockedSettings.includes('messages.organization') ? 'Your organization keeps messages on this computer to your own devices.' : 'Messages with your organization are turned off (Settings → Messages).';
+    else if (!s.organization) org.note = fleet.lockedSettings.includes('messages.organization') ? 'Your organization keeps messages on this computer to your own devices.' : 'Messages with your organization are turned off (Messages → Settings).';
     else {
       await this.refreshOrg().catch(() => undefined);
       const st = this.org;

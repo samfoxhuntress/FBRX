@@ -81,7 +81,7 @@ export function ClipboardPage() {
   const { run } = useAction();
   const toast = useToast();
 
-  // clipboard/<transform id> opens that transform (from Settings → Snippets).
+  // clipboard/<transform id> opens that transform (from Snippets → Quick snippets).
   useEffect(() => {
     const id = routeArg();
     const m = id ? macros.find((x) => x.id === id) : undefined;
@@ -148,7 +148,7 @@ export function ClipboardPage() {
             </div>
           ))}
           {!macros.length && <span className="fx-muted">No transforms yet. Add steps below and save them.</span>}
-          <Button size="sm" variant="ghost" icon="settings" onClick={() => navigate('settings/snippets')}>
+          <Button size="sm" variant="ghost" icon="settings" onClick={() => navigate('snippets/quick')}>
             Manage
           </Button>
         </div>
