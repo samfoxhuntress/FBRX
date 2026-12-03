@@ -4,8 +4,11 @@ import net from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
-import { deviceProfile, newId, type ConsoleConnectInput, type ConsoleConnectResult, type ConsoleLogin, type ConsoleSession } from '@fbrx/shared';
+import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
+import { deviceProfile, newId, type ConsoleBookmark, type ConsoleConnectInput, type ConsoleConnectResult, type ConsoleLogin, type ConnectionProtocol, type ConsoleProtocol, type ConsoleSession } from '@fbrx/shared';
+
+/** Each kind of saved connection's usual port. */
+const DEFAULT_PORTS: Record<ConnectionProtocol, number> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900 };
 import { CoreError } from '../errors';
 import type { EventBus } from '../events';
 import type { MetaStore } from '../storage/meta';
@@ -13,6 +16,8 @@ import type { Vault } from '../vault/vault';
 
 const KNOWN_HOSTS = 'console.knownHosts';
 const LOGINS = 'console.logins';
+const BOOKMARKS = 'console.bookmarks';
+const MAX_BOOKMARKS = 300;
 const TRANSCRIPT_MAX = 120_000;
 const MAX_SESSIONS = 12;
 
@@ -61,6 +66,8 @@ interface Live {
   transcript: string;
   /** Total characters received; the agent tool uses it to read only what a command printed. */
   received: number;
+  /** SSH: file transfer on the same connection (FBRX View's Files), opened the first time it is asked for. */
+  sftp?: () => Promise<SFTPWrapper>;
 }
 
 // ------------------------------------------------------------------------------------------- Telnet
@@ -198,6 +205,16 @@ export class DeviceConsoles {
     return { received: l.received, text: back > 0 ? l.transcript.slice(-Math.min(back, l.transcript.length)) : '' };
   }
 
+  /** SFTP on an open SSH console's connection (its login and checked host key), for FBRX View's Files. */
+  async sftp(id: string): Promise<SFTPWrapper> {
+    const l = this.get(id);
+    if (l.info.protocol !== 'ssh' || !l.sftp) throw new CoreError('CONFLICT', 'Files work over SSH');
+    if (l.info.state !== 'open') throw new CoreError('CONFLICT', 'The session is not connected');
+    return l.sftp().catch((e: Error) => {
+      throw new CoreError('UNAVAILABLE', `${l.info.host} does not offer file transfer (SFTP) to this login: ${e.message}`);
+    });
+  }
+
   write(id: string, data: string): void {
     const l = this.get(id);
     if (l.info.state !== 'open') throw new CoreError('CONFLICT', 'The session is not connected');
@@ -233,6 +250,72 @@ export class DeviceConsoles {
     this.d.vault.set({ name: this.secretName(l.protocol, l.host, l.port, l.username), value: password, kind: 'password', description: `Device console login for ${l.username}@${l.host}` }, { internal: true });
     const rest = this.logins().filter((x) => !(x.host === l.host && x.port === l.port && x.username === l.username && x.protocol === l.protocol));
     this.d.meta.set(LOGINS, [l, ...rest].slice(0, 200));
+  }
+
+  // ------------------------------------------------------------------------------- saved connections
+
+  /**
+   * FBRX View: the password saved for a remote desktop (RDP, VNC) login, for the window that logs in with it. VNC often
+   * has a password and no user name: its login is kept under an empty user name.
+   */
+  remotePassword(protocol: 'rdp' | 'vnc', host: string, port: number, username: string): string | null {
+    if (!this.d.vault.isUnlocked) return null;
+    if (!this.logins().some((l) => l.protocol === protocol && l.host === host && l.port === port && l.username === username)) return null;
+    return this.d.vault.get(this.secretName(protocol, host, port, username), { allowInternal: true }) ?? null;
+  }
+
+  /** FBRX View: remembers a remote desktop login that worked. */
+  rememberRemoteLogin(protocol: 'rdp' | 'vnc', host: string, port: number, username: string, password: string): void {
+    if (!this.d.vault.isUnlocked) throw new CoreError('UNAVAILABLE', 'Unlock the vault to save the password');
+    this.saveLogin({ host, port, protocol, username, savedAt: new Date().toISOString() }, password);
+    this.d.audit('login.saved', 'info', { protocol, host, port, username });
+  }
+
+  bookmarks(): ConsoleBookmark[] {
+    const saved = this.logins();
+    return (this.d.meta.get<Array<Omit<ConsoleBookmark, 'passwordSaved'>>>(BOOKMARKS) ?? [])
+      .map((b) => ({ ...b, passwordSaved: (!!b.username || b.protocol === 'vnc') && saved.some((l) => l.host === b.host && l.port === b.port && l.protocol === b.protocol && l.username === (b.username ?? '')) }))
+      .sort((a, b) => (b.lastConnectedAt ?? b.createdAt).localeCompare(a.lastConnectedAt ?? a.createdAt));
+  }
+
+  saveBookmark(input: { id?: string; label?: string; host: string; port?: number; protocol: ConnectionProtocol; username?: string | null; profileId?: string | null; vendor?: string | null; notes?: string; connected?: boolean }): ConsoleBookmark {
+    const host = input.host.trim();
+    if (!/^[A-Za-z0-9.:_-]{1,253}$/.test(host)) throw new CoreError('INVALID_ARGUMENT', 'Enter an IP address or host name');
+    const port = input.port ?? DEFAULT_PORTS[input.protocol];
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CoreError('INVALID_ARGUMENT', 'Port must be 1-65535');
+    const username = input.username?.trim() || null;
+    // A remote desktop user may be DOMAIN\name or name@domain.
+    if (username && !(input.protocol === 'rdp' ? /^[^\s:]{1,128}$/ : /^[^\s:@]{1,64}$/).test(username)) throw new CoreError('INVALID_ARGUMENT', 'Invalid user name');
+    const all = this.d.meta.get<Array<Omit<ConsoleBookmark, 'passwordSaved'>>>(BOOKMARKS) ?? [];
+    // The same device and user is one entry, whether it is changed by id or found again by a connection.
+    const same = (b: Omit<ConsoleBookmark, 'passwordSaved'>) => b.host === host && b.port === port && b.protocol === input.protocol && b.username === username;
+    const prev = (input.id ? all.find((b) => b.id === input.id) : undefined) ?? all.find(same);
+    if (input.id && !prev) throw new CoreError('NOT_FOUND', 'That saved connection is gone');
+    const now = new Date().toISOString();
+    const next: Omit<ConsoleBookmark, 'passwordSaved'> = {
+      id: prev?.id ?? newId('cbm'),
+      label: (input.label?.trim() || prev?.label || `${username ? `${username}@` : ''}${host}`).slice(0, 120),
+      host,
+      port,
+      protocol: input.protocol,
+      username,
+      profileId: input.profileId !== undefined ? (deviceProfile(input.profileId)?.id ?? null) : (prev?.profileId ?? null),
+      vendor: input.vendor !== undefined ? (input.vendor?.slice(0, 120) ?? null) : (prev?.vendor ?? null),
+      notes: (input.notes ?? prev?.notes ?? '').slice(0, 2000),
+      createdAt: prev?.createdAt ?? now,
+      lastConnectedAt: input.connected ? now : (prev?.lastConnectedAt ?? null),
+    };
+    this.d.meta.set(BOOKMARKS, [next, ...all.filter((b) => b.id !== next.id && !same(b))].slice(0, MAX_BOOKMARKS));
+    return this.bookmarks().find((b) => b.id === next.id)!;
+  }
+
+  removeBookmark(id: string, forgetPassword = false): void {
+    const all = this.d.meta.get<Array<Omit<ConsoleBookmark, 'passwordSaved'>>>(BOOKMARKS) ?? [];
+    const b = all.find((x) => x.id === id);
+    if (!b) return;
+    if (forgetPassword && b.username) this.forgetLogin(b.host, b.port, b.username);
+    this.d.meta.set(BOOKMARKS, all.filter((x) => x.id !== id));
+    this.d.audit('bookmark.removed', 'info', { host: b.host, port: b.port, forgetPassword });
   }
 
   forgetLogin(host: string, port: number, username: string): void {
@@ -298,6 +381,9 @@ export class DeviceConsoles {
       this.d.audit('connect', 'success', { host, port, protocol: input.protocol, username, fingerprint: info.fingerprint });
       if (input.remember && username && password && this.d.vault.isUnlocked) {
         this.saveLogin({ host, port, protocol: input.protocol, username, savedAt: new Date().toISOString() }, password);
+      }
+      if (input.save !== false) {
+        this.saveBookmark({ host, port, protocol: input.protocol, username, profileId: profile?.id ?? null, vendor: info.vendor, label: input.label, connected: true });
       }
     }
     return result;
@@ -384,9 +470,21 @@ export class DeviceConsoles {
             return finish(() => reject(new CoreError('UNAVAILABLE', `The device refused a terminal: ${err.message}`)));
           }
           const dec = new StringDecoder('utf8');
+          let files: Promise<SFTPWrapper> | null = null;
           const l = this.open(info, {
             write: (data) => stream.write(data),
             resize: (c, r) => stream.setWindow(r, c, 0, 0),
+            sftp: () =>
+              (files ??= new Promise<SFTPWrapper>((ok, no) =>
+                conn.sftp((e, s) => {
+                  if (e) {
+                    files = null;
+                    return no(e);
+                  }
+                  s.on('close', () => (files = null));
+                  ok(s);
+                }),
+              )),
             close: () => {
               stream.end();
               conn.end();

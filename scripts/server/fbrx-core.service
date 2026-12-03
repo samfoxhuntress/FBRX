@@ -11,6 +11,8 @@ User=fbrx-core
 Group=fbrx-core
 Environment=HOME=/var/lib/fbrx-core
 Environment=FBRX_SERVER=1
+# Hermes Agent runs in an account of its own (fbrx-hermes.socket): the core asks it through this socket.
+Environment=FBRX_HERMES_SOCKET=/run/fbrx-hermes/hermes.sock
 EnvironmentFile=-/etc/fbrx-core/fbrx-core.env
 ExecStart=/opt/fbrx-server/node/bin/node /opt/fbrx-server/fbrx-core/core.mjs run --server --data-dir /var/lib/fbrx-core --console-token-file /var/lib/fbrx-core/console.token
 WorkingDirectory=/opt/fbrx-server/fbrx-core

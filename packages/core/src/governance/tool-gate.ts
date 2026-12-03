@@ -1,14 +1,15 @@
-import { newId, type GuardianFinding, type ToolInvokeResult } from '@fbrx/shared';
+import { DIGGER_ONLY_TOOLS, cleanToolText, newId, type GuardianFinding, type ToolInvokeResult } from '@fbrx/shared';
 import { CoreError, errorMessage } from '../errors';
 import type { AuditLog } from '../audit/audit-log';
 import type { Logger } from '../logger';
 import type { LicenseService } from '../license/license-service';
 import type { ToolRegistry } from '../tools/registry';
-import type { InvocationContext, ToolResources, ToolSpec } from '../tools/types';
+import { sendsTraffic, type InvocationContext, type ToolResources, type ToolSpec } from '../tools/types';
 import { validateInput } from '../tools/json-schema';
 import { truncate } from '../util/misc';
 import type { ApprovalQueue } from './approvals';
 import type { Guardian } from './guardian';
+import { RunReads, outboundFindings } from './outbound';
 import type { PolicyEngine } from './policy-engine';
 import type { RateLimiter } from './rate-limiter';
 import type { Redactor } from './redactor';
@@ -32,6 +33,9 @@ const MAX_OUTPUT = 24_000;
  * redact → audit.
  */
 export class ToolGate {
+  /** What each recent agent run read on this computer, so sending it onto the internet asks first. */
+  private readonly reads = new RunReads();
+
   constructor(
     private readonly d: {
       registry: ToolRegistry;
@@ -64,7 +68,11 @@ export class ToolGate {
       return { ok: false, status: 'denied', output: `Denied: ${reason}`, error: reason, durationMs: Date.now() - started, findings, callId };
     };
 
-    if (!tool) return deny(`Unknown tool "${name}"`);
+    if (!tool) {
+      // FBRX Endpoint asked for one of FBRX Digger's tools (2.5.0): say where it is, so Fabrix can say it too.
+      if (DIGGER_ONLY_TOOLS.includes(name)) return deny(`${name} is in FBRX Digger, the app with the advanced network tools (it comes with Endpoint Ultra). Tell the person to open FBRX Digger from Network Center → Digger, and use the everyday network tools here meanwhile (net.diagnose, net.ping, net.port_check, net.traceroute, net.scan_lan).`);
+      return deny(`Unknown tool "${name}"`);
+    }
     const blocked = ctx.origin === 'agent' ? this.d.agentToolsBlocked?.() : null;
     if (blocked) return deny(blocked);
     if (tool.feature && !this.d.license.has(tool.feature)) return deny(`Tool requires the "${tool.feature}" license feature`);
@@ -89,6 +97,8 @@ export class ToolGate {
 
     const decision = await this.d.policy.evaluate(tool, resources);
     const findings = this.d.guardian.reviewCall(tool, input, resources);
+    // Onto the network: data sent out, and what this run read here, ask first (the red-team review, 2.7.1).
+    if (sendsTraffic(tool) || (resources.urls?.length ?? 0) > 0) findings.push(...outboundFindings(input, resources, this.reads, ctx.runId ?? null));
     if (this.d.policy.policy.ai.guardianModelReview && tool.risk !== 'read' && this.d.license.has('guardian.model')) {
       findings.push(...(await this.d.guardian.modelReview(tool, input)));
     }
@@ -100,7 +110,14 @@ export class ToolGate {
     const needsApproval = decision.action === 'ask' || findings.some((f) => f.severity === 'warning');
     // A person invoking a tool directly from the UI is the approval.
     if (needsApproval && ctx.origin !== 'user') {
-      const reason = decision.action === 'ask' ? decision.reason : `Guardian: ${findings.map((f) => f.message).join('; ')}`;
+      let note: string | null = null;
+      try {
+        note = tool.note?.(input) ?? null;
+      } catch {
+        /* the card goes without it */
+      }
+      const why = decision.action === 'ask' ? decision.reason : `Guardian: ${findings.map((f) => f.message).join('; ')}`;
+      const reason = note ? `${why}. ${note}` : why;
       hooks.onAwaitingApproval?.({ findings, reason });
       const policy = this.d.policy.policy;
       const answer = await this.d.approvals.request(
@@ -146,8 +163,12 @@ export class ToolGate {
         runId: ctx.runId ?? null,
         signal: controller.signal,
       });
-      const redacted = this.d.redactor.redact(out.output);
+      // Invisible and direction-changing characters go, and text dressed as FBRX's own notice is marked as the
+      // output's.
+      const redacted = this.d.redactor.redact(cleanToolText(out.output));
       const outputFindings = this.d.guardian.scanOutput(redacted.text);
+      // What an agent run read on this computer (not from the internet), remembered as fingerprints for the run.
+      if (ctx.runId && !sendsTraffic(tool) && (tool.risk === 'read' || tool.risk === 'sensitive')) this.reads.record(ctx.runId, out.output);
       const durationMs = Date.now() - started;
       this.d.audit.append({
         category: 'tool',

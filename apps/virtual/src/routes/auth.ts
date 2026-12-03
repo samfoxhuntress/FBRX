@@ -8,7 +8,7 @@ import { forbidden, unauthorized } from '../errors';
 import { clearSetupCode } from '../setup-code';
 
 const Password = z.string().min(MIN_PASSWORD, `Passwords need at least ${MIN_PASSWORD} characters`).max(200);
-const Username = z.string().min(2).max(32);
+const Username = z.string().min(1).max(32);
 
 export async function authRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.get('/v1/setup', async () => ({ needed: ctx.auth.userCount() === 0, version: ctx.version, driver: ctx.hv.kind, roles: ctx.config.roles }));
@@ -80,6 +80,32 @@ export async function authRoutes(app: FastifyInstance, ctx: VirtualContext) {
     const target = ctx.auth.getUser(id);
     if (target.id === me.id) throw forbidden('You cannot delete yourself');
     await audited(ctx, req, 'user.delete', target.username, () => ctx.auth.deleteUser(id));
+    return { ok: true };
+  });
+
+  // -------------------------------------------------------------------------------- app access
+
+  /** Apps with read-only access (Fabrix on a computer looking at the gate and MiniDome). */
+  app.get('/v1/auth/app-tokens', async (req) => {
+    need(req, 'admin');
+    return { tokens: ctx.auth.listAppTokens() };
+  });
+
+  app.post('/v1/auth/app-tokens', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+    const user = need(req, 'admin');
+    const { name } = z.object({ name: z.string().min(1).max(120) }).parse(req.body);
+    const t = ctx.auth.createAppToken(name, user.username);
+    ctx.audit.record(user.username, 'app-token.create', t.name, 'success', { id: t.id });
+    return t;
+  });
+
+  /** An administrator revokes an app's access, or the app gives its own up. */
+  app.delete<{ Params: { id: string } }>('/v1/auth/app-tokens/:id', async (req) => {
+    const user = need(req, 'viewer');
+    const own = user.id === `app:${req.params.id}`;
+    if (!own) need(req, 'admin');
+    const name = ctx.auth.revokeAppToken(req.params.id);
+    ctx.audit.record(user.username, 'app-token.revoke', name, 'success', { id: req.params.id });
     return { ok: true };
   });
 

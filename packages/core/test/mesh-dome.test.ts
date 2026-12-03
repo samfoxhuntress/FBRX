@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MeshNetworkComputer, MeshNetworkFinding } from '@fbrx/shared';
-import { makeKernel, waitFor, USER } from './helpers';
+import { freePort, makeKernel, waitFor, USER } from './helpers';
 import type { Kernel } from '../src/kernel';
 
 /**
@@ -28,11 +28,13 @@ beforeAll(async () => {
   L = await makeKernel();
   kg = G.kernel;
   kl = L.kernel;
-  kg.settings.update({ mesh: { enabled: true, port: 47851 }, general: { deviceName: 'gate' } });
-  kl.settings.update({ mesh: { enabled: true, port: 47852 }, general: { deviceName: 'sam-laptop' } });
+  // Free ports, not fixed ones: a fixed port in the ephemeral range can be taken by another test file's.
+  const [gatePort, laptopPort] = [await freePort(), await freePort()];
+  kg.settings.update({ mesh: { enabled: true, port: gatePort }, general: { deviceName: 'gate' } });
+  kl.settings.update({ mesh: { enabled: true, port: laptopPort }, general: { deviceName: 'sam-laptop' } });
   await waitFor(() => kg.mesh.running && kl.mesh.running);
   const pairing = (await kl.call('mesh.startPairing', undefined, USER)) as { code: string };
-  const peer = (await kg.call('mesh.pair', { code: pairing.code, host: '127.0.0.1:47852' }, USER)) as { id: string };
+  const peer = (await kg.call('mesh.pair', { code: pairing.code, host: `127.0.0.1:${laptopPort}` }, USER)) as { id: string };
   expect(peer.id).toBeTruthy();
   gateOnLaptop = kl.mesh.devices()[0].id;
 }, 60_000);

@@ -1,4 +1,6 @@
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
+import type { AvailabilityLog, AvailabilityPart } from './availability';
+import type { ServerAlerts } from './alerts/service';
 import type { VirtualRole, VirtualUser } from '@fbrx/shared';
 import type { Db } from '@fbrx/shared/node';
 import type { VirtualConfig } from './config';
@@ -13,6 +15,14 @@ import type { CoreLink } from './core-link';
 import type { HostMeshMark } from './mesh-mark';
 import type { GateEngine, GateApplier } from '@fbrx/gate/node';
 import type { DomeEngine } from '@fbrx/dome/node';
+import type { TimeService } from './time/service';
+import type { FilesService } from './files/service';
+import type { DirectoryService } from './directory/service';
+import type { HaService } from './ha/service';
+import type { VmMirror } from './ha/vms';
+import type { PairUpdate } from './ha/update';
+import type { FabrixWeb } from './fabrix-web/service';
+import type { HermesAccess } from './hermes';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
 
@@ -35,6 +45,26 @@ export interface VirtualContext {
   gate: { engine: GateEngine; applier: GateApplier } | null;
   /** FBRX MiniDome (the minidome role, on a gate). */
   dome: DomeEngine | null;
+  /** FBRX Time (the time role): image backups and boot checks. */
+  time: TimeService | null;
+  /** The file server (the files role): shares, priority for its traffic, backups to another device. */
+  files: FilesService | null;
+  /** In a pair: the virtual machines' disks copied to the standby (with libvirt). */
+  vmCopy?: VmMirror | null;
+  /** The server's alerts (FBRX Alert v1): e-mail, a signed webhook and syslog. */
+  alerts: ServerAlerts;
+  /** The FBRX directory: everyone's one account on this server, and the same accounts on every computer that joins. */
+  directory: DirectoryService;
+  /** High availability: this server and its partner as one pair (not paired: it serves on its own). */
+  ha: HaService;
+  /** Updating both servers of a pair, one after the other (on an installed FBRX Server). */
+  pairUpdate?: PairUpdate | null;
+  /** Each role's state as it changes (the availability report), and this server's half of a month's report. */
+  availability: { log: AvailabilityLog; part: (month: string) => AvailabilityPart; push: () => Promise<void> };
+  /** Fabrix on your network: the server's Fabrix page for phones and tablets, on a port of its own. */
+  fabrixWeb: FabrixWeb;
+  /** Hermes Agent on this server: who may have it answer their chats (the agents themselves are the core's settings). */
+  hermes: HermesAccess;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */
   cliToken: string;
   log: FastifyBaseLogger;

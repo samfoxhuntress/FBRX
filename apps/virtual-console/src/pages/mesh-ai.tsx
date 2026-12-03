@@ -8,7 +8,15 @@ import {
   type AssistPriority,
   type AssistSession,
   type AssistTools,
+  type CatalogModel,
+  type DirectoryStatus,
+  type DownloadProgress,
+  type HermesPolicy,
+  type HermesServerView,
+  type InstalledModel,
   isCidr,
+  modelFit,
+  type ModelFit,
   MESH_TRAFFIC_CLASSES,
   MESH_TRAFFIC_CLASS_WORDS,
   networkOf,
@@ -21,50 +29,21 @@ import {
   type ModelInfo,
   type ProviderConfig,
   type ProviderStatus,
+  type RuntimeHardware,
+  type RuntimeStatus,
   type Settings,
 } from '@fbrx/shared';
-import { Button, Callout, Card, CopyText, Empty, Field, Grid, Input, KeyValue, Page, Select, Status, Tabs, TextArea, Toggle, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
+import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, KeyValue, Page, Select, Status, Tabs, TextArea, Toggle, formatBytes, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
+import { coreCall, useCore, type CoreState } from '../core';
 import { useApp, usePoll, useRoute } from '../state';
+import { RequestLog, WorkQueue } from './mesh-queue';
 
-/** The server's FBRX core (the "ai" role), reached through FBRX Virtual. */
-interface CoreState {
-  installed: boolean;
-  running: boolean;
-  version: string | null;
-  error: string | null;
-}
 interface CoreSettings {
-  settings: { general: { deviceName: string }; ai: Pick<Settings['ai'], 'defaultProvider' | 'defaultModel' | 'agentName' | 'providers'>; mesh: Settings['mesh'] };
+  settings: { general: { deviceName: string }; ai: Pick<Settings['ai'], 'defaultProvider' | 'defaultModel' | 'agentName' | 'providers'>; mesh: Settings['mesh']; runtime?: { contextSize: number } };
   locked: string[];
 }
 type AssistSettings = Settings['mesh']['assist'];
-
-const coreCall = async <T,>(method: string, params?: unknown): Promise<T> => (await api<{ result: T }>('POST', '/v1/core/call', { method, params })).result;
-
-/** Polls a core method while the page is open. */
-function useCore<T>(method: string | null, ms: number, params?: unknown) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify(params ?? null);
-  const load = async () => {
-    if (!method) return;
-    try {
-      setData(await coreCall<T>(method, params));
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  useEffect(() => {
-    if (!method) return;
-    void load();
-    const t = setInterval(() => document.visibilityState === 'visible' && void load(), ms);
-    return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [method, ms, key]);
-  return { data, error, reload: load, set: setData };
-}
 
 const MODES: Array<{ value: AssistMode; label: string }> = [
   { value: 'off', label: 'Never' },
@@ -87,7 +66,7 @@ const PERMS: Array<{ key: keyof MeshPermissions; label: string; help: string }> 
   { key: 'command', label: 'Controller', help: 'Its work runs here without asking, may be urgent, and may stop lower-priority help. Still follows this server’s policy.' },
 ];
 
-type Tab = 'assist' | 'computers' | 'network' | 'provider';
+type Tab = 'assist' | 'queue' | 'log' | 'computers' | 'network' | 'provider' | 'models' | 'hermes';
 
 /**
  * Mesh & AI: the FBRX core on this server lends its AI to the other computers on FBRX Mesh and borrows theirs (Mesh
@@ -97,7 +76,8 @@ type Tab = 'assist' | 'computers' | 'network' | 'provider';
 export function MeshAiPage({ tab }: { tab?: string }) {
   const [, go] = useRoute();
   const state = usePoll<CoreState>('/v1/core', 15000);
-  const active = (['assist', 'computers', 'network', 'provider'].includes(tab ?? '') ? tab : 'assist') as Tab;
+  const app = useApp();
+  const active = (['assist', 'queue', 'log', 'computers', 'network', 'provider', 'models', 'hermes'].includes(tab ?? '') && (tab !== 'log' || app.can('admin')) && (tab !== 'hermes' || app.can('operator')) ? tab : 'assist') as Tab;
   const s = state.data;
   return (
     <Page title="Mesh & AI" description="This server's AI, the computers it works with on FBRX Mesh, and Mesh Assist: lending AI to each other when one runs out of steps or credits, and handing out work.">
@@ -121,15 +101,23 @@ export function MeshAiPage({ tab }: { tab?: string }) {
             onChange={(t) => go('mesh', t)}
             tabs={[
               { id: 'assist', label: 'Mesh Assist' },
+              { id: 'queue', label: 'Work queue' },
+              ...(app.can('admin') ? [{ id: 'log' as const, label: 'Log' }] : []),
               { id: 'computers', label: 'Computers on the mesh' },
               { id: 'network', label: 'Prefer Mesh' },
+              { id: 'models', label: 'Models on this server' },
               { id: 'provider', label: 'AI provider' },
+              ...(app.can('operator') ? [{ id: 'hermes' as const, label: 'Hermes Agent' }] : []),
             ]}
           />
           {active === 'assist' && <Assist />}
+          {active === 'queue' && <WorkQueue />}
+          {active === 'log' && <RequestLog />}
           {active === 'computers' && <Computers />}
           {active === 'network' && <PreferMesh />}
           {active === 'provider' && <Provider />}
+          {active === 'models' && <Models />}
+          {active === 'hermes' && <Hermes />}
         </>
       )}
     </Page>
@@ -230,6 +218,7 @@ function Assist() {
               </Field>
             </Grid>
             <Toggle disabled={!admin} checked={a.allowPreempt} onChange={(v) => set({ allowPreempt: v })} label="Urgent work from a controller may stop lower-priority help" />
+            <Toggle disabled={!admin} checked={a.hostFirst} onChange={(v) => set({ hostFirst: v })} label="This server’s own requests go first (its console, its people), before help for the mesh" />
           </fieldset>
         </Grid>
         <div className="vt-controller">
@@ -598,6 +587,422 @@ function Provider() {
         <div className="fx-help">Keys are kept encrypted in this server's FBRX vault and never shown again, here or anywhere else.</div>
       </Card>
     </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ Hermes Agent
+
+const WHO: Array<{ value: HermesPolicy['who']; title: string; description: string }> = [
+  { value: 'admins', title: 'Administrators', description: 'The console’s administrators. Everyone else gets Fabrix’s own agent.' },
+  { value: 'chosen', title: 'People and groups you choose', description: 'The administrators, and the people and directory groups below.' },
+  { value: 'everyone', title: 'Everyone who may chat here', description: 'Every operator and administrator of this server.' },
+];
+
+function Hermes() {
+  const app = useApp();
+  const admin = app.can('admin');
+  const h = usePoll<HermesServerView>('/v1/hermes', 30000);
+  const dir = usePoll<DirectoryStatus>(admin ? '/v1/directory' : null, 60000);
+  const { run, busy } = useAction();
+  const v = h.data;
+  if (h.error && !v) return <Callout tone="critical">{h.error}</Callout>;
+  if (!v) return <Empty title="Loading…" />;
+  const save = (change: Partial<Pick<HermesServerView, 'on' | 'first' | 'profile' | 'model' | 'policy'>>, ok = 'Saved') => void run('save', () => api('PUT', '/v1/hermes', change), ok).then((r) => r && void h.reload());
+  const policy = (patch: Partial<HermesPolicy>) => save({ policy: { ...v.policy, ...patch } });
+  const st = v.status;
+  const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for its account'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
+  const users = (dir.data?.users ?? []).filter((u) => u.enabled && (u.console === 'admin' || u.console === 'operator'));
+  const groups = (dir.data?.groups ?? []).filter((g) => !g.builtIn);
+  return (
+    <>
+      <Card title="Hermes Agent on this server" subtitle="Hermes answers in Fabrix’s chat here, in the same chat. It runs in an account of its own, fbrx-hermes: it can look around this server, but not change it as root or read the AI role’s chats, keys and settings.">
+        <div className="fx-row" style={{ gap: 10, marginBottom: 12 }}>
+          <Status tone={tone}>{words}</Status>
+          {st?.path && <span className="mono fx-muted">{st.path}</span>}
+          <span style={{ flex: 1 }} />
+          <Button size="sm" icon="refresh" loading={busy === 'look'} onClick={() => void run('look', () => h.reload())}>
+            Look again
+          </Button>
+        </div>
+        {st?.error && <Callout tone="critical">{st.error}</Callout>}
+        {st && !st.found && (
+          <Callout tone="info" title="Install it for its account">
+            <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>
+                In <b>Terminal</b> (or over SSH), open a shell as Hermes Agent’s own account:
+                <CopyText value={v.install} />
+              </li>
+              <li>Install Hermes Agent there with its own installer, then set it up (its model and keys) until <span className="mono">hermes</span> works in that shell.</li>
+              <li>
+                Come back here and choose <b>Look again</b>. On a pair, do the same on the other server.
+              </li>
+            </ol>
+          </Callout>
+        )}
+        {!admin && <Callout tone="info">Only administrators change these.</Callout>}
+        <div style={{ marginTop: 12 }}>
+          <Grid cols={2}>
+            <Field label="Behind this server’s chats">
+              <Select
+                disabled={!admin}
+                value={!v.on ? 'off' : v.first ? 'first' : 'second'}
+                onChange={(e) => save(e.target.value === 'off' ? { on: false } : { on: true, first: e.target.value === 'first' })}
+                options={[
+                  { value: 'off', label: 'Fabrix’s own agent only' },
+                  { value: 'first', label: 'Hermes first, then Fabrix’s own agent' },
+                  { value: 'second', label: 'Fabrix’s own agent first, then Hermes' },
+                ]}
+              />
+            </Field>
+            <Field label="Your chats" help="Offline chats always stay with Fabrix’s own agent.">
+              <div style={{ paddingTop: 6 }}>{v.mine.console ? 'Hermes answers your chats in this console.' : 'Fabrix’s own agent answers your chats here.'}</div>
+            </Field>
+            <Field label="Hermes profile" help="Empty: its default profile.">
+              <Input disabled={!admin || !v.on} defaultValue={v.profile} key={`p${v.profile}`} onBlur={(e) => e.target.value.trim() !== v.profile && save({ profile: e.target.value.trim() })} placeholder="default" />
+            </Field>
+            <Field label="Hermes model" help="Empty: the model it is set up with.">
+              <Input disabled={!admin || !v.on} defaultValue={v.model} key={`m${v.model}`} onBlur={(e) => e.target.value.trim() !== v.model && save({ model: e.target.value.trim() })} placeholder="its own" />
+            </Field>
+          </Grid>
+        </div>
+      </Card>
+
+      {admin && (
+        <Card title="Whose chats it answers" subtitle="Everyone else’s chats, and every offline chat, get Fabrix’s own agent.">
+          <ChoiceCards<HermesPolicy['who']> label="Whose chats Hermes answers" value={v.policy.who} onChange={(who) => policy({ who })} options={WHO} />
+          {v.policy.who === 'chosen' && (
+            <div style={{ marginTop: 16 }}>
+              <Grid cols={2}>
+                <Field label="People">
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {users.length ? (
+                      users.map((u) => {
+                        // Administrators always, and people in a group ticked on the right through it.
+                        const via = u.console === 'admin' ? 'administrator' : u.groups.find((g) => v.policy.groups.includes(g));
+                        return (
+                          <Toggle
+                            key={u.username}
+                            checked={!!via || v.policy.people.includes(u.username)}
+                            disabled={!!via}
+                            onChange={(on) => policy({ people: on ? [...v.policy.people, u.username] : v.policy.people.filter((x) => x !== u.username) })}
+                            label={via ? `${u.fullName || u.username} (${via})` : u.fullName || u.username}
+                          />
+                        );
+                      })
+                    ) : (
+                      <span className="fx-muted">No one else signs in to this console yet.</span>
+                    )}
+                  </div>
+                </Field>
+                <Field label="Groups">
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {groups.length ? (
+                      groups.map((g) => <Toggle key={g.name} checked={v.policy.groups.includes(g.name)} onChange={(on) => policy({ groups: on ? [...v.policy.groups, g.name] : v.policy.groups.filter((x) => x !== g.name) })} label={g.name} />)
+                    ) : (
+                      <span className="fx-muted">No groups in the directory yet (Accounts, Groups).</span>
+                    )}
+                  </div>
+                </Field>
+              </Grid>
+            </div>
+          )}
+          <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+            <Toggle checked={v.policy.console} onChange={(on) => policy({ console: on })} label="Chats in this console" />
+            <Toggle checked={v.policy.phones} onChange={(on) => policy({ phones: on })} label="Chats on phones and tablets (Fabrix on your network)" info="People with answers-only access there always get Fabrix’s own agent." />
+            <Toggle
+              checked={v.policy.computers}
+              onChange={(on) => policy({ computers: on })}
+              label="Chats on their computers (FBRX Endpoint, when chats run on this server)"
+              info="The person signed in on a computer in this server’s directory, when it runs its chats here. With Everyone, every computer that may chat here. Hermes answers them as this server, with what its own account may do."
+            />
+            {v.policy.computers && v.policy.who !== 'everyone' && (
+              <div className="fx-help" style={{ marginLeft: 52 }}>
+                {v.computersKnown
+                  ? `${v.computersKnown} computer${v.computersKnown === 1 ? '' : 's'} in the directory ${v.computersKnown === 1 ? 'is' : 'are'} known on FBRX Mesh. A computer shows up here after its next directory sync with FBRX OS 2.7.0.`
+                  : 'No computer in the directory is known on FBRX Mesh yet: each shows up after its next directory sync with FBRX OS 2.7.0, with FBRX Mesh on.'}
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------------------------ models on this server
+
+const FIT: Record<ModelFit, { tone: StatusTone; words: string }> = {
+  gpu: { tone: 'good', words: 'fits the graphics card' },
+  memory: { tone: 'good', words: 'fits in memory (processors)' },
+  tight: { tone: 'warning', words: 'only just fits' },
+  'too-big': { tone: 'critical', words: 'too big for this server' },
+};
+const TIER_ORDER: Record<CatalogModel['tier'], number> = { server: 0, large: 1, medium: 2, small: 3 };
+/** The context window: Auto, or a fixed length (the model's own limit still applies). */
+const CONTEXT_CHOICES = [{ value: '0', label: 'Auto: as much as this server has room for' }, ...[16, 32, 64, 128, 256].map((k) => ({ value: String(k * 1024), label: `${k}K tokens` }))];
+const tokens = (n: number) => (n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : n.toLocaleString());
+const RUNTIME_WORDS: Record<RuntimeStatus['state'], string> = { 'not-installed': 'not installed', 'no-model': 'no model chosen', stopped: 'stopped (starts at the first question)', starting: 'starting', running: 'running', failed: 'failed', disabled: 'off' };
+
+/**
+ * A model on this server, run by the FBRX core's built-in runtime (llama.cpp): this server's own AI, which the other
+ * computers on the mesh borrow through Mesh Assist when theirs is too small, out of steps or not answering.
+ */
+function Models() {
+  const app = useApp();
+  const admin = app.can('admin');
+  const operator = app.can('operator');
+  const status = useCore<RuntimeStatus>('runtime.status', 5000);
+  const hw = useCore<RuntimeHardware>('runtime.hardware', 60000);
+  const catalog = useCore<CatalogModel[]>('runtime.catalog', 300000);
+  const installed = useCore<InstalledModel[]>('runtime.installed', 10000);
+  const downloads = useCore<DownloadProgress[]>('runtime.downloads', 2000);
+  const settings = useCore<CoreSettings>('settings.get', 30000);
+  const { run, busy } = useAction();
+  const { confirm, dialog } = useConfirm();
+  const st = status.data;
+  const h = hw.data;
+  if (status.error) return <Callout tone="critical">{status.error}</Callout>;
+  if (!st || !h || !catalog.data || !installed.data) return <Empty title="Loading…" />;
+  const dl = new Map((downloads.data ?? []).map((d) => [d.modelId, d]));
+  const busyDl = (d: DownloadProgress | undefined) => !!d && (d.state === 'downloading' || d.state === 'verifying');
+  const runtimeDl = dl.get('llama-runtime');
+  const have = new Map(installed.data.map((m) => [m.id, m]));
+  const active = installed.data.find((m) => m.active);
+  const ai = settings.data?.settings.ai;
+  const localId = ai?.providers.find((p) => p.type === 'local-runtime')?.id;
+  const usesLocal = !!ai && ai.defaultProvider === localId;
+  const refresh = () => Promise.all([status.reload(), installed.reload(), downloads.reload(), settings.reload()]);
+  const act = (key: string, method: string, params?: unknown, ok?: string) => void run(key, () => coreCall(method, params), ok).then(() => refresh());
+  const vram = Math.max(0, ...h.gpus.map((g) => g.vramBytes));
+  const models = [...catalog.data].sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.sizeBytes - a.sizeBytes);
+  const progress = (d: DownloadProgress) => (
+    <div className="fx-form" style={{ gap: 4 }}>
+      <div className="fx-progress" role="progressbar" aria-valuenow={d.totalBytes ? Math.round((d.receivedBytes / d.totalBytes) * 100) : 0}>
+        <div style={{ width: `${d.totalBytes ? (d.receivedBytes / d.totalBytes) * 100 : 5}%` }} />
+      </div>
+      <div className="fx-row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+        <span className="fx-muted">{d.state === 'verifying' ? 'Checking and unpacking…' : d.totalBytes ? `${formatBytes(d.receivedBytes)} of ${formatBytes(d.totalBytes)}` : 'Starting…'}</span>
+        {admin && (
+          <Button size="sm" variant="ghost" onClick={() => act(`c${d.modelId}`, 'runtime.cancelDownload', { modelId: d.modelId })}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <>
+      {dialog}
+      <Grid cols={2}>
+        <Card
+          title="This server's own AI"
+          subtitle="A model run right here by FBRX's built-in runtime (llama.cpp). The other computers on FBRX Mesh borrow it through Mesh Assist when their own AI is too small, runs out of steps or stops answering."
+          actions={
+            operator &&
+            st.state !== 'not-installed' &&
+            (st.state === 'running' || st.state === 'starting' ? (
+              <Button size="sm" icon="stop" loading={busy === 'stop'} onClick={() => act('stop', 'runtime.stop', undefined, 'Stopped')}>
+                Stop
+              </Button>
+            ) : (
+              active && (
+                <Button size="sm" variant="primary" icon="play" loading={busy === 'start'} onClick={() => act('start', 'runtime.start', undefined, 'Running')}>
+                  Start
+                </Button>
+              )
+            ))
+          }
+        >
+          <div className="fx-form">
+            <KeyValue
+              items={[
+                ['Runtime', <Status key="r" tone={st.state === 'running' ? 'good' : st.state === 'failed' ? 'critical' : st.state === 'not-installed' || st.state === 'no-model' ? 'warning' : 'neutral'}>{RUNTIME_WORDS[st.state]}</Status>],
+                ['Model', active ? active.name : 'none yet'],
+                ['This server\'s AI uses', usesLocal ? 'this model' : ai ? (ai.providers.find((p) => p.id === ai.defaultProvider)?.name ?? ai.defaultProvider) : '…'],
+                ...(st.contextSize ? [['Context window', `${tokens(st.contextSize)} tokens${st.contextAuto ? ' (Auto)' : ''}`] as [string, string]] : []),
+              ]}
+            />
+            {admin && settings.data?.settings.runtime && (
+              <Field label="Context window" help="How much the model keeps in mind at once: a long chat, a big log, several documents. Auto gives as much as the memory (or the graphics card, when the model runs there) has room for, up to 128K tokens and never more than the model was made for. Longer takes more memory; the runtime restarts to change it.">
+                <Select
+                  value={String(settings.data.settings.runtime.contextSize)}
+                  disabled={busy === 'ctx' || settings.data.locked.includes('runtime.contextSize')}
+                  onChange={(e) => act('ctx', 'settings.update', { patch: { runtime: { contextSize: Number(e.target.value) } } }, 'Context window changed')}
+                  options={CONTEXT_CHOICES}
+                />
+              </Field>
+            )}
+            {st.message && st.state !== 'not-installed' && <Callout tone={st.state === 'failed' ? 'critical' : 'info'}>{st.message}</Callout>}
+            {runtimeDl && busyDl(runtimeDl) ? (
+              progress(runtimeDl)
+            ) : st.state === 'not-installed' ? (
+              <div className="fx-form">
+                <div className="fx-secondary">The runtime is not on this server yet. It comes from the llama.cpp project's own releases (a small download), in the build for {h.variant === 'vulkan' ? 'the graphics card found here (Vulkan)' : 'processors'}.</div>
+                {admin && (
+                  <Button variant="primary" icon="download" loading={busy === 'rt'} onClick={() => act('rt', 'runtime.installRuntime', undefined, 'Installing the runtime')}>
+                    Install the runtime
+                  </Button>
+                )}
+              </div>
+            ) : (
+              admin && (
+                <div className="fx-row" style={{ gap: 6 }}>
+                  <Button size="sm" variant="ghost" icon="refresh" loading={busy === 'rt'} onClick={() => act('rt', 'runtime.installRuntime', undefined, 'Updating the runtime')}>
+                    Update the runtime
+                  </Button>
+                  {active && !usesLocal && (
+                    <Button size="sm" variant="primary" loading={busy === 'use'} onClick={() => act('use', 'runtime.useModel', { modelId: active.id }, `${active.name} is this server's AI`)}>
+                      Make {active.name} this server's AI
+                    </Button>
+                  )}
+                </div>
+              )
+            )}
+            {runtimeDl?.state === 'failed' && <Callout tone="critical">The runtime could not be installed: {runtimeDl.error}</Callout>}
+          </div>
+        </Card>
+        <Card title="What this server has for a model" subtitle="A model needs its size in memory, plus room for what it is working on.">
+          <KeyValue
+            items={[
+              ['Memory', `${formatBytes(h.memoryBytes)} (${formatBytes(h.freeMemoryBytes)} free now)`],
+              ['Processors', `${h.cpus} threads`],
+              ['Graphics', h.gpus.length ? h.gpus.map((g) => `${g.name}${g.vramBytes ? ` (${formatBytes(g.vramBytes)})` : ''}`).join(', ') : 'none found'],
+              ['Runtime build', h.variant === 'vulkan' ? 'graphics card (Vulkan)' : h.variant === 'metal' ? 'Apple graphics (Metal)' : 'processors only'],
+            ]}
+          />
+          <div className="fx-help">
+            {vram > 0
+              ? 'Models that fit the graphics card answer fastest; bigger ones still run, partly on the processors.'
+              : 'No graphics card the runtime can use: pick a model that fits in memory. Qwen3 30B-A3B is made for this, answering quickly on processors alone.'}{' '}
+            Virtual machines need memory too: leave them room.
+          </div>
+        </Card>
+      </Grid>
+
+      <Card title="Models" subtitle="Open models tested with FBRX's tools. Downloads come straight from their publishers, resume if interrupted, and are checked before use.">
+        <div className="vt-model-grid">
+          {models.map((m) => {
+            const d = dl.get(m.id);
+            const mine = have.get(m.id);
+            const fit = FIT[modelFit(m.sizeBytes, h)];
+            return (
+              <div key={m.id} className={`vt-model${mine?.active ? ' active' : ''}`}>
+                <div className="fx-row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{m.name}</strong>
+                  {m.added ? <span className="vt-tag">from Hugging Face</span> : m.tier === 'server' && <span className="vt-tag">for servers</span>}
+                </div>
+                <div className="fx-muted" style={{ fontSize: 12 }}>
+                  {[m.parameters, formatBytes(m.sizeBytes), m.contextLength ? `${tokens(m.contextLength)} context` : '', m.license].filter(Boolean).join(' · ')}
+                </div>
+                <div className="fx-secondary" style={{ fontSize: 12.5 }}>
+                  {m.description}
+                </div>
+                <Status tone={fit.tone}>{fit.words}</Status>
+                {busyDl(d) ? (
+                  progress(d!)
+                ) : mine ? (
+                  <div className="fx-row" style={{ gap: 6 }}>
+                    {mine.active && usesLocal ? (
+                      <Status tone="good">this server's AI</Status>
+                    ) : (
+                      admin && (
+                        <Button size="sm" variant="primary" loading={busy === `u${m.id}`} onClick={() => act(`u${m.id}`, 'runtime.useModel', { modelId: m.id }, `${m.name} is this server's AI`)}>
+                          Use it
+                        </Button>
+                      )
+                    )}
+                    {admin && !mine.active && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="trash"
+                        aria-label={`Delete ${m.name}`}
+                        onClick={async () => {
+                          if (await confirm({ title: `Delete ${m.name}?`, body: `Frees ${formatBytes(mine.sizeBytes)} on this server.`, danger: true, confirmLabel: 'Delete' })) act(`d${m.id}`, 'runtime.deleteModel', { modelId: m.id }, 'Deleted');
+                        }}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  admin && (
+                    <div className="fx-form" style={{ gap: 4 }}>
+                      {d?.state === 'failed' && <div className="fx-error-text">{d.error}</div>}
+                      <Button
+                        size="sm"
+                        icon="download"
+                        loading={busy === `g${m.id}`}
+                        onClick={async () => {
+                          if (fit.tone === 'critical' && !(await confirm({ title: `${m.name} is too big for this server`, body: 'It needs more memory than this server has, so it would not start. Download it anyway (for a memory upgrade on the way)?', confirmLabel: 'Download anyway' }))) return;
+                          act(`g${m.id}`, 'runtime.download', { modelId: m.id }, `Downloading ${m.name}`);
+                        }}
+                      >
+                        Download ({formatBytes(m.sizeBytes)})
+                      </Button>
+                      {m.added && (
+                        <Button size="sm" variant="ghost" icon="trash" loading={busy === `d${m.id}`} onClick={() => act(`d${m.id}`, 'runtime.deleteModel', { modelId: m.id }, 'Taken off the list')}>
+                          Take off the list
+                        </Button>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card title="A model of your own" subtitle="Any GGUF model (llama.cpp's format) works: from Hugging Face, or a file of your own.">
+        <div className="fx-form">
+          {admin && <AddFromHuggingFace onAdded={() => void catalog.reload()} />}
+          <div className="fx-secondary">A file of your own: copy it to the server (to /srv, say), then on the server:</div>
+          <CopyText value="sudo fbrx-server ai import /srv/my-model.gguf" />
+          {installed.data.filter((m) => m.source === 'imported').map((m) => (
+            <div key={m.id} className="fx-row" style={{ gap: 8 }}>
+              <strong style={{ flex: 1 }}>{m.name}</strong>
+              <span className="fx-muted">{formatBytes(m.sizeBytes)}</span>
+              {m.active && usesLocal ? (
+                <Status tone="good">this server's AI</Status>
+              ) : (
+                admin && (
+                  <Button size="sm" variant="primary" onClick={() => act(`u${m.id}`, 'runtime.useModel', { modelId: m.id }, `${m.name} is this server's AI`)}>
+                    Use it
+                  </Button>
+                )
+              )}
+            </div>
+          ))}
+          <div className="fx-help">From the command line too: sudo fbrx-server ai (status, models, recommend, add, download, use, context, import, start, stop).</div>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+/** Adds a model from Hugging Face to the list above, once its files are found there (it then downloads like the others). */
+function AddFromHuggingFace({ onAdded }: { onAdded: () => void }) {
+  const [source, setSource] = useState('');
+  const [name, setName] = useState('');
+  const { run, busy } = useAction();
+  const add = () =>
+    void run('add', () => coreCall<CatalogModel>('runtime.addModel', { source: source.trim(), ...(name.trim() ? { name: name.trim() } : {}) }), 'Added to the models above: download it there').then((m) => {
+      if (!m) return;
+      setSource('');
+      setName('');
+      onAdded();
+    });
+  return (
+    <div className="fx-form">
+      <Field label="From Hugging Face" help="The model's repository (owner/name, or its address), with its quantization after a colon when it is not Q4_K_M. A model in several files downloads as one, and every file is checked against the checksum Hugging Face publishes.">
+        <div className="fx-row" style={{ gap: 6 }}>
+          <Input style={{ flex: 2 }} value={source} placeholder="bartowski/Qwen_Qwen3-14B-GGUF:Q6_K" onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && source.trim() && add()} />
+          <Input style={{ flex: 1 }} value={name} placeholder="Name (optional)" maxLength={80} onChange={(e) => setName(e.target.value)} />
+          <Button variant="primary" icon="plus" loading={busy === 'add'} disabled={source.trim().length < 3} onClick={add}>
+            Add
+          </Button>
+        </div>
+      </Field>
+    </div>
   );
 }
 

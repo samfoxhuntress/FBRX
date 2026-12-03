@@ -13,6 +13,7 @@ interface SimVm {
   cpus: number;
   memoryMb: number;
   diskGb: number;
+  provisioning?: 'thin' | 'thick';
   pool: string;
   autostart: boolean;
   description: string;
@@ -27,6 +28,8 @@ interface SimVm {
   cpuset: string | null;
   hostdevs: string[];
   createdAt: string;
+  startOrder?: number | null;
+  startDelaySec?: number;
   snapshots: Array<{ name: string; description: string; createdAt: string; state: VmState; copy: Omit<SimVm, 'snapshots'> }>;
   currentSnapshot: string | null;
 }
@@ -130,7 +133,7 @@ export class SimulatedHypervisor implements Hypervisor {
       tpm: v.tpm,
       machine: 'pc-q35',
       disks: [
-        { target: win ? 'sda' : 'vda', device: 'disk', path: `/simulated/${v.pool}/${v.name}.qcow2`, bus: win ? 'sata' : 'virtio', sizeGb: v.diskGb, allocatedGb: Math.round(v.diskGb * 0.3 * 100) / 100 },
+        { target: win ? 'sda' : 'vda', device: 'disk', path: `/simulated/${v.pool}/${v.name}.qcow2`, bus: win ? 'sata' : 'virtio', sizeGb: v.diskGb, allocatedGb: v.provisioning === 'thick' ? v.diskGb : Math.round(v.diskGb * 0.3 * 100) / 100 },
         { target: win ? 'sdb' : 'sda', device: 'cdrom', path: v.iso, bus: 'sata', sizeGb: null, allocatedGb: null },
       ],
       nics: [{ mac: v.mac, kind: v.network.kind, source: v.network.source, model: win ? 'e1000e' : 'virtio', ip: s.ip }],
@@ -139,6 +142,8 @@ export class SimulatedHypervisor implements Hypervisor {
       console: false,
       restartNeeded: false,
       createdAt: v.createdAt,
+      startOrder: v.startOrder ?? null,
+      startDelaySec: v.startDelaySec ?? 0,
     };
   }
 
@@ -160,6 +165,7 @@ export class SimulatedHypervisor implements Hypervisor {
       cpus: spec.cpus,
       memoryMb: spec.memoryMb,
       diskGb: spec.diskGb,
+      provisioning: spec.provisioning ?? 'thin',
       pool: spec.pool ?? IMAGES_POOL,
       autostart: !!spec.autostart,
       description: spec.description ?? '',
@@ -191,6 +197,8 @@ export class SimulatedHypervisor implements Hypervisor {
     if (c.description !== undefined) v.description = c.description;
     if (c.diskGb !== undefined) v.diskGb = c.diskGb;
     if (c.cpuset !== undefined) v.cpuset = c.cpuset;
+    if (c.startOrder !== undefined) v.startOrder = c.startOrder;
+    if (c.startDelaySec !== undefined) v.startDelaySec = c.startDelaySec;
     if (c.network) {
       if (c.network.kind === 'network' && !this.state.networks.some((n) => n.name === c.network!.source)) throw notFound(`No network ${c.network.source}`);
       v.network = c.network;
