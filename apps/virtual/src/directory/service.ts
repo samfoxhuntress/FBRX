@@ -560,9 +560,14 @@ export class DirectoryService {
     const s = this.load();
     const c = this.computerFor(s, token);
     if (meshId && /^[0-9a-f]{32}$/.test(meshId) && c.meshId !== meshId) {
-      // One computer per mesh id: one that said it before (joined again, say) lets go of it.
-      for (const other of s.computers) if (other.meshId === meshId) delete other.meshId;
-      c.meshId = meshId;
+      // One computer per mesh id, and the one that said it first keeps it: another computer in the directory that says
+      // the same id (to be taken for it, and its people's chats for its own) does not get it. Only a computer that
+      // joined after the holder last synced does: the same computer joined again, whose old entry went quiet first.
+      const holder = s.computers.find((o) => o !== c && o.meshId === meshId);
+      if (!holder || (holder.lastSeenAt ?? holder.joinedAt) < c.joinedAt) {
+        if (holder) delete holder.meshId;
+        c.meshId = meshId;
+      }
     }
     this.save(s);
     const mine = s.users.filter((u) => directoryCovers(u, c.id));

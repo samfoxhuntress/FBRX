@@ -208,16 +208,20 @@ export class LocalApiServer {
       }
       if (req.method !== 'POST') return this.json(res, 405, { error: { code: 'INVALID_ARGUMENT', message: 'Method not allowed' } });
       const body = await this.body(req);
-      if (url.pathname === '/v1/rpc') {
-        const method = String(body.method ?? '') as CoreMethod;
-        if (scope === 'agent' && !AGENT_SCOPE_METHODS.includes(method)) throw new CoreError('FORBIDDEN', `Token scope does not allow ${method}`);
+      // One check for every endpoint: the agent token reaches only its methods, the console never the vault's secrets.
+      const may = <M extends string>(method: M): M => {
+        if (scope === 'agent' && method !== 'agent.runToCompletion' && !AGENT_SCOPE_METHODS.includes(method as unknown as CoreMethod)) throw new CoreError('FORBIDDEN', `Token scope does not allow ${method}`);
         if (scope === 'console' && CONSOLE_DENIED.has(method)) throw new CoreError('FORBIDDEN', `The console may not call ${method}`);
+        return method;
+      };
+      if (url.pathname === '/v1/rpc') {
+        const method = may(String(body.method ?? ''));
         const result = await this.d.call(method, body.params ?? {}, ctx);
         return this.json(res, 200, { result });
       }
       if (url.pathname === '/v1/agent/run') {
         const result = await this.d.call(
-          'agent.runToCompletion',
+          may('agent.runToCompletion'),
           { message: String(body.prompt ?? body.message ?? ''), providerId: body.providerId, model: body.model, conversationId: body.conversationId },
           ctx,
         );
@@ -225,7 +229,7 @@ export class LocalApiServer {
       }
       const tool = /^\/v1\/tools\/([A-Za-z0-9_.-]+)$/.exec(url.pathname);
       if (tool) {
-        const result = await this.d.call('tools.invoke', { name: tool[1], input: body.input ?? {} }, ctx);
+        const result = await this.d.call(may('tools.invoke'), { name: tool[1], input: body.input ?? {} }, ctx);
         return this.json(res, 200, result);
       }
       return this.json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } });

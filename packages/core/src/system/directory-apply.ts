@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { directoryRulesWords, type DirectoryPolicy, type DirectoryPolicyUser, type DirectoryRules, type DirectoryStep } from '@fbrx/shared';
 import { CoreError } from '../errors';
@@ -448,6 +448,9 @@ export async function runHere(os: DirectoryOs, plan: Pick<DirectoryPlan, 'steps'
     } catch (e) {
       if (e instanceof CoreError && e.code === 'CANCELLED') return { output: '', cancelled: true };
       throw e;
+    } finally {
+      // The script holds the first passwords: gone once it has run (or was cancelled).
+      rmSync(file, { force: true });
     }
   }
   const root = process.getuid?.() === 0;
@@ -461,11 +464,16 @@ export async function runHere(os: DirectoryOs, plan: Pick<DirectoryPlan, 'steps'
     return { output: r.out, cancelled: false };
   }
   const pw = plan.passwords.length ? writePasswordsFile(workDir, plan.passwords) : null;
-  const script = directoryScript('mac', plan, { passwordsFile: pw?.file, passwordsHash: pw?.sha256 });
-  if (root) return { output: (await runWithInput('/bin/sh', ['-s'], script, RUN_FOR_MS)).out, cancelled: false };
-  // osascript reads the AppleScript from its standard input.
-  const r = await runWithInput('osascript', [], `do shell script ${appleString(script)} with administrator privileges without altering line endings`, RUN_FOR_MS);
-  if (/-128|User cancel/i.test(r.err)) return { output: '', cancelled: true };
-  if (r.code !== 0 && !r.out.trim()) throw new CoreError('INTERNAL', r.err.trim().slice(0, 300) || 'The administrator prompt did not run');
-  return { output: r.out, cancelled: false };
+  try {
+    const script = directoryScript('mac', plan, { passwordsFile: pw?.file, passwordsHash: pw?.sha256 });
+    if (root) return { output: (await runWithInput('/bin/sh', ['-s'], script, RUN_FOR_MS)).out, cancelled: false };
+    // osascript reads the AppleScript from its standard input.
+    const r = await runWithInput('osascript', [], `do shell script ${appleString(script)} with administrator privileges without altering line endings`, RUN_FOR_MS);
+    if (/-128|User cancel/i.test(r.err)) return { output: '', cancelled: true };
+    if (r.code !== 0 && !r.out.trim()) throw new CoreError('INTERNAL', r.err.trim().slice(0, 300) || 'The administrator prompt did not run');
+    return { output: r.out, cancelled: false };
+  } finally {
+    // The first passwords stay on disk only while the administrator prompt is open.
+    if (pw) rmSync(pw.file, { force: true });
+  }
 }

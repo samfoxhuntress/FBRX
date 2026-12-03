@@ -197,7 +197,7 @@ describe("FBRX Endpoint's chat on an FBRX Server", () => {
       expect(await ask('robin asks')).toBe('Hermes on the server.');
       expect(asked).toEqual(['robin asks']);
       expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toMatchObject({ answers: ['hermes', 'fbrx'] });
-      expect(ks.audit.query({ category: 'mesh' }).find((e) => e.action === 'server.chat.started')).toMatchObject({ details: expect.objectContaining({ person: 'robin' }) });
+      expect(ks.audit.query({ category: 'mesh' }).find((e) => e.action === 'server.chat.started')).toMatchObject({ details: expect.objectContaining({ reportedPerson: 'robin' }) });
       // Someone else on the same laptop, or a laptop that says nobody: the server's own agent.
       person.mockReturnValue('kai');
       expect(await ask('kai asks')).toBe('The server’s own answer.');

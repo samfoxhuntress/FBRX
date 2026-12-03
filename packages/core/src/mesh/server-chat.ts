@@ -161,7 +161,7 @@ export class ServerChatHost {
     for (const e of early) if (e.runId === r.id) this.push(r, e);
     this.runs.set(r.id, r);
     this.d.setOwner(h.conversationId, peer.id);
-    this.d.audit('server.chat.started', `mesh:${peer.name}`, 'info', { runId: r.id, conversationId: h.conversationId, followUp: !!p.conversationId, ...(p.person ? { person: p.person } : {}) });
+    this.d.audit('server.chat.started', `mesh:${peer.name}`, 'info', { runId: r.id, conversationId: h.conversationId, followUp: !!p.conversationId, ...(p.person ? { reportedPerson: p.person } : {}) });
     void h.done.then(
       (x) => this.finish(r, x.status, x.error ?? null),
       (err: Error) => this.finish(r, 'failed', err.message),

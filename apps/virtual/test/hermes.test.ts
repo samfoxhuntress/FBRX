@@ -157,6 +157,10 @@ describe('Hermes Agent on FBRX Server', () => {
     const again = await join('Front desk again');
     expect((await sync(again, mesh.front)).statusCode).toBe(200);
     expect(s.ctx.directory.meshComputers().filter((c) => c.meshId === mesh.front).map((c) => c.computerId)).toEqual([again.computerId]);
+    // Another computer that says the same mesh id (one that joined before it last synced) does not take it over.
+    expect((await sync(desk, mesh.front)).statusCode).toBe(200);
+    expect(s.ctx.directory.meshComputers().filter((c) => c.meshId === mesh.front).map((c) => c.computerId)).toEqual([again.computerId]);
+    expect(s.ctx.directory.meshComputers().find((c) => c.computerId === desk.computerId)?.meshId).toBe(mesh.desk);
     // Everyone: every computer that may chat here.
     expect((await req('PUT', '/v1/hermes', admin, { policy: { who: 'everyone', people: [], groups: [], console: true, phones: false, computers: true } })).status).toBe(200);
     expect(told()).toEqual({ all: true, devices: {} });
