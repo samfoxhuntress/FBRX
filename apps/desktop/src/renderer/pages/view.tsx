@@ -516,7 +516,9 @@ function startRdp(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
         let c = b.withDestination(o.destination).withProxyAddress(o.url).withAuthToken(o.token).withUsername(o.username).withPassword(o.password);
         if (o.domain) c = c.withServerDomain(o.domain);
         const r = el.getBoundingClientRect();
-        c = c.withDesktopSize({ width: Math.max(800, Math.round(r.width)) & ~1, height: Math.max(600, Math.round(r.height)) & ~1 });
+        // A width in fours: XRDP draws its desktop four pixels at a time, and an even width that is not (1358, say)
+        // came out slanted, each row two pixels further along. Windows takes any even width, so fours suit both.
+        c = c.withDesktopSize({ width: Math.max(800, Math.round(r.width)) & ~3, height: Math.max(600, Math.round(r.height)) & ~1 });
         ui.connect(c.build())
           .then((info) => {
             if (stopped()) return ui?.shutdown();
