@@ -26,8 +26,17 @@ design assumes the model can be wrong or manipulated and puts every action behin
 Out of the box:
 
 * Reads and network requests run; writes, command execution and sensitive actions ask a human.
+* **What leaves the computer asks first** (2.7.1): a request that sends data (anything but GET or HEAD) waits for a
+  yes, and so does one that carries what the same run read on this computer (a file, a note, the clipboard), wherever
+  it is in the request: its address, its body or its headers, plainly or encoded (for a web address, base64 or hex).
+  A web page that tells the agent to read a file and send it somewhere is stopped at the second step. The run keeps
+  only fingerprints of what it read, not the text, and forgets them with the run.
 * Files are reachable only under the user's home folder and the FBRX workspace; SSH/GPG keys, cloud credentials,
   `*.pem`/`*.key` files and the macOS/Windows credential stores are always denied; the FBRX data folder itself is never reachable.
+* Other apps' keys, tokens and saved passwords are never reachable either, whatever the policy's own list says:
+  `.env` files, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, Docker's and the GitHub CLI's sign-ins, Google
+  Cloud's and Azure's folders, Hermes Agent's keys, `pass` and KeePass files, and the browsers' profiles (Chrome,
+  Edge, Brave and Firefox: their saved passwords, cookies and sessions).
 * Private networks (RFC 1918, link-local, loopback, metadata endpoints) are blocked, including after DNS
   resolution, so the agent cannot be used to probe the LAN or cloud metadata services.
 * Destructive shell patterns (`rm -rf /`, `mkfs`, `dd of=/dev/…`, fork bombs, `format C:`, `diskpart`,

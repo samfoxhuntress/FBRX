@@ -49,6 +49,48 @@ export function isWithin(child: string, root: string): boolean {
   return c === r || c.startsWith(`${r}/`);
 }
 
+/**
+ * Files that hold other apps' keys, tokens and sign-ins, and the browsers' saved passwords and cookies: never reachable
+ * through tools, whatever the policy's own list says (a policy saved before 2.7.1 does not have these). Fabrix has no
+ * need for them, and a page it reads could ask it to send them somewhere (the red-team review, 2.7.1).
+ */
+export const SECRET_FILES: readonly string[] = [
+  // Keys and tokens of tools and AI apps.
+  '**/.env',
+  '**/.env.*',
+  '**/.git-credentials',
+  '**/.netrc',
+  '**/_netrc',
+  '**/.npmrc',
+  '**/.pypirc',
+  '**/.docker/config.json',
+  '**/.config/gh/hosts.yml',
+  '**/.config/gcloud/**',
+  '**/.azure/**',
+  '**/.hermes/.env',
+  '**/.hermes/auth.json',
+  '**/AppData/Local/hermes/.env',
+  '**/AppData/Local/hermes/auth.json',
+  '**/.password-store/**',
+  '**/*.kdbx',
+  // The browsers' profiles: saved passwords, cookies and sessions.
+  '**/AppData/Local/Google/Chrome/User Data/**',
+  '**/AppData/Local/Microsoft/Edge/User Data/**',
+  '**/AppData/Local/BraveSoftware/**',
+  '**/AppData/Roaming/Mozilla/Firefox/Profiles/**',
+  '**/Library/Application Support/Google/Chrome/**',
+  '**/Library/Application Support/Microsoft Edge/**',
+  '**/Library/Application Support/BraveSoftware/**',
+  '**/Library/Application Support/Firefox/Profiles/**',
+  '**/Library/Cookies/**',
+  '**/.config/google-chrome/**',
+  '**/.config/chromium/**',
+  '**/.config/microsoft-edge/**',
+  '**/.config/BraveSoftware/**',
+  '**/.mozilla/firefox/**',
+];
+const SECRET_RES = SECRET_FILES.map((pat) => globToRegExp(pat, true));
+
 export interface PathCheck {
   ok: boolean;
   resolved: string;
@@ -79,6 +121,7 @@ export function checkPath(
     return { ok: false, resolved, reason: `Path is outside the allowed folders: ${resolved}` };
   }
   const cmp = resolved.replace(/\\/g, '/');
+  if (SECRET_RES.some((re) => re.test(cmp))) return { ok: false, resolved, reason: 'Other apps\' keys, tokens and saved passwords are not accessible to tools' };
   for (const pat of opts.denyPatterns) {
     if (globToRegExp(pat.replace(/\\/g, '/'), CASE_INSENSITIVE).test(cmp)) {
       return { ok: false, resolved, reason: `Path matches protected pattern "${pat}"` };

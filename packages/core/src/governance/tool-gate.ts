@@ -4,11 +4,12 @@ import type { AuditLog } from '../audit/audit-log';
 import type { Logger } from '../logger';
 import type { LicenseService } from '../license/license-service';
 import type { ToolRegistry } from '../tools/registry';
-import type { InvocationContext, ToolResources, ToolSpec } from '../tools/types';
+import { sendsTraffic, type InvocationContext, type ToolResources, type ToolSpec } from '../tools/types';
 import { validateInput } from '../tools/json-schema';
 import { truncate } from '../util/misc';
 import type { ApprovalQueue } from './approvals';
 import type { Guardian } from './guardian';
+import { RunReads, outboundFindings } from './outbound';
 import type { PolicyEngine } from './policy-engine';
 import type { RateLimiter } from './rate-limiter';
 import type { Redactor } from './redactor';
@@ -32,6 +33,9 @@ const MAX_OUTPUT = 24_000;
  * redact → audit.
  */
 export class ToolGate {
+  /** What each recent agent run read on this computer, so sending it onto the internet asks first. */
+  private readonly reads = new RunReads();
+
   constructor(
     private readonly d: {
       registry: ToolRegistry;
@@ -93,6 +97,8 @@ export class ToolGate {
 
     const decision = await this.d.policy.evaluate(tool, resources);
     const findings = this.d.guardian.reviewCall(tool, input, resources);
+    // Onto the network: data sent out, and what this run read here, ask first (the red-team review, 2.7.1).
+    if (sendsTraffic(tool) || (resources.urls?.length ?? 0) > 0) findings.push(...outboundFindings(input, resources, this.reads, ctx.runId ?? null));
     if (this.d.policy.policy.ai.guardianModelReview && tool.risk !== 'read' && this.d.license.has('guardian.model')) {
       findings.push(...(await this.d.guardian.modelReview(tool, input)));
     }
@@ -161,6 +167,8 @@ export class ToolGate {
       // output's.
       const redacted = this.d.redactor.redact(cleanToolText(out.output));
       const outputFindings = this.d.guardian.scanOutput(redacted.text);
+      // What an agent run read on this computer (not from the internet), remembered as fingerprints for the run.
+      if (ctx.runId && !sendsTraffic(tool) && (tool.risk === 'read' || tool.risk === 'sensitive')) this.reads.record(ctx.runId, out.output);
       const durationMs = Date.now() - started;
       this.d.audit.append({
         category: 'tool',
