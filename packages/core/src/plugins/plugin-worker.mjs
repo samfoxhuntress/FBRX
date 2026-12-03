@@ -7,9 +7,16 @@ import { pathToFileURL } from 'node:url';
 // ---- Isolation, applied before any plugin code loads ---------------------------------------------------------------
 // Node's permission model (enabled by the host) confines file access and blocks child processes, workers and native
 // addons, but it does not cover the network. A plugin may only reach hosts its manifest declares, through the host's
-// ctx.http broker, so direct network and process-control modules and globals are removed here.
-const DENIED_BUILTINS = new Set(['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises', 'child_process', 'cluster', 'worker_threads', 'inspector', 'inspector/promises']);
-const isDenied = (id) => DENIED_BUILTINS.has(String(id).replace(/^node:/, ''));
+// ctx.http broker, so it loads only the built-in modules listed here. A list of what is refused was not enough: Node's
+// own _http_client and _tls_wrap made requests past it, and tty's streams are network sockets underneath.
+const ALLOWED_BUILTINS = new Set([
+  'assert', 'assert/strict', 'async_hooks', 'buffer', 'console', 'constants', 'crypto', 'diagnostics_channel', 'events',
+  'fs', 'fs/promises', 'module', 'os', 'path', 'path/posix', 'path/win32', 'perf_hooks', 'process', 'punycode',
+  'querystring', 'readline', 'readline/promises', 'stream', 'stream/consumers', 'stream/promises', 'stream/web',
+  'string_decoder', 'timers', 'timers/promises', 'url', 'util', 'util/types', 'zlib',
+]);
+const builtin = (id) => module.isBuiltin(String(id));
+const isDenied = (id) => builtin(id) && !ALLOWED_BUILTINS.has(String(id).replace(/^node:/, ''));
 const denied = (id) => Object.assign(new Error(`FBRX plugins cannot use "${id}". Declare "network:<host>" and call ctx.http.fetch instead.`), { code: 'ERR_ACCESS_DENIED' });
 if (typeof module.registerHooks !== 'function') throw new Error('This FBRX OS build needs Node 22.15 or newer to run plugins safely');
 module.registerHooks({

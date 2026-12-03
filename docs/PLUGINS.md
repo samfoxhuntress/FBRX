@@ -106,10 +106,13 @@ Each plugin runs in its own Node process:
 * **Files** — Node's permission model limits reads to the plugin's own folder and writes to its data folder.
 * **Processes** — child processes, worker threads and native addons are refused.
 * **Network** — Node's permission model does not cover sockets, so the worker removes `fetch`, `WebSocket` and
-  `EventSource`, refuses to load `net`, `tls`, `http(s)`, `http2`, `dgram`, `dns`, `child_process`, `cluster`,
-  `worker_threads` and `inspector` (by import, `require` or `process.getBuiltinModule`), forbids installing further
-  module loader hooks, and runs without stdio pipes. The only way out is `ctx.http.fetch`, which the host checks
-  against the manifest's `network:` permissions and the workstation's network policy.
+  `EventSource`, and a plugin loads only these built-in modules (by import, `require` or `process.getBuiltinModule`):
+  `assert`, `async_hooks`, `buffer`, `console`, `constants`, `crypto`, `diagnostics_channel`, `events`, `fs`, `module`,
+  `os`, `path`, `perf_hooks`, `process`, `punycode`, `querystring`, `readline`, `stream`, `string_decoder`, `timers`,
+  `url`, `util` and `zlib` (with their `/promises` and similar parts). Everything else is refused, Node's own internal
+  modules (`_http_client`, `_tls_wrap`) and `tty` included. The worker also forbids installing further module loader
+  hooks and runs without stdio pipes. The only way out is `ctx.http.fetch`, which the host checks against the
+  manifest's `network:` permissions and the workstation's network policy.
 * **Secrets, storage, notifications** — brokered by the host and checked against the manifest.
 
 Crashes are contained (the host restarts the worker with backoff) and every call is audited. This is defense in
