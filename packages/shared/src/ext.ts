@@ -1539,6 +1539,8 @@ export interface ExtMethods {
   'view.import': (p: { fileName: string; data: string }) => { added: number; skipped: number; bookmarks: ConsoleBookmark[] };
   /** FBRX View: remembers a remote desktop login that worked (encrypted in the vault). */
   'view.saveLogin': (p: { protocol: RemoteProtocol; host: string; port: number; username?: string; password: string }) => Ok;
+  /** FBRX View: files sent to a remote desktop, for the audit log (refused when the organization turned files off). */
+  'view.filesSent': (p: { host: string; port: number; files: Array<{ name: string; bytes: number }> }) => Ok;
   'net.port': (p: { host: string; port: number }) => { open: boolean; ms: number | null };
   'net.adapters': () => NetAdapter[];
   'net.setIp': (p: { alias: string; mode: 'dhcp' | 'static' | 'secondary' | 'removeSecondary'; ip?: string; prefix?: number | string; gateway?: string; dns?: string[] }) => ElevatedResult;
@@ -1804,6 +1806,7 @@ export interface ExtEvents {
 export const EXT_USER_ONLY: readonly (keyof ExtMethods)[] = [
   'view.open',
   'view.saveLogin',
+  'view.filesSent',
   'view.import',
   'view.saveSnippet',
   'view.removeSnippet',

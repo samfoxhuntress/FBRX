@@ -8401,6 +8401,22 @@ body.popout .fx-page-header p {
   border: 0;
   border-radius: 0;
 }
+/* Files dropped on a remote desktop go there: the screen says it can take them. */
+.view-canvas.view-dropping {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+/* Files copied over there, offered here; or a transfer under way. */
+.view-files-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 13px;
+}
 .view-overlay {
   position: absolute;
   left: 50%;

@@ -543,6 +543,16 @@ export const SettingsSchema = z.object({
     /** A copied password or 2-step code leaves the clipboard after this many seconds (0 = it stays). */
     clearClipboardSeconds: z.number().int().min(0).max(600),
   }),
+  /**
+   * FBRX View: what a remote session shares with this computer. FBRX Command can turn either off (and lock it), for
+   * computers where nothing may come or go that way.
+   */
+  view: z.object({
+    /** The clipboard, both ways: text (and pictures, on remote desktop). */
+    clipboard: z.boolean(),
+    /** Files: sent to the other computer and saved here from it (remote desktop, and SSH's Files). */
+    files: z.boolean(),
+  }),
   updates: z.object({
     channel: z.enum(UPDATE_CHANNELS),
     autoDownload: z.boolean(),
@@ -826,6 +836,10 @@ export const DEFAULT_SETTINGS: Settings = {
     offerToSave: true,
     neverSave: [],
     clearClipboardSeconds: 30,
+  },
+  view: {
+    clipboard: true,
+    files: true,
   },
   updates: {
     channel: 'stable',

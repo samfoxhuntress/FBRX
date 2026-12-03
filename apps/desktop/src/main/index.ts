@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { hostname, userInfo } from 'node:os';
@@ -703,6 +703,26 @@ function registerIpc() {
     return r.canceled ? null : r.filePaths[0] ?? null;
   });
   ipcMain.handle('fbrx:reveal', (e, p: string) => trusted(e) && typeof p === 'string' && shell.showItemInFolder(p));
+  // FBRX View: a file copied on a remote desktop, saved here (Downloads → FBRX View), unless the organization said no.
+  ipcMain.handle('fbrx:viewSave', (e, p: { name?: unknown; data?: unknown; host?: unknown }) => {
+    if (!trusted(e) || !kernel) return { ok: false, error: 'Not available' };
+    if (!kernel.settings.get().view.files) return { ok: false, error: 'Your organization turned files off for FBRX View' };
+    if (!(p?.data instanceof ArrayBuffer) && !ArrayBuffer.isView(p?.data)) return { ok: false, error: 'No file' };
+    const view = p.data as ArrayBuffer | ArrayBufferView;
+    const bytes = view instanceof ArrayBuffer ? Buffer.from(view) : Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+    const host = typeof p.host === 'string' ? p.host.slice(0, 253) : '';
+    // Its own name only: no folders, no characters a file name cannot hold, never empty.
+    const name = (typeof p.name === 'string' ? basename(p.name.replace(/\\/g, '/')) : '').replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^\.+/, '').slice(0, 200) || 'file';
+    const dir = join(app.getPath('downloads'), 'FBRX View');
+    mkdirSync(dir, { recursive: true });
+    const dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    let path = join(dir, name);
+    for (let n = 2; existsSync(path); n++) path = join(dir, `${stem} (${n})${ext}`);
+    writeFileSync(path, bytes, { flag: 'wx' });
+    kernel.audit.append({ category: 'network', action: 'view.files.saved', actor: 'user', target: host || null, outcome: 'success', details: { name: basename(path), bytes: bytes.length } });
+    return { ok: true, path };
+  });
   // Opens a file the agent made or was given in its app; nothing outside the FBRX folder and the workspace.
   ipcMain.handle('fbrx:openFile', async (e, p: unknown) => {
     if (!trusted(e) || typeof p !== 'string' || !kernel?.output.holds(p) || !existsSync(p)) return false;

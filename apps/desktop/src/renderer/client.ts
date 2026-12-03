@@ -34,6 +34,8 @@ interface Bridge {
   copyText?(text: string): Promise<void>;
   /** Copies a password or code: kept out of the clipboard history and cleared after a while. */
   copySecret?(text: string): Promise<void>;
+  /** FBRX View: saves a file copied on a remote desktop in Downloads → FBRX View. */
+  viewSave?(p: { name: string; data: ArrayBuffer; host: string }): Promise<{ ok: boolean; path?: string; error?: string }>;
   /** Opens a page of FBRX in a window of its own, beside the main one (a terminal, the chat…). */
   popOut?(route: string): Promise<boolean>;
   /** In a popped-out window: keep it on top, put it beside the main window, or bring the main window forward. */

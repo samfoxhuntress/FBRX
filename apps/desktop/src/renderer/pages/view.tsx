@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectionProtocol, ConsoleBookmark, ConsoleSession, RemoteProtocol, ViewOpen } from '@fbrx/shared';
-import { Button, Callout, Empty, Field, Icons, Input, Modal, Status, Toggle, timeAgo, useToast, type IconName } from '@fbrx/ui';
-import { call, onEvent } from '../client';
+import type { FileInfo, RdpFileTransferProvider } from '@devolutions/iron-remote-desktop-rdp';
+import { Button, Callout, Empty, Field, Icons, Input, MenuButton, Modal, Status, Toggle, formatBytes, timeAgo, useConfirm, useToast, type IconName } from '@fbrx/ui';
+import { bridge, call, onEvent, readClipboard } from '../client';
+import { RDP_KEYS, keysym } from '../view-keys';
 import { ConnectDialog, ConsoleScreen, KIND, KindSwitch, useFillHeight, type ConnectTarget } from '../consoles';
 import { useConsoleSessions, useCore } from '../hooks';
 import { askAgent } from '../widgets';
@@ -334,17 +336,47 @@ function ScreenLogin({
 
 type ScreenState = { s: 'connecting' } | { s: 'live' } | { s: 'password' } | { s: 'ended'; why: string } | { s: 'failed'; why: string };
 
+/** What a remote screen shares with this computer (Settings → view; FBRX Command can turn either off). */
+interface Share {
+  clipboard: boolean;
+  files: boolean;
+}
+
+/** What a remote screen does besides the keyboard and mouse. */
+interface ScreenCtl {
+  ctrlAltDel: () => void;
+  meta?: () => void;
+  scale: (fit: boolean) => void;
+  password?: (p: string) => void;
+  stop: () => void;
+  /** Puts this computer's clipboard there and pastes it. */
+  paste?: (text: string) => Promise<void> | void;
+  /** Types the text key by key, for screens that take no paste (a sign-in screen). */
+  type?: (text: string) => void;
+  /** Remote desktop's files, both ways (null where files are off). */
+  files?: RdpFileTransferProvider | null;
+}
+
+/** How much Type it types at once: a password or a line, not a document. */
+const TYPE_LIMIT = 2000;
+
 /** One remote screen: RDP (IronRDP) or VNC (noVNC), through the app's proxy. */
 function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; onEnd: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const height = useFillHeight(box, [], { gap: 12, min: 320 });
   const [state, setState] = useState<ScreenState>({ s: 'connecting' });
   const [fit, setFit] = useState(true);
-  const ctl = useRef<{ ctrlAltDel: () => void; meta?: () => void; scale: (fit: boolean) => void; password?: (p: string) => void; stop: () => void } | null>(null);
+  const ctl = useRef<ScreenCtl | null>(null);
   const toast = useToast();
   const [retry, setRetry] = useState(0);
   const [askPw, setAskPw] = useState('');
   const o = tab.open;
+  const settings = useCore('settings.get', undefined, ['settings.changed']);
+  const share: Share = { clipboard: settings.data?.settings.view?.clipboard !== false, files: settings.data?.settings.view?.files !== false };
+  // Files copied over there, offered to save here.
+  const [remoteFiles, setRemoteFiles] = useState<FileInfo[]>([]);
+  const [moving, setMoving] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   const remember = (password: string) => {
     if (!tab.remember || !password || o.saved) return;
@@ -358,7 +390,11 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
     if (!el) return;
     let stopped = false;
     setState({ s: 'connecting' });
-    const stop = o.protocol === 'rdp' ? startRdp(el, o, setState, ctl, remember, () => stopped) : startVnc(el, o, setState, ctl, remember, () => stopped);
+    setRemoteFiles([]);
+    const stop =
+      o.protocol === 'rdp'
+        ? startRdp(el, o, setState, ctl, remember, () => stopped, share, (files) => setRemoteFiles(files))
+        : startVnc(el, o, setState, ctl, remember, () => stopped, share);
     return () => {
       stopped = true;
       stop();
@@ -367,6 +403,74 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
     // A new ticket is needed to connect again (they are used once): Reconnect asks for one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.token, retry]);
+
+  const live = state.s === 'live';
+  const clipboardText = async () => {
+    try {
+      return await navigator.clipboard.readText();
+    } catch {
+      return '';
+    }
+  };
+  const paste = async () => {
+    const text = await clipboardText();
+    if (o.protocol === 'vnc' && !text) return toast.info('Nothing to paste', 'Copy some text on this computer first.');
+    await ctl.current?.paste?.(text);
+  };
+  const typeIt = async () => {
+    const text = (await clipboardText()).replace(/\r\n/g, '\n');
+    if (!text) return toast.info('Nothing to type', 'Copy the text on this computer first: Type it types what you copied.');
+    if (text.length > TYPE_LIMIT) return toast.warning('That is a lot to type', `Type it types up to ${TYPE_LIMIT.toLocaleString()} characters (a password or a line). Paste a longer text instead.`);
+    ctl.current?.type?.(text);
+  };
+  const where = o.bookmark.label || o.bookmark.host;
+  /** Files from here, onto the other computer's clipboard: pasted in a folder there. */
+  const sendFiles = async (files: Array<File | { file: File | null; name: string; size: number; isDirectory?: boolean }>) => {
+    const ft = ctl.current?.files;
+    const real = files.filter((f) => !('isDirectory' in f && f.isDirectory));
+    if (!ft || !real.length) return;
+    setMoving(`Sending ${real.length === 1 ? real[0]!.name : `${real.length} files`}…`);
+    try {
+      await ft.uploadFiles(files as File[]).completion;
+      await call('view.filesSent', { host: o.bookmark.host, port: o.bookmark.port, files: real.map((f) => ({ name: f.name, bytes: f.size })) }).catch(() => undefined);
+      toast.success(real.length === 1 ? `${real[0]!.name} is ready on ${where}` : `${real.length} files are ready on ${where}`, 'Open a folder there and paste (Ctrl+V).');
+    } catch (e) {
+      toast.error('The files did not go', (e as Error).message);
+    } finally {
+      setMoving(null);
+    }
+  };
+  /** Files copied over there, saved here (Downloads → FBRX View). */
+  const saveFiles = async () => {
+    const ft = ctl.current?.files;
+    if (!ft || !bridge.viewSave) return;
+    const list = remoteFiles;
+    let saved = 0;
+    let last: string | undefined;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        setMoving(`Saving ${list[i]!.name} (${i + 1} of ${list.length})…`);
+        const blob = await ft.downloadFile(list[i]!, i).completion;
+        const r = await bridge.viewSave({ name: list[i]!.name, data: await blob.arrayBuffer(), host: o.bookmark.host });
+        if (!r.ok) throw new Error(r.error ?? 'It was not saved');
+        saved++;
+        last = r.path;
+      }
+      setRemoteFiles([]);
+      toast.success(saved === 1 ? `Saved ${list[0]!.name}` : `Saved ${saved} files`, 'In Downloads → FBRX View.', last ? { label: 'Show', onClick: () => void bridge.reveal?.(last!) } : undefined);
+    } catch (e) {
+      toast.error(saved ? `Saved ${saved} of ${list.length}` : 'Not saved', (e as Error).message);
+    } finally {
+      setMoving(null);
+    }
+  };
+  const pickFiles = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.onchange = () => void sendFiles([...(input.files ?? [])]);
+    input.click();
+  };
 
   const reconnect = async () => {
     try {
@@ -397,6 +501,48 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
             Start key
           </Button>
         )}
+        <MenuButton
+          label="Clipboard"
+          icon="clipboard"
+          items={[
+            {
+              label: 'Paste here',
+              icon: 'clipboard',
+              disabled: !live || !share.clipboard,
+              hint: share.clipboard ? 'What you copied on this computer, pasted there' : 'Your organization turned the clipboard off for FBRX View',
+              onSelect: () => void paste(),
+            },
+            {
+              label: 'Type it',
+              icon: 'type',
+              disabled: !live || !share.clipboard,
+              hint: 'Types what you copied, key by key: for sign-in screens and other places that take no paste',
+              onSelect: () => void typeIt(),
+            },
+          ]}
+        />
+        {o.protocol === 'rdp' && (
+          <MenuButton
+            label="Files"
+            icon="folder"
+            items={[
+              {
+                label: 'Send files…',
+                icon: 'upload',
+                disabled: !live || !share.files || !!moving,
+                hint: share.files ? 'Then paste them in a folder there (Ctrl+V). You can also drop files on the screen.' : 'Your organization turned files off for FBRX View',
+                onSelect: pickFiles,
+              },
+              {
+                label: 'Save what was copied there',
+                icon: 'download',
+                disabled: !live || !share.files || !remoteFiles.length || !!moving,
+                hint: share.files ? 'Copy files over there (Ctrl+C), then save them here, in Downloads → FBRX View' : 'Your organization turned files off for FBRX View',
+                onSelect: () => void saveFiles(),
+              },
+            ]}
+          />
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -421,7 +567,45 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
           </Button>
         )}
       </div>
-      <div ref={box} className="view-canvas" style={{ height: height ?? undefined }} />
+      {(moving || remoteFiles.length > 0) && (
+        <div className="view-files-bar">
+          {moving ? (
+            <span>{moving}</span>
+          ) : (
+            <>
+              <Icons.download size={15} />
+              <span>
+                {remoteFiles.length === 1 ? `${remoteFiles[0]!.name} (${formatBytes(remoteFiles[0]!.size)})` : `${remoteFiles.length} files (${formatBytes(remoteFiles.reduce((n, f) => n + f.size, 0))})`} copied on {where}
+              </span>
+              <span className="fx-spacer" />
+              <Button size="sm" variant="primary" icon="download" onClick={() => void saveFiles()}>
+                Save here
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setRemoteFiles([])}>
+                Not now
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      <div
+        ref={box}
+        className={`view-canvas${dragging ? ' view-dropping' : ''}`}
+        style={{ height: height ?? undefined }}
+        onDragOver={(e) => {
+          if (o.protocol !== 'rdp' || !share.files || !live || !e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          setDragging(false);
+          const ft = ctl.current?.files;
+          if (o.protocol !== 'rdp' || !share.files || !live || !ft) return;
+          e.preventDefault();
+          void ft.handleDrop(e.nativeEvent).then((files) => sendFiles(files as never));
+        }}
+      />
       {state.s === 'password' && (
         <form
           className="view-overlay"
@@ -463,17 +647,20 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
 
 // ------------------------------------------------------------------------------------------------ RDP (IronRDP)
 
-let rdpReady: Promise<{ Backend: unknown; enableCredssp: (on: boolean) => unknown }> | null = null;
+type RdpModule = typeof import('@devolutions/iron-remote-desktop-rdp');
+let rdpReady: Promise<{ Backend: RdpModule['Backend']; enableCredssp: (on: boolean) => unknown; Files: RdpModule['RdpFileTransferProvider'] }> | null = null;
 
 /** IronRDP's client: loaded the first time a remote desktop opens (it is large), then kept. */
 function loadRdp() {
   rdpReady ??= (async () => {
     const [rdp] = await Promise.all([import('@devolutions/iron-remote-desktop-rdp'), import('@devolutions/iron-remote-desktop')]);
     await rdp.init('WARN');
-    return { Backend: rdp.Backend, enableCredssp: rdp.enableCredssp as (on: boolean) => unknown };
+    return { Backend: rdp.Backend, enableCredssp: rdp.enableCredssp as (on: boolean) => unknown, Files: rdp.RdpFileTransferProvider };
   })();
   return rdpReady;
 }
+
+
 
 interface IronError {
   kind?: () => number;
@@ -498,11 +685,34 @@ export function rdpError(err: unknown): string {
   return text.split('\n')[0]!.slice(0, 300) || 'The connection failed.';
 }
 
-function startRdp(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => void, ctl: React.MutableRefObject<unknown>, remember: (pw: string) => void, stopped: () => boolean): () => void {
-  let ui: { connect: (c: unknown) => Promise<{ run: () => Promise<{ reason: () => string }> }>; configBuilder: () => Record<string, (...a: unknown[]) => unknown>; setVisibility: (v: boolean) => void; setScale: (s: number) => void; ctrlAltDel: () => void; metaKey: () => void; shutdown: () => void } | null = null;
+function startRdp(
+  el: HTMLElement,
+  o: ViewOpen,
+  setState: (s: ScreenState) => void,
+  ctl: React.MutableRefObject<ScreenCtl | null>,
+  remember: (pw: string) => void,
+  stopped: () => boolean,
+  share: Share,
+  onFiles: (files: FileInfo[]) => void,
+): () => void {
+  let ui: {
+    connect: (c: unknown) => Promise<{ run: () => Promise<{ reason: () => string }> }>;
+    configBuilder: () => Record<string, (...a: unknown[]) => unknown>;
+    setVisibility: (v: boolean) => void;
+    setScale: (s: number) => void;
+    ctrlAltDel: () => void;
+    metaKey: () => void;
+    ctrlV: () => void;
+    shutdown: () => void;
+    setEnableClipboard: (on: boolean) => void;
+    setEnableAutoClipboard: (on: boolean) => void;
+    sendClipboardData: () => Promise<void>;
+    enableFileTransfer: (p: unknown) => unknown;
+  } | null = null;
   let host: HTMLElement | null = null;
+  let files: RdpFileTransferProvider | null = null;
   void loadRdp()
-    .then(({ Backend }) => {
+    .then(({ Backend, Files }) => {
       if (stopped()) return;
       host = document.createElement('iron-remote-desktop');
       host.setAttribute('scale', 'fit');
@@ -511,6 +721,20 @@ function startRdp(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
       host.addEventListener('ready', (ev) => {
         ui = (ev as CustomEvent).detail.irgUserInteraction;
         if (!ui || stopped()) return;
+        // The live session comes to the file provider once connected: kept here too, to type into it.
+        let session: { applyInputs: (t: unknown) => void } | null = null;
+        const keep = (s: unknown) => void (session = s as typeof session);
+        if (share.files) {
+          const ft = new Files();
+          const set = ft.setSession.bind(ft);
+          ft.setSession = (s) => (keep(s), set(s));
+          files = ui.enableFileTransfer(ft) as RdpFileTransferProvider;
+          // Files copied over there (folders come as the files in them).
+          files.on('files-available', (list) => onFiles(list.filter((f) => !f.isDirectory)));
+        } else ui.enableFileTransfer({ getBuilderExtensions: () => [], setSession: keep, dispose: () => undefined });
+        // Files need the clipboard's channel; what was copied crosses by itself only when the clipboard is on.
+        ui.setEnableClipboard(share.clipboard || share.files);
+        ui.setEnableAutoClipboard(share.clipboard);
         type Builder = { withDestination: (v: string) => Builder; withProxyAddress: (v: string) => Builder; withAuthToken: (v: string) => Builder; withUsername: (v: string) => Builder; withPassword: (v: string) => Builder; withServerDomain: (v: string) => Builder; withDesktopSize: (v: { width: number; height: number }) => Builder; build: () => unknown };
         const b = ui.configBuilder() as unknown as Builder;
         let c = b.withDestination(o.destination).withProxyAddress(o.url).withAuthToken(o.token).withUsername(o.username).withPassword(o.password);
@@ -530,6 +754,26 @@ function startRdp(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
               meta: () => ui?.metaKey(),
               scale: (fit: boolean) => ui?.setScale(fit ? 1 : 3),
               stop: () => ui?.shutdown(),
+              paste: async () => {
+                await ui?.sendClipboardData();
+                ui?.ctrlV();
+              },
+              type: (text: string) => {
+                if (!session) return;
+                const t = new Backend.InputTransaction();
+                for (const ch of text.slice(0, TYPE_LIMIT)) {
+                  const code = RDP_KEYS[ch];
+                  if (code !== undefined) {
+                    t.addEvent(Backend.DeviceEvent.keyPressed(code));
+                    t.addEvent(Backend.DeviceEvent.keyReleased(code));
+                  } else {
+                    t.addEvent(Backend.DeviceEvent.unicodePressed(ch));
+                    t.addEvent(Backend.DeviceEvent.unicodeReleased(ch));
+                  }
+                }
+                session.applyInputs(t);
+              },
+              files,
             };
             info
               .run()
@@ -547,15 +791,32 @@ function startRdp(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
     } catch {
       /* already gone */
     }
+    files?.dispose();
     host?.remove();
   };
 }
 
 // --------------------------------------------------------------------------------------------- VNC (noVNC)
 
-function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => void, ctl: React.MutableRefObject<unknown>, remember: (pw: string) => void, stopped: () => boolean): () => void {
+function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => void, ctl: React.MutableRefObject<ScreenCtl | null>, remember: (pw: string) => void, stopped: () => boolean, share: Share): () => void {
   let rfb: import('@novnc/novnc').default | null = null;
   let live = false;
+  // Text copied here goes there when the pointer comes onto the screen (screen sharing carries text only).
+  let lastSent = '';
+  const offer = () => {
+    if (!share.clipboard || !live) return;
+    void navigator.clipboard
+      .readText()
+      .then((text) => {
+        if (text && text !== lastSent) {
+          lastSent = text;
+          rfb?.clipboardPasteFrom(text);
+        }
+      })
+      .catch(() => undefined);
+  };
+  el.addEventListener('mouseenter', offer);
+  el.addEventListener('focusin', offer);
   void import('@novnc/novnc')
     .then(({ default: RFB }) => {
       if (stopped()) return;
@@ -570,6 +831,14 @@ function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
         remember(o.password);
       });
       rfb.addEventListener('credentialsrequired', () => setState({ s: 'password' }));
+      // Text copied over there comes here.
+      rfb.addEventListener('clipboard', (e) => {
+        const text = (e as CustomEvent<{ text?: string }>).detail?.text;
+        if (share.clipboard && text) {
+          lastSent = text;
+          void navigator.clipboard.writeText(text).catch(() => undefined);
+        }
+      });
       rfb.addEventListener('securityfailure', (e) => setState({ s: 'failed', why: (e as CustomEvent).detail?.reason || 'The password was not accepted.' }));
       rfb.addEventListener('disconnect', (e) => {
         if (stopped()) return;
@@ -581,10 +850,23 @@ function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
         scale: (fit: boolean) => rfb && ((rfb.scaleViewport = fit), (rfb.clipViewport = !fit)),
         password: (password: string) => rfb?.sendCredentials({ username: o.username || undefined, password }),
         stop: () => rfb?.disconnect(),
+        paste: (text: string) => {
+          if (!rfb || !text) return;
+          lastSent = text;
+          rfb.clipboardPasteFrom(text);
+          rfb.sendKey(0xffe3, 'ControlLeft', true);
+          rfb.sendKey(0x76, 'KeyV');
+          rfb.sendKey(0xffe3, 'ControlLeft', false);
+        },
+        type: (text: string) => {
+          for (const ch of text.slice(0, TYPE_LIMIT)) rfb?.sendKey(keysym(ch), null);
+        },
       };
     })
     .catch((err) => setState({ s: 'failed', why: `The screen sharing client did not load: ${(err as Error).message}` }));
   return () => {
+    el.removeEventListener('mouseenter', offer);
+    el.removeEventListener('focusin', offer);
     try {
       rfb?.disconnect();
     } catch {
@@ -597,9 +879,20 @@ function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
 // ------------------------------------------------------------------------------------------------ consoles
 
 function ConsoleTab({ session }: { session: ConsoleSession | null }) {
+  const toast = useToast();
+  const { confirm, dialog } = useConfirm();
   if (!session) return <Empty title="This console has closed" />;
+  /** What was copied on this computer, typed into the console. Several lines run as several commands: asked first. */
+  const paste = async () => {
+    const text = (await readClipboard()).replace(/\r\n/g, '\n');
+    if (!text) return toast.info('Nothing to paste', 'Copy some text on this computer first.');
+    const lines = text.replace(/\n$/, '').split('\n').length;
+    if (lines > 1 && !(await confirm({ title: `Paste ${lines} lines?`, body: 'Each line goes to the device as a command, as if you typed it and pressed Enter.', confirmLabel: 'Paste them' }))) return;
+    await call('console.write', { id: session.id, data: text }).catch((e) => toast.error('Could not paste', (e as Error).message));
+  };
   return (
     <div className="view-console">
+      {dialog}
       <div className="view-screen-bar">
         <Status tone={session.state === 'open' ? 'good' : 'critical'}>{session.state === 'open' ? 'Connected' : 'Closed'}</Status>
         <span className="fx-muted">
@@ -607,6 +900,11 @@ function ConsoleTab({ session }: { session: ConsoleSession | null }) {
           {session.host}
         </span>
         <span className="fx-spacer" />
+        {session.state === 'open' && (
+          <Button size="sm" variant="ghost" icon="clipboard" onClick={() => void paste()} title="Paste what you copied on this computer (also Ctrl+V, or right-click)">
+            Paste
+          </Button>
+        )}
         {session.state === 'open' && <QuickCommands sessionId={session.id} />}
         <Button size="sm" variant="ghost" icon="sparkles" onClick={() => askAgent('Look at my console session in FBRX View and help me with it.', { console: session.id, host: session.host, protocol: session.protocol })}>
           Ask Fabrix

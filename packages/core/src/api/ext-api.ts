@@ -922,6 +922,12 @@ export function buildExtApi(k: Kernel): Record<keyof ExtMethods, Handler> {
       k.consoles.rememberRemoteLogin(q.protocol, q.host, q.port, q.username ?? '', q.password);
       return { ok: true };
     },
+    'view.filesSent': (p) => {
+      const q = z.object({ host: z.string().trim().min(1).max(253), port: z.number().int().min(1).max(65535), files: z.array(z.object({ name: z.string().max(260), bytes: z.number().int().min(0) })).min(1).max(1000) }).parse(p);
+      if (!k.settings.get().view.files) throw new CoreError('FORBIDDEN', 'Your organization turned files off for FBRX View');
+      k.audit.append({ category: 'network', action: 'view.files.sent', actor: 'user', target: `rdp://${q.host}:${q.port}`, outcome: 'success', details: { files: q.files.length, bytes: q.files.reduce((n, f) => n + f.bytes, 0), names: q.files.slice(0, 20).map((f) => f.name.slice(0, 120)) } });
+      return { ok: true };
+    },
     'console.removeBookmark': (p) => {
       const q = z.object({ id: z.string().min(1).max(64), forgetPassword: z.boolean().optional() }).parse(p);
       k.consoles.removeBookmark(q.id, q.forgetPassword);

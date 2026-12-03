@@ -40,6 +40,23 @@ them if you say so. Folders, web pages and other kinds of entries are left out, 
 * **Quick commands** (console tabs): the commands you type often, saved once (*Edit quick commands*) and typed into the
   console with one click. They are typed without Enter, so you read them first and press Enter yourself.
 
+## Copy, paste and files
+
+* **The clipboard works both ways.** On a remote desktop, text and pictures you copy on either computer can be pasted
+  on the other. Screen sharing (VNC) carries text: what you copy over there comes here, and what you copied here goes
+  there when the pointer comes onto its screen.
+* **Clipboard → Paste here** pastes what you copied on this computer into the other one.
+* **Clipboard → Type it** types what you copied, key by key, up to 2,000 characters: for a sign-in screen, or anywhere
+  that takes no paste.
+* **Console tabs** (SSH and Telnet): **Paste** in the bar, Ctrl+V or right-click → Paste. Several lines ask first, since
+  each line goes to the device as a command. Ctrl+C with text selected copies it.
+* **Files, on a remote desktop**: drop files on its screen, or **Files → Send files…**, then open a folder over there and
+  paste (Ctrl+V). The other way: copy files over there (Ctrl+C) and View offers **Save here**; they go in your
+  Downloads folder, under *FBRX View*. Folders come as the files in them.
+* Every file sent or saved is in the audit log (its name and size), and so is every connection.
+* **An organization can turn the clipboard or files off** for View (Settings `view.clipboard` and `view.files`, from
+  FBRX Command): the menus then say so.
+
 ## Passwords
 
 With **Keep the password in the vault once it works** on, the password goes into the FBRX vault (encrypted on this

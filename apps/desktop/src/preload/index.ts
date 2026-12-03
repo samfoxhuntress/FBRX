@@ -31,6 +31,7 @@ const api = {
   },
   dialog: (opts: { kind: 'file' | 'folder' | 'save'; title?: string; filters?: Array<{ name: string; extensions: string[] }>; defaultPath?: string }) => ipcRenderer.invoke('fbrx:dialog', opts) as Promise<string | null>,
   reveal: (path: string) => ipcRenderer.invoke('fbrx:reveal', path),
+  viewSave: (p: { name: string; data: ArrayBuffer; host: string }) => ipcRenderer.invoke('fbrx:viewSave', p) as Promise<{ ok: boolean; path?: string; error?: string }>,
   openFile: (path: string) => ipcRenderer.invoke('fbrx:openFile', path),
   openExternal: (url: string) => ipcRenderer.invoke('fbrx:openExternal', url),
   appInfo: () => ipcRenderer.invoke('fbrx:app'),
