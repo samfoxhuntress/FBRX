@@ -87,7 +87,9 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
   }, [tab, kind]);
   const mine = kind === 'mesh' ? MESH_TABS : AI_TABS;
   const fallback: Tab = kind === 'mesh' ? 'assist' : 'models';
-  const active = (mine.includes(tab as Tab) && (tab !== 'log' || app.can('admin')) && (tab !== 'hermes' || app.can('operator')) ? tab : fallback) as Tab;
+  // Hermes Agent is one of the AI providers (beside Claude, OpenAI and the rest) since 2.7.1: ai/hermes opens them.
+  const asked = tab === 'hermes' ? 'provider' : tab;
+  const active = (mine.includes(asked as Tab) && (asked !== 'log' || app.can('admin')) ? asked : fallback) as Tab;
   const s = state.data;
   return (
     <Page
@@ -127,8 +129,7 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
                   ]
                 : [
                     { id: 'models', label: 'Models on this server' },
-                    { id: 'provider', label: 'AI provider' },
-                    ...(app.can('operator') ? [{ id: 'hermes' as const, label: 'Hermes Agent' }] : []),
+                    { id: 'provider', label: 'AI providers' },
                   ]
             }
           />
@@ -137,9 +138,13 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
           {active === 'log' && <RequestLog />}
           {active === 'computers' && <Computers />}
           {active === 'network' && <PreferMesh />}
-          {active === 'provider' && <Provider />}
+          {active === 'provider' && (
+            <>
+              <Provider />
+              {app.can('operator') && <Hermes />}
+            </>
+          )}
           {active === 'models' && <Models />}
-          {active === 'hermes' && <Hermes />}
         </>
       )}
     </Page>
@@ -646,7 +651,9 @@ function Hermes() {
             Look again
           </Button>
         </div>
-        {st?.error && <Callout tone="critical">{st.error}</Callout>}
+        {/* Not installed: the steps say it all. Installed but not starting: why. */}
+        {st?.error && st.found && <Callout tone="critical">{st.error}</Callout>}
+        {st && !st.found && st.error && /core's account|service is not running/.test(st.error) && <Callout tone="warning">{st.error}</Callout>}
         {st && !st.found && (
           <Callout tone="info" title="Install it for its account">
             <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>

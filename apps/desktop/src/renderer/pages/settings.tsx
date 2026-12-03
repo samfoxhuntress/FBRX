@@ -58,7 +58,6 @@ import { KeyRecorder, MacroSettings } from './settings-macros';
 import { SnippetSettings } from './settings-snippets';
 import { VoiceSettings } from './settings-voice';
 import { MemorySettings } from './settings-memory';
-import { AgentsForTheChat, WhereChatsRun } from './settings-agents';
 import { SkillsSettings } from './settings-skills';
 import { PersonalitySettings } from './settings-personality';
 import { AboutVersion, ReleasePanel } from '../release';
@@ -906,10 +905,10 @@ function AgentSettings() {
         </div>
       </Card>
       <ComputerKnowledge />
-      <div style={{ gridColumn: '1 / -1' }}>
-        <WhereChatsRun agentName={s.ai.agentName} server={s.ai.server ?? null} locked={L('ai.server')} onChange={(server) => void patch({ ai: { server } })} />
-        <AgentsForTheChat server={s.ai.server ?? null} agentName={s.ai.agentName} agents={s.ai.agents} locked={L('ai.agents')} ultra={ultra} newChatsOffline={s.ai.newChatsOffline} onStartOnline={L('ai.newChatsOffline') ? null : () => void patch({ ai: { newChatsOffline: false } })} onChange={async (agents) => void (await patch({ ai: { agents } }))} />
-      </div>
+      {/* Where chats run and the agents for the chat (Hermes Agent) are on AI models since 2.7.1, beside the models. */}
+      <Card title="Who answers your chats" subtitle={`Where new chats run (this computer or your FBRX Server), and the agents behind ${s.ai.agentName}: Hermes Agent beside the models.`} actions={<Button size="sm" icon="cpu" onClick={() => navigate('runtime')}>Open AI models</Button>}>
+        <span className="fx-muted">They are on the AI models page now, with Claude, ChatGPT and the rest.</span>
+      </Card>
       <div style={{ gridColumn: '1 / -1' }}>
         <Thinking />
       </div>
