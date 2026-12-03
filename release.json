@@ -1,52 +1,54 @@
 {
   "product": "FBRX OS",
   "stage": "Beta",
-  "version": "2.6.2",
+  "version": "2.7.0",
   "codename": "Weft",
-  "released": "2026-12-01",
+  "released": "2026-12-03",
   "importance": "recommended",
-  "summary": "FBRX 2.6.2 Beta (Weft): fixes for Hermes Agent on Windows and for FBRX Digger's Terminal.",
+  "summary": "FBRX 2.7.0 Beta (Weft): high availability for everything on FBRX Server, Hermes Agent on the server, and Settings → Agent saying who answers when your chats run on a server.",
   "notes": [
-    "Hermes Agent on Windows: FBRX finds its settings where its Windows installer puts them (%LOCALAPPDATA%\\hermes), so AI coordination connects it to FBRX OS's tools and Bring its setup over finds it. Its first starts after an install or an update, slow on Windows, are waited for (up to a minute) instead of failing with \"hermes --version ended with -1\".",
-    "FBRX Digger 1.4.1: the Terminal in its menu opens the Terminal (it showed the Network Center instead)."
+    "Chats on your FBRX Server: Settings → Agent says who answers them there, the server's own agent or Hermes Agent on the server, for you. Hermes Agent on the server answers the people its administrators choose, on their computers too.",
+    "The short menu has a way back to every tool, and Hermes Agent on Windows is found where its installer puts it and given time to start (from 2.6.2).",
+    "FBRX Digger 1.4.2 and FBRX View 1.0.1: a taskbar button of their own on Windows.",
+    "FBRX Server 1.6.0: high availability for virtual machines, file shares and the AI, updates with no downtime, the monthly availability report, and Hermes Agent (see FBRX Server below)."
   ],
-  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.6.2.zip",
-  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.2",
+  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.7.0.zip",
+  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.0",
   "server": {
-    "version": "1.5.1",
-    "released": "2026-11-29",
-    "summary": "FBRX Server 1.5.1: one account per person in the directory, Fabrix on your network for phones and tablets, and FBRX Endpoint's chats on the server's agent.",
+    "version": "1.6.0",
+    "released": "2026-12-03",
+    "summary": "FBRX Server 1.6.0: high availability for everything (virtual machines, file shares, the AI), updates with no downtime, the monthly availability report, and Hermes Agent on the server.",
     "notes": [
-      "One account per person: the directory holds everyone's account from the first sign-in: the sign-in here, what they may do in the console, whether they may use Fabrix on your network, and the same account on the computers that join. Console accounts move into it on update.",
-      "Fabrix on your network (a page for phones and tablets, over HTTPS on its own port): people allowed to use Fabrix sign in with their one account and have their own chats. Administrators and operators get the server's agent, which asks before it changes anything; everyone else gets answers only. On a gate: the name fabrix.lan and a firewall rule per network. A QR code in the console.",
-      "Computers' chats: a computer allowed to ask this server's agent can run its chats here; with Approve, its person answers the agent's questions there. Their chats are their own: the console does not show them.",
+      "Virtual machines in a pair: their disks are copied to the standby a few seconds behind (all the time, every so many minutes, or at set times), and on a takeover they start there in their start order. A switchover moves each machine while it is off. The standby can wait up to an hour before taking over, to ride out a restart.",
+      "A cable straight between the two servers is found by itself, and the copies go over it instead of your network.",
+      "File shares are copied as each file is saved and served on the pair's own address, so computers keep their mapped drives after a takeover.",
+      "The AI is kept ready on the standby, and Update both servers updates the pair with no downtime. The monthly availability report shows each role's uptime and every incident, here and in FBRX Command.",
+      "Hermes Agent on the server (Mesh & AI → Hermes Agent): installed for the AI role's account, first or second behind the chats, for administrators, chosen people and groups or everyone, in the console, on phones and on their computers.",
+      "ISOs → Quick downloads → FBRX Server (newest): a virtual machine that runs FBRX Server starts on the current version.",
       "From 1.1: sudo fbrx-server update check, then sudo fbrx-server update commit."
     ],
-    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.6.1/fbrx-server-1.5.1.tar.gz",
-    "sha256": "f85ce3e73b9926052090e2d8c780d5658bb1b93d62aa48326789f43273f0c708",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.6.1"
+    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.7.0/fbrx-server-1.6.0.tar.gz",
+    "sha256": "ef2dfb75df1d2b367471a2990697febd7cb7370678b08a713410bf677a7ca64e",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.0"
   },
   "digger": {
-    "version": "1.4.1",
-    "released": "2026-12-01",
-    "summary": "FBRX Digger 1.4.1: the Terminal in its menu opens the Terminal.",
+    "version": "1.4.2",
+    "released": "2026-12-03",
+    "summary": "FBRX Digger 1.4.2: a taskbar button of its own on Windows.",
     "notes": [
-      "The Terminal in Digger's menu opens the command line, FBRX/1 and the code lab; it showed the Network Center instead."
+      "On Windows, Digger has its own taskbar button and pinned shortcut, apart from FBRX Endpoint's."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.1",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.1"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.2",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.2"
   },
   "view": {
-    "version": "1.0.0",
-    "released": "2026-11-29",
-    "summary": "FBRX View 1.0.0: FBRX's remote desktop app. Remote desktop (RDP) and screen sharing (VNC) drawn inside it, SSH and Telnet consoles, in tabs.",
+    "version": "1.0.1",
+    "released": "2026-12-03",
+    "summary": "FBRX View 1.0.1: a taskbar button of its own on Windows.",
     "notes": [
-      "Comes with FBRX Endpoint Ultra and Black Hole Edition, and uses Endpoint's license and AI.",
-      "Connections in one list, with search; a login is kept in the vault when you say so.",
-      "Import .rdp files and Remote Desktop Manager exports (never their passwords); quick commands for console tabs.",
-      "With Black Hole Edition: your FBRX Servers, their consoles and command line, handed over from Endpoint."
+      "On Windows, View has its own taskbar button and pinned shortcut, apart from FBRX Endpoint's."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.0",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.0"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.1",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.1"
   }
 }
