@@ -1,0 +1,30 @@
+[Unit]
+Description=Hermes Agent answering one question for the FBRX core
+Documentation=https://github.com/samfoxhuntress/fbrx/blob/main/docs/SERVER.md
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+# Its own account, not the core's: Hermes cannot read the core's folder (everyone's chats, the console's token) or
+# change the server as root (2.7.1). What it may do without asking is up to Hermes's own settings, in its home.
+User=fbrx-hermes
+Group=fbrx-hermes
+Environment=HOME=/var/lib/fbrx-hermes
+WorkingDirectory=/var/lib/fbrx-hermes
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ExecStart=/opt/fbrx-server/node/bin/node /opt/fbrx-server/fbrx-hermes-run.mjs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fbrx-hermes
+InaccessiblePaths=-/var/lib/fbrx-core -/var/lib/fbrx-virtual -/var/lib/fbrx-command -/etc/fbrx-virtual -/etc/fbrx-core
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+RuntimeMaxSec=2h

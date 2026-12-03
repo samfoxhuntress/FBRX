@@ -375,11 +375,14 @@ the console keeps working.
 If you use Hermes Agent, it can answer this server's chats, in the same chat: Fabrix's chat looks and works the same,
 and Hermes does the work behind it. It is off until an administrator turns it on, under **Mesh & AI → Hermes Agent**.
 
-**Install it for the AI role.** The server's AI runs as its own account, `fbrx-core`, so Hermes is installed for that
-account, not yours. In **Terminal** (or over SSH), open a shell as that account with
-`sudo -u fbrx-core -H bash`, install Hermes Agent there with its own installer, and set it up (its model and keys)
+**Install it for its account.** Hermes runs in an account of its own, `fbrx-hermes`, not yours and not the AI role's
+(`fbrx-core`, which holds everyone's chats). In **Terminal** (or over SSH), open a shell as that account with
+`sudo -u fbrx-hermes -H bash`, install Hermes Agent there with its own installer, and set it up (its model and keys)
 until `hermes` works in that shell. Then choose **Look again**: the page shows the version it found, or why it does
 not start. FBRX downloads nothing and installs nothing for it.
+
+*Installed in 2.7.0?* Then it is in the AI role's account, where it no longer runs: the page says so. Install it again
+as above, then remove the old one (as `fbrx-core`: Hermes's own uninstaller, or its folders in `/var/lib/fbrx-core`).
 
 **Turn it on.** In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent** (Fabrix's own agent
 answers whenever Hermes cannot) or **Fabrix's own agent first, then Hermes**. Optional: a **Hermes profile** and a
@@ -398,9 +401,11 @@ chat, get Fabrix's own agent:
   computer says which it is on FBRX Mesh as it syncs with the directory (FBRX OS 2.7.0, FBRX Mesh on), and the tab
   says how many have. The computer's Settings → Agent shows whether Hermes answers there.
 
-**What it may do.** Hermes runs as the AI role's account, as Fabrix's own agent does: it can look around the server
-but not change it as root, and anything it does through FBRX that needs a yes still waits for an administrator. Only
-administrators change these settings; FBRX Virtual's audit log records who changed them.
+**What it may do.** Hermes runs in its own account, started for each question by a small service (`fbrx-hermes.socket`)
+that only the AI role may reach. It can look around the server, but not change it as root, and cannot read the AI
+role's folder: everyone's chats, its keys and the console's token stay out of its reach (2.7.1; in 2.7.0 it ran as the
+AI role's account). What it may do without asking is up to Hermes's own settings. Only administrators change these
+settings; FBRX Virtual's audit log records who changed them.
 
 ## Fabrix on your network (phones and tablets)
 

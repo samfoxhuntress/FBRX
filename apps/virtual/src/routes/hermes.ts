@@ -4,7 +4,7 @@ import { HermesPolicySchema } from '@fbrx/shared';
 import { audited, need, type VirtualContext } from '../context';
 
 /**
- * Hermes Agent on this server, on the console's AI page: whether the AI role's account has it, where it stands among
+ * Hermes Agent on this server, on the console's AI page: whether its own account (fbrx-hermes) has it, where it stands among
  * the agents behind this server's chats, and (administrators) who may have it answer, from the console and from phones.
  */
 export async function hermesRoutes(app: FastifyInstance, ctx: VirtualContext) {

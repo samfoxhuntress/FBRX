@@ -18,10 +18,10 @@ does the work behind it. You choose whose chats it answers; everyone else keeps 
 
 ## Install it for the server's AI
 
-The server's AI runs as its own account, `fbrx-core`, so Hermes goes there, not in your own account.
+Hermes runs in an account of its own, `fbrx-hermes`: not yours, and not the AI role's, which holds everyone's chats.
 
-1. In the console, open **Mesh & AI → Hermes Agent**. It says **not installed for the AI role**.
-2. Open **Terminal** (or connect over SSH) and start a shell as the AI's account: `sudo -u fbrx-core -H bash`.
+1. In the console, open **Mesh & AI → Hermes Agent**. It says **not installed for its account**.
+2. Open **Terminal** (or connect over SSH) and start a shell as Hermes's account: `sudo -u fbrx-hermes -H bash`.
 3. Install Hermes Agent there with its own installer, then set it up (its model and keys) until `hermes` works in that
    shell.
 4. Back on **Hermes Agent**, choose **Look again**. It shows the version it found, or why Hermes does not start.
@@ -44,7 +44,9 @@ The server's AI runs as its own account, `fbrx-core`, so Hermes goes there, not 
 ## Good to know
 
 * **Your chats** says whether Hermes answers yours. Offline chats always stay with Fabrix's own agent.
-* Hermes runs as the server's AI account: it can look around the server but not change it as root, and anything it does
-  through FBRX that needs a yes still waits for an administrator.
+* Hermes runs in its own account: it can look around the server, but not change it as root or read the AI role's chats,
+  keys and settings. What it may do without asking is up to Hermes's own settings.
+* Installed it with FBRX Server 1.6.0 (FBRX OS 2.7.0)? It was in the AI role's account, where it no longer runs: install
+  it again as above.
 * In a high-availability pair, these settings go to the other server too. Install Hermes there as well: the pair's
   page says when the standby does not have it.

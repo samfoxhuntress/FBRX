@@ -141,6 +141,7 @@ import { Scripture } from './scripture/scripture';
 import { AiCoordination } from './aicoord/aicoord';
 import { hermesHome, previewOf, readHermes, secretName } from './aicoord/agent-import';
 import { HermesConnection } from './ai/hermes-runner';
+import { hermesOverSocket } from './ai/hermes-socket';
 import { ConversationStore } from './ai/conversations';
 import { AttachmentStore } from './ai/attachments';
 import { OutputFolder } from './docs/output-folder';
@@ -243,7 +244,8 @@ export class Kernel {
   readonly db: Db;
   readonly meta: MetaStore;
   /** Hermes Agent on this computer, as an agent behind the chat (Settings → Agent → Agents for the chat). */
-  readonly hermes = new HermesConnection();
+  /** Hermes Agent; on FBRX Server in an account of its own, through the socket its service unit names (2.7.1). */
+  readonly hermes = new HermesConnection(process.env.FBRX_HERMES_SOCKET ? { runner: { spawn: hermesOverSocket(process.env.FBRX_HERMES_SOCKET) } } : {});
   /** AI use on this computer by month (the AI usage page and the monthly cloud AI budget). */
   readonly usage: UsageLedger;
   readonly settings: SettingsService;

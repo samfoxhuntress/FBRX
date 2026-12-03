@@ -120,7 +120,20 @@ export class HermesConnection {
   /** The look under way: a page asking again meanwhile waits for it instead of starting Hermes a second time. */
   private checking: { key: string; status: Promise<HermesStatus> } | null = null;
 
-  constructor(private readonly o: { home?: string; spawnImpl?: typeof spawn; versionWaitMs?: number } = {}) {}
+  /**
+   * `runner`: on FBRX Server, Hermes runs in an account of its own (2.7.1), started for each question through
+   * fbrx-hermes.socket (see hermes-socket.ts): the core never starts it as itself, and finds it there, not in its home.
+   */
+  constructor(private readonly o: { home?: string; spawnImpl?: typeof spawn; versionWaitMs?: number; runner?: { spawn: typeof spawn } } = {}) {}
+
+  private get spawnFn(): typeof spawn {
+    return this.o.runner?.spawn ?? this.o.spawnImpl ?? spawn;
+  }
+
+  /** The hermes command: through the runner on a server (it finds Hermes in its own account), else found here. */
+  private locate(command: string | null | undefined): string | null {
+    return this.o.runner ? 'hermes' : findHermes(command, this.o.home);
+  }
 
   /** Whether Hermes Agent is here, and its version (asked again at most once a minute). */
   async status(command?: string | null): Promise<HermesStatus> {
@@ -135,15 +148,23 @@ export class HermesConnection {
   }
 
   private async look(command: string | null | undefined, key: string): Promise<HermesStatus> {
-    const path = findHermes(command, this.o.home);
+    const path = this.locate(command);
     let status: HermesStatus;
     if (!path) status = { found: false, path: null, version: null, error: key ? `${key} is not there` : 'Hermes Agent is not installed on this computer (the hermes command was not found)' };
     else {
       const wait = this.o.versionWaitMs ?? VERSION_WAIT_MS;
-      const r = await this.exec(path, ['--version'], wait).catch((e: Error) => ({ code: null, timedOut: false, out: '', err: e.message }));
+      const r = await this.exec(path, ['--version'], wait).catch((e: NodeJS.ErrnoException) => ({ code: null, timedOut: false, out: '', err: e.message, missing: e.code === 'ENOENT' || e.code === 'ENOSERVICE' }));
+      if (this.o.runner && 'missing' in r && r.missing) {
+        // Installed for the core's own account in 2.7.0: it does not run there any more.
+        const old = findHermes(null, this.o.home);
+        const error = old ? `${r.err}. It is installed for the core's account (from 2.7.0), where it no longer runs: install it again for fbrx-hermes` : r.err;
+        status = { found: false, path: null, version: null, error };
+        this.cached = { at: Date.now(), key, status };
+        return status;
+      }
       // Shown with ~ for the home folder.
       const home = this.o.home ?? homedir();
-      const shown = path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+      const shown = this.o.runner ? 'hermes, in the fbrx-hermes account' : path.startsWith(home) ? `~${path.slice(home.length)}` : path;
       // FBRX stopped it: say so, not a made-up exit code.
       const why = r.timedOut
         ? `hermes --version did not answer within ${Math.round(wait / 1000)} seconds. Its first starts after an install or an update can be that slow on Windows: FBRX looks again in a minute (hermes doctor, in a terminal, says what is wrong)`
@@ -156,7 +177,7 @@ export class HermesConnection {
 
   private exec(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number | null; timedOut: boolean; out: string; err: string }> {
     return new Promise((resolve, reject) => {
-      const child = (this.o.spawnImpl ?? spawn)(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: hermesEnv() });
+      const child = this.spawnFn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: hermesEnv() });
       let out = '';
       let err = '';
       let timedOut = false;
@@ -179,12 +200,12 @@ export class HermesConnection {
 
   /** Asks Hermes Agent one question (in its session, when it has one for this chat) and follows its answer. */
   run(o: { command?: string | null; prompt: string; sessionId?: string | null; profile?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: HermesStreamEvent) => void }): Promise<HermesRunResult> {
-    const path = findHermes(o.command, this.o.home);
+    const path = this.locate(o.command);
     const empty = { input: 0, output: 0 };
     if (!path) return Promise.resolve({ ok: false, text: '', sessionId: o.sessionId ?? null, model: null, exitCode: null, error: 'Hermes Agent is not installed on this computer (the hermes command was not found)', tokens: empty });
     const { args, stdin } = hermesArgs(o);
     return new Promise((resolve) => {
-      const child = (this.o.spawnImpl ?? spawn)(path, args, { cwd: existsSync(o.cwd) ? o.cwd : undefined, stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, env: hermesEnv() });
+      const child = this.spawnFn(path, args, { cwd: existsSync(o.cwd) ? o.cwd : undefined, stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, env: hermesEnv() });
       let sessionId = o.sessionId ?? null;
       let model: string | null = null;
       let written = '';

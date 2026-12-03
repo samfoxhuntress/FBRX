@@ -1,0 +1,16 @@
+[Unit]
+Description=Hermes Agent for the FBRX core, in an account of its own (FBRX Server's ai role)
+Documentation=https://github.com/samfoxhuntress/fbrx/blob/main/docs/SERVER.md
+
+[Socket]
+# Only the core (fbrx-core) may open it: each connection starts fbrx-hermes@.service, as fbrx-hermes, for one question.
+ListenStream=/run/fbrx-hermes/hermes.sock
+SocketUser=fbrx-core
+SocketGroup=fbrx-core
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

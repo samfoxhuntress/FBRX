@@ -17,8 +17,11 @@ import { badRequest } from './errors';
  */
 
 const KEY = 'hermes.policy';
-/** In the server's terminal: a shell as the AI role's account, where Hermes is installed and set up. */
-export const HERMES_SHELL = 'sudo -u fbrx-core -H bash';
+/**
+ * In the server's terminal: a shell as Hermes Agent's own account, where it is installed and set up. Not the AI role's
+ * account (fbrx-core) since 2.7.1: that one holds everyone's chats and the console's token.
+ */
+export const HERMES_SHELL = 'sudo -u fbrx-hermes -H bash';
 /** How often the core is told again (it is told at once after a change here). */
 const PUSH_EVERY_MS = 60_000;
 

@@ -63,7 +63,7 @@ node(join(ROOT, 'scripts/server/build-core.mjs'), [join(OUT, 'fbrx-core')]);
 mkdirSync(join(OUT, 'fbrx-command'), { recursive: true });
 for (const f of ['server.mjs', 'package.json']) cpSync(join(CDIST, f), join(OUT, 'fbrx-command', f));
 cpSync(join(CDIST, 'admin-console'), join(OUT, 'fbrx-command/admin-console'), { recursive: true, filter: (src) => !src.endsWith('.map') });
-for (const f of ['install.sh', 'firstboot.sh', 'fbrx-server', 'fbrx-gate', 'fbrx-virtual.service', 'fbrx-core.service', 'fbrx-command.service', 'fbrx-gate-firewall.service', 'fbrx-server-firstboot.service']) cpSync(join(ROOT, 'scripts/server', f), join(OUT, f));
+for (const f of ['install.sh', 'firstboot.sh', 'fbrx-server', 'fbrx-gate', 'fbrx-virtual.service', 'fbrx-core.service', 'fbrx-hermes.socket', 'fbrx-hermes@.service', 'fbrx-hermes-run.mjs', 'fbrx-command.service', 'fbrx-gate-firewall.service', 'fbrx-server-firstboot.service']) cpSync(join(ROOT, 'scripts/server', f), join(OUT, f));
 writeFileSync(join(OUT, 'VERSION'), `${VERSION}\n`);
 const EXECUTABLE = new Set(['install.sh', 'firstboot.sh', 'fbrx-server', 'fbrx-gate']);
 if (process.platform !== 'win32') for (const f of EXECUTABLE) chmodSync(join(OUT, f), 0o755);

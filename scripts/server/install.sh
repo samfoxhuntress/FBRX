@@ -27,6 +27,11 @@ CORE_DATA=/var/lib/fbrx-core
 CORE_ETC=/etc/fbrx-core
 CORE_UNIT=/etc/systemd/system/fbrx-core.service
 CORE_USER=fbrx-core
+# Hermes Agent, when an administrator installs it, in an account of its own (2.7.1).
+HERMES_DATA=/var/lib/fbrx-hermes
+HERMES_USER=fbrx-hermes
+HERMES_SOCKET_UNIT=/etc/systemd/system/fbrx-hermes.socket
+HERMES_UNIT=/etc/systemd/system/fbrx-hermes@.service
 GATE_ETC=/etc/fbrx-gate
 GATE_DATA=/var/lib/fbrx-gate
 GATE_LOG=/var/log/fbrx-gate
@@ -182,6 +187,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
   say "Removing FBRX Server (FBRX Virtual and its roles)"
   systemctl disable --now fbrx-virtual.service 2>/dev/null || true
   systemctl disable --now fbrx-core.service 2>/dev/null || true
+  systemctl disable --now fbrx-hermes.socket 2>/dev/null || true
   systemctl disable --now fbrx-command.service 2>/dev/null || true
   if [ -f "$GATE_UNIT" ]; then
     # The gate's networks go away: the ports get the settings they had before FBRX Gate (after a restart).
@@ -204,7 +210,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
   fi
   systemctl disable fbrx-server-firstboot.service 2>/dev/null || true
   rm -f /etc/systemd/system/fbrx-server-firstboot.service /etc/issue.d/fbrx-server-firstboot.issue
-  rm -f "$UNIT" "$CORE_UNIT" "$CMD_UNIT" "$GATE_UNIT" /usr/local/sbin/fbrx-server /usr/local/sbin/fbrx-gate /etc/fbrx-server-release /etc/issue.d/fbrx-virtual-setup.issue /etc/modules-load.d/fbrx-vfio.conf /etc/motd.d/fbrx-server 2>/dev/null || true
+  rm -f "$UNIT" "$CORE_UNIT" "$HERMES_SOCKET_UNIT" "$HERMES_UNIT" "$CMD_UNIT" "$GATE_UNIT" /usr/local/sbin/fbrx-server /usr/local/sbin/fbrx-gate /etc/fbrx-server-release /etc/issue.d/fbrx-virtual-setup.issue /etc/modules-load.d/fbrx-vfio.conf /etc/motd.d/fbrx-server 2>/dev/null || true
   rm -rf "$APP"
   if [ -f /etc/default/grub.d/fbrx-server.cfg ]; then
     rm -f /etc/default/grub.d/fbrx-server.cfg
@@ -213,9 +219,10 @@ if [ "$UNINSTALL" -eq 1 ]; then
   [ -f /etc/issue.fbrx-backup ] && mv -f /etc/issue.fbrx-backup /etc/issue
   systemctl daemon-reload 2>/dev/null || true
   if [ "$PURGE" -eq 1 ]; then
-    if confirm "Delete $DATA (the ISO library, virtual disks, users, settings and the gate's history), $CORE_DATA (the AI role: mesh pairings, keys, chats), $CMD_DATA (FBRX Command: its computers, settings, keys and uploads), $GATE_ETC and $ETC?"; then
-      rm -rf "$DATA" "$ETC" "$CORE_DATA" "$CORE_ETC" "$CMD_DATA" "$CMD_ETC" "$GATE_ETC" "$GATE_DATA" "$GATE_LOG"
+    if confirm "Delete $DATA (the ISO library, virtual disks, users, settings and the gate's history), $CORE_DATA (the AI role: mesh pairings, keys, chats), $HERMES_DATA (Hermes Agent, if installed), $CMD_DATA (FBRX Command: its computers, settings, keys and uploads), $GATE_ETC and $ETC?"; then
+      rm -rf "$DATA" "$ETC" "$CORE_DATA" "$CORE_ETC" "$HERMES_DATA" "$CMD_DATA" "$CMD_ETC" "$GATE_ETC" "$GATE_DATA" "$GATE_LOG"
       if id "$CORE_USER" >/dev/null 2>&1; then userdel "$CORE_USER" 2>/dev/null || true; fi
+      if id "$HERMES_USER" >/dev/null 2>&1; then userdel "$HERMES_USER" 2>/dev/null || true; fi
       if id "$CMD_USER" >/dev/null 2>&1; then userdel "$CMD_USER" 2>/dev/null || true; fi
       note "Deleted."
     fi
@@ -544,10 +551,26 @@ if has_role ai; then
 FBRX_SERVER_ROLES=$ROLE_LIST
 EOF
   chmod 0644 "$CORE_ETC/fbrx-core.env"
+  # Hermes Agent runs in an account of its own, not the core's: the core asks it through a socket only the core may
+  # open (fbrx-hermes.socket), and it cannot read the core's folder (everyone's chats, the console's token). An
+  # administrator installs Hermes for that account: sudo -u fbrx-hermes -H bash (docs/SERVER.md).
+  if ! id "$HERMES_USER" >/dev/null 2>&1; then
+    useradd --system --home-dir "$HERMES_DATA" --no-create-home --shell /usr/sbin/nologin "$HERMES_USER"
+  fi
+  mkdir -p "$HERMES_DATA"
+  chown "$HERMES_USER:$HERMES_USER" "$HERMES_DATA"
+  chmod 0700 "$HERMES_DATA"
+  install -m 0644 "$BUNDLE/fbrx-hermes-run.mjs" "$APP/fbrx-hermes-run.mjs"
+  install -m 0644 "$BUNDLE/fbrx-hermes.socket" "$HERMES_SOCKET_UNIT"
+  install -m 0644 "$BUNDLE/fbrx-hermes@.service" "$HERMES_UNIT"
+  if [ -x "$CORE_DATA/.local/bin/hermes" ]; then
+    note "Hermes Agent is installed for the core's account (from 2.7.0): it no longer runs there. Install it again for fbrx-hermes (sudo -u fbrx-hermes -H bash), then remove the old one from $CORE_DATA."
+  fi
 elif [ -f "$CORE_UNIT" ]; then
   say "Turning the ai role off (its data stays in $CORE_DATA)"
   systemctl disable --now fbrx-core.service 2>/dev/null || true
-  rm -f "$CORE_UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-core.service
+  systemctl disable --now fbrx-hermes.socket 2>/dev/null || true
+  rm -f "$CORE_UNIT" "$HERMES_SOCKET_UNIT" "$HERMES_UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-core.service /etc/systemd/system/sockets.target.wants/fbrx-hermes.socket
 fi
 
 # ---------------------------------------------------------------------------------------- gate role
@@ -886,7 +909,11 @@ EOF
 systemctl daemon-reload 2>/dev/null || true
 mkdir -p /etc/systemd/system/multi-user.target.wants
 systemctl enable fbrx-virtual.service >/dev/null 2>&1 || ln -sf "$UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-virtual.service
-if has_role ai; then systemctl enable fbrx-core.service >/dev/null 2>&1 || ln -sf "$CORE_UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-core.service; fi
+if has_role ai; then
+  systemctl enable fbrx-core.service >/dev/null 2>&1 || ln -sf "$CORE_UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-core.service
+  mkdir -p /etc/systemd/system/sockets.target.wants
+  systemctl enable fbrx-hermes.socket >/dev/null 2>&1 || ln -sf "$HERMES_SOCKET_UNIT" /etc/systemd/system/sockets.target.wants/fbrx-hermes.socket
+fi
 if has_role command; then systemctl enable fbrx-command.service >/dev/null 2>&1 || ln -sf "$CMD_UNIT" /etc/systemd/system/multi-user.target.wants/fbrx-command.service; fi
 if has_role time || has_role files; then systemctl enable smbd.service >/dev/null 2>&1 || true; fi
 if has_role gate; then
@@ -909,7 +936,10 @@ if [ "$START" -eq 1 ] && ! in_chroot; then
     systemctl restart systemd-networkd.service || warn "systemd-networkd did not start (journalctl -u systemd-networkd)"
     systemctl restart dnsmasq.service || warn "dnsmasq did not start (journalctl -u dnsmasq)"
   fi
-  if has_role ai; then systemctl restart fbrx-core.service || warn "The FBRX core did not start (journalctl -u fbrx-core)"; fi
+  if has_role ai; then
+    systemctl restart fbrx-hermes.socket || warn "Hermes Agent's socket did not start (journalctl -u fbrx-hermes.socket)"
+    systemctl restart fbrx-core.service || warn "The FBRX core did not start (journalctl -u fbrx-core)"
+  fi
   if has_role command; then systemctl restart fbrx-command.service || warn "FBRX Command did not start (journalctl -u fbrx-command)"; fi
   if has_role time || has_role files; then systemctl restart smbd.service || warn "Samba did not start: computers cannot reach $(if has_role files; then printf 'the shares'; else printf 'the backup folder'; fi) (journalctl -u smbd)"; fi
   systemctl restart fbrx-virtual.service

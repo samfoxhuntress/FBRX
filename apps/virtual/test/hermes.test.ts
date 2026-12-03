@@ -91,7 +91,7 @@ describe('Hermes Agent on FBRX Server', () => {
   it('is off until an administrator turns it on, and shows whether the AI role has it', async () => {
     expect((await req('GET', '/v1/hermes', viewer)).status).toBe(403);
     const v = (await req('GET', '/v1/hermes', operator)).body as HermesServerView;
-    expect(v).toMatchObject({ on: false, status: { found: true, version: 'Hermes Agent v0.9.0' }, policy: { who: 'admins', console: true, phones: false }, install: 'sudo -u fbrx-core -H bash', mine: { console: false } });
+    expect(v).toMatchObject({ on: false, status: { found: true, version: 'Hermes Agent v0.9.0' }, policy: { who: 'admins', console: true, phones: false }, install: 'sudo -u fbrx-hermes -H bash', mine: { console: false } });
     expect(await ask(admin, 'before')).toBe('Fabrix’s own answer.');
     expect((await req('PUT', '/v1/hermes', operator, { on: true })).status).toBe(403);
     expect((await req('PUT', '/v1/hermes', admin, { on: true, first: true, profile: 'server' })).status).toBe(200);

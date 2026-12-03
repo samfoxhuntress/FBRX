@@ -610,12 +610,12 @@ function Hermes() {
   const save = (change: Partial<Pick<HermesServerView, 'on' | 'first' | 'profile' | 'model' | 'policy'>>, ok = 'Saved') => void run('save', () => api('PUT', '/v1/hermes', change), ok).then((r) => r && void h.reload());
   const policy = (patch: Partial<HermesPolicy>) => save({ policy: { ...v.policy, ...patch } });
   const st = v.status;
-  const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for the AI role'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
+  const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for its account'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
   const users = (dir.data?.users ?? []).filter((u) => u.enabled && (u.console === 'admin' || u.console === 'operator'));
   const groups = (dir.data?.groups ?? []).filter((g) => !g.builtIn);
   return (
     <>
-      <Card title="Hermes Agent on this server" subtitle="Hermes answers in Fabrix’s chat here, in the same chat. It runs as the AI role’s own account: it can look around this server but not change it as root, and anything FBRX does for it that needs a yes still waits for an administrator.">
+      <Card title="Hermes Agent on this server" subtitle="Hermes answers in Fabrix’s chat here, in the same chat. It runs in an account of its own, fbrx-hermes: it can look around this server, but not change it as root or read the AI role’s chats, keys and settings.">
         <div className="fx-row" style={{ gap: 10, marginBottom: 12 }}>
           <Status tone={tone}>{words}</Status>
           {st?.path && <span className="mono fx-muted">{st.path}</span>}
@@ -626,10 +626,10 @@ function Hermes() {
         </div>
         {st?.error && <Callout tone="critical">{st.error}</Callout>}
         {st && !st.found && (
-          <Callout tone="info" title="Install it for the AI role">
+          <Callout tone="info" title="Install it for its account">
             <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
               <li>
-                In <b>Terminal</b> (or over SSH), open a shell as the AI role’s account:
+                In <b>Terminal</b> (or over SSH), open a shell as Hermes Agent’s own account:
                 <CopyText value={v.install} />
               </li>
               <li>Install Hermes Agent there with its own installer, then set it up (its model and keys) until <span className="mono">hermes</span> works in that shell.</li>
@@ -713,7 +713,7 @@ function Hermes() {
               checked={v.policy.computers}
               onChange={(on) => policy({ computers: on })}
               label="Chats on their computers (FBRX Endpoint, when chats run on this server)"
-              info="The person signed in on a computer in this server’s directory, when it runs its chats here. With Everyone, every computer that may chat here. Hermes answers them as this server, with what the AI role’s account may do."
+              info="The person signed in on a computer in this server’s directory, when it runs its chats here. With Everyone, every computer that may chat here. Hermes answers them as this server, with what its own account may do."
             />
             {v.policy.computers && v.policy.who !== 'everyone' && (
               <div className="fx-help" style={{ marginLeft: 52 }}>
