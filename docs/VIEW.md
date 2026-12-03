@@ -30,7 +30,7 @@ them if you say so. Folders, web pages and other kinds of entries are left out, 
 
 ## In a session
 
-* **Ctrl+Alt+Del** and **Start key** (the Windows key) are sent to the other computer; the keyboard and mouse work as
+* **Keys → Ctrl+Alt+Del** and **Keys → Start key** (the Windows key) are sent to the other computer; the keyboard and mouse work as
   usual in the tab.
 * **Actual size** shows the other screen pixel for pixel; **Fit** fits it to the tab.
 * **Full screen** fills the screen with it; *Esc* leaves full screen.
@@ -53,6 +53,11 @@ them if you say so. Folders, web pages and other kinds of entries are left out, 
 * **Files, on a remote desktop**: drop files on its screen, or **Files → Send files…**, then open a folder over there and
   paste (Ctrl+V). The other way: copy files over there (Ctrl+C) and View offers **Save here**; they go in your
   Downloads folder, under *FBRX View*. Folders come as the files in them.
+* **Files, over SSH**: on an SSH console, **Files** opens the other computer's folders beside the console, over the
+  same connection (SFTP, with the login and the checked key the console uses). Open a folder (**Up** goes back), save a
+  file here (the arrow: Downloads → FBRX View), **Send a file…** into the folder that is open, make a **New folder**,
+  or remove a file or an empty folder (it asks first; a folder with things in it is never removed). Macs and Linux
+  computers with SSH on get their files this way, beside screen sharing.
 * Every file sent or saved is in the audit log (its name and size), and so is every connection.
 * **An organization can turn the clipboard or files off** for View (Settings `view.clipboard` and `view.files`, from
   FBRX Command): the menus then say so.

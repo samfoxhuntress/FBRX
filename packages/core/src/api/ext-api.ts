@@ -928,6 +928,32 @@ export function buildExtApi(k: Kernel): Record<keyof ExtMethods, Handler> {
       k.audit.append({ category: 'network', action: 'view.files.sent', actor: 'user', target: `rdp://${q.host}:${q.port}`, outcome: 'success', details: { files: q.files.length, bytes: q.files.reduce((n, f) => n + f.bytes, 0), names: q.files.slice(0, 20).map((f) => f.name.slice(0, 120)) } });
       return { ok: true };
     },
+    // FBRX View's Files for an SSH console: View's alone, and the person's (EXT_USER_ONLY).
+    'console.files.list': (p) => {
+      if (!k.view) throw new CoreError('FORBIDDEN', 'Files over SSH are FBRX View’s');
+      const q = z.object({ id: z.string().max(64), path: z.string().max(4096).optional() }).parse(p);
+      return k.consoleFiles.list(q.id, q.path);
+    },
+    'console.files.download': (p) => {
+      if (!k.view) throw new CoreError('FORBIDDEN', 'Files over SSH are FBRX View’s');
+      const q = z.object({ id: z.string().max(64), path: z.string().min(1).max(4096) }).parse(p);
+      return k.consoleFiles.download(q.id, q.path);
+    },
+    'console.files.upload': (p) => {
+      if (!k.view) throw new CoreError('FORBIDDEN', 'Files over SSH are FBRX View’s');
+      const q = z.object({ id: z.string().max(64), localPath: z.string().min(1).max(4096), dir: z.string().min(1).max(4096) }).parse(p);
+      return k.consoleFiles.upload(q.id, q.localPath, q.dir);
+    },
+    'console.files.mkdir': (p) => {
+      if (!k.view) throw new CoreError('FORBIDDEN', 'Files over SSH are FBRX View’s');
+      const q = z.object({ id: z.string().max(64), path: z.string().min(1).max(4096) }).parse(p);
+      return k.consoleFiles.mkdir(q.id, q.path);
+    },
+    'console.files.remove': (p) => {
+      if (!k.view) throw new CoreError('FORBIDDEN', 'Files over SSH are FBRX View’s');
+      const q = z.object({ id: z.string().max(64), path: z.string().min(1).max(4096) }).parse(p);
+      return k.consoleFiles.remove(q.id, q.path);
+    },
     'console.removeBookmark': (p) => {
       const q = z.object({ id: z.string().min(1).max(64), forgetPassword: z.boolean().optional() }).parse(p);
       k.consoles.removeBookmark(q.id, q.forgetPassword);

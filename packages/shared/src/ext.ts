@@ -722,6 +722,21 @@ export interface RemoteViewer {
   /** When it cannot: what to install. */
   hint: string;
 }
+/** FBRX View's Files for an SSH console: one thing in a folder over there. */
+export interface RemoteEntry {
+  name: string;
+  kind: 'file' | 'folder' | 'link' | 'other';
+  size: number;
+  modified: string | null;
+}
+
+/** A folder over there: its full path, its parent (null at the top) and what is in it, folders first. */
+export interface RemoteListing {
+  path: string;
+  parent: string | null;
+  entries: RemoteEntry[];
+}
+
 export interface ConsoleSession {
   id: string;
   host: string;
@@ -1627,6 +1642,15 @@ export interface ExtMethods {
 
   'console.connect': (p: ConsoleConnectInput) => ConsoleConnectResult;
   'console.write': (p: { id: string; data: string }) => Ok;
+  /** FBRX View's Files (SSH consoles, over SFTP): a folder over there, from the home folder when no path is given. */
+  'console.files.list': (p: { id: string; path?: string }) => RemoteListing;
+  /** Saves a file from over there in Downloads → FBRX View. */
+  'console.files.download': (p: { id: string; path: string }) => { saved: string };
+  /** Sends a file from here (picked by the person) into a folder over there. */
+  'console.files.upload': (p: { id: string; localPath: string; dir: string }) => { path: string };
+  'console.files.mkdir': (p: { id: string; path: string }) => Ok;
+  /** Removes a file, or an empty folder (never a folder with things in it). */
+  'console.files.remove': (p: { id: string; path: string }) => Ok;
   'console.resize': (p: { id: string; cols: number; rows: number }) => Ok;
   'console.close': (p: { id: string }) => Ok;
   'console.list': () => ConsoleSession[];
@@ -1774,6 +1798,7 @@ export interface ExtEvents {
   'terminal.output': { sessionId: string; stream: 'out' | 'err'; text: string };
   'terminal.exit': { sessionId: string; code: number | null };
   'console.data': { id: string; data: string };
+  'console.files.progress': { id: string; name: string; done: number; total: number; direction: 'download' | 'upload' };
   'console.changed': ConsoleSession;
   'fun.trophy': { id: string; name: string; at: string; golden: boolean };
   'ai.halted': { halted: boolean; at: string | null; by: string | null };
@@ -1805,6 +1830,11 @@ export interface ExtEvents {
 /** Methods only a person at the workstation (never the Local API, a remote command or a mesh peer) may call. */
 export const EXT_USER_ONLY: readonly (keyof ExtMethods)[] = [
   'view.open',
+  'console.files.list',
+  'console.files.download',
+  'console.files.upload',
+  'console.files.mkdir',
+  'console.files.remove',
   'view.saveLogin',
   'view.filesSent',
   'view.import',

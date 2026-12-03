@@ -4,6 +4,7 @@ import type { FileInfo, RdpFileTransferProvider } from '@devolutions/iron-remote
 import { Button, Callout, Empty, Field, Icons, Input, MenuButton, Modal, Status, Toggle, formatBytes, timeAgo, useConfirm, useToast, type IconName } from '@fbrx/ui';
 import { bridge, call, onEvent, readClipboard } from '../client';
 import { RDP_KEYS, keysym } from '../view-keys';
+import { FilesPanel } from './view-files';
 import { ConnectDialog, ConsoleScreen, KIND, KindSwitch, useFillHeight, type ConnectTarget } from '../consoles';
 import { useConsoleSessions, useCore } from '../hooks';
 import { askAgent } from '../widgets';
@@ -493,14 +494,14 @@ function ScreenSession({ tab, onEnd }: { tab: Extract<Tab, { kind: 'screen' }>; 
           {o.bookmark.host}
         </span>
         <span className="fx-spacer" />
-        <Button size="sm" variant="ghost" disabled={state.s !== 'live'} onClick={() => ctl.current?.ctrlAltDel()} title="Send Ctrl+Alt+Del">
-          Ctrl+Alt+Del
-        </Button>
-        {o.protocol === 'rdp' && (
-          <Button size="sm" variant="ghost" disabled={state.s !== 'live'} onClick={() => ctl.current?.meta?.()} title="Send the Windows key">
-            Start key
-          </Button>
-        )}
+        <MenuButton
+          label="Keys"
+          icon="grid"
+          items={[
+            { label: 'Ctrl+Alt+Del', disabled: !live, hint: 'Sign-in, lock, Task Manager over there', onSelect: () => ctl.current?.ctrlAltDel() },
+            o.protocol === 'rdp' && { label: 'Start key', disabled: !live, hint: 'The Windows key, over there', onSelect: () => ctl.current?.meta?.() },
+          ]}
+        />
         <MenuButton
           label="Clipboard"
           icon="clipboard"
@@ -881,6 +882,11 @@ function startVnc(el: HTMLElement, o: ViewOpen, setState: (s: ScreenState) => vo
 function ConsoleTab({ session }: { session: ConsoleSession | null }) {
   const toast = useToast();
   const { confirm, dialog } = useConfirm();
+  const [files, setFiles] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const height = useFillHeight(body, [files], { gap: 12, min: 320 });
+  const settings = useCore('settings.get', undefined, ['settings.changed']);
+  const filesOn = settings.data?.settings.view?.files !== false;
   if (!session) return <Empty title="This console has closed" />;
   /** What was copied on this computer, typed into the console. Several lines run as several commands: asked first. */
   const paste = async () => {
@@ -905,12 +911,28 @@ function ConsoleTab({ session }: { session: ConsoleSession | null }) {
             Paste
           </Button>
         )}
+        {session.protocol === 'ssh' && session.state === 'open' && (
+          <Button
+            size="sm"
+            variant={files ? undefined : 'ghost'}
+            icon="folder"
+            disabled={!filesOn}
+            aria-pressed={files}
+            onClick={() => setFiles(!files)}
+            title={filesOn ? 'The other computer’s files, over this SSH connection: save them here or send yours there' : 'Your organization turned files off for FBRX View'}
+          >
+            Files
+          </Button>
+        )}
         {session.state === 'open' && <QuickCommands sessionId={session.id} />}
         <Button size="sm" variant="ghost" icon="sparkles" onClick={() => askAgent('Look at my console session in FBRX View and help me with it.', { console: session.id, host: session.host, protocol: session.protocol })}>
           Ask Fabrix
         </Button>
       </div>
-      <ConsoleScreen session={session} />
+      <div className="view-console-body" ref={body} style={{ height: height ?? undefined }}>
+        <ConsoleScreen session={session} />
+        {files && filesOn && session.state === 'open' && <FilesPanel session={session} onClose={() => setFiles(false)} />}
+      </div>
     </div>
   );
 }

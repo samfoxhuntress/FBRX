@@ -104,6 +104,7 @@ import { Trophies } from './fun/trophies';
 import { Fbrx1Cli } from './cli/fbrx1';
 import { VendorDb } from './network/vendors';
 import { DeviceConsoles } from './network/device-console';
+import { ConsoleFiles } from './network/console-files';
 import { deviceConsoleTools } from './tools/builtin/device-console-tools';
 import { netEnvTools } from './tools/builtin/netenv-tools';
 import { calendarTools } from './tools/builtin/calendar-tools';
@@ -323,6 +324,8 @@ export class Kernel {
   readonly messages: Messages;
   readonly vendors: VendorDb;
   readonly consoles: DeviceConsoles;
+  /** FBRX View's Files for SSH consoles (SFTP on the console's connection). */
+  readonly consoleFiles: ConsoleFiles;
   readonly trophies: Trophies;
   readonly migrator: Migrator;
   readonly codelab: CodeLab;
@@ -940,6 +943,17 @@ export class Kernel {
       vault: this.vault,
       home: () => this.platform.specialDirs().home,
       audit: (action, outcome, details) => this.audit.append({ category: 'console', action, actor: 'user', outcome, details }),
+    });
+    this.consoleFiles = new ConsoleFiles({
+      sftp: (id) => this.consoles.sftp(id),
+      saveDir: () => join(this.platform.specialDirs().downloads, 'FBRX View'),
+      allowed: () => this.settings.get().view.files,
+      target: (id) => {
+        const s = this.consoles.list().find((c) => c.id === id);
+        return s ? `sftp://${s.username ? `${s.username}@` : ''}${s.host}:${s.port}` : id;
+      },
+      audit: (action, target, details) => this.audit.append({ category: 'console', action, actor: 'user', target, outcome: 'success', details }),
+      progress: (p) => this.events.emit('console.files.progress', p),
     });
     this.mesh = new MeshService(this.db, this.events, L('mesh'), {
       screen: this.screen,

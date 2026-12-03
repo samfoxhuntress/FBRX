@@ -4,7 +4,7 @@ import net from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
+import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 import { deviceProfile, newId, type ConsoleBookmark, type ConsoleConnectInput, type ConsoleConnectResult, type ConsoleLogin, type ConnectionProtocol, type ConsoleProtocol, type ConsoleSession } from '@fbrx/shared';
 
 /** Each kind of saved connection's usual port. */
@@ -66,6 +66,8 @@ interface Live {
   transcript: string;
   /** Total characters received; the agent tool uses it to read only what a command printed. */
   received: number;
+  /** SSH: file transfer on the same connection (FBRX View's Files), opened the first time it is asked for. */
+  sftp?: () => Promise<SFTPWrapper>;
 }
 
 // ------------------------------------------------------------------------------------------- Telnet
@@ -201,6 +203,16 @@ export class DeviceConsoles {
     const l = this.get(id);
     const back = l.received - from;
     return { received: l.received, text: back > 0 ? l.transcript.slice(-Math.min(back, l.transcript.length)) : '' };
+  }
+
+  /** SFTP on an open SSH console's connection (its login and checked host key), for FBRX View's Files. */
+  async sftp(id: string): Promise<SFTPWrapper> {
+    const l = this.get(id);
+    if (l.info.protocol !== 'ssh' || !l.sftp) throw new CoreError('CONFLICT', 'Files work over SSH');
+    if (l.info.state !== 'open') throw new CoreError('CONFLICT', 'The session is not connected');
+    return l.sftp().catch((e: Error) => {
+      throw new CoreError('UNAVAILABLE', `${l.info.host} does not offer file transfer (SFTP) to this login: ${e.message}`);
+    });
   }
 
   write(id: string, data: string): void {
@@ -458,9 +470,21 @@ export class DeviceConsoles {
             return finish(() => reject(new CoreError('UNAVAILABLE', `The device refused a terminal: ${err.message}`)));
           }
           const dec = new StringDecoder('utf8');
+          let files: Promise<SFTPWrapper> | null = null;
           const l = this.open(info, {
             write: (data) => stream.write(data),
             resize: (c, r) => stream.setWindow(r, c, 0, 0),
+            sftp: () =>
+              (files ??= new Promise<SFTPWrapper>((ok, no) =>
+                conn.sftp((e, s) => {
+                  if (e) {
+                    files = null;
+                    return no(e);
+                  }
+                  s.on('close', () => (files = null));
+                  ok(s);
+                }),
+              )),
             close: () => {
               stream.end();
               conn.end();
