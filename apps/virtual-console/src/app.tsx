@@ -10,7 +10,7 @@ import { StoragePage } from './pages/storage';
 import { NetworksPage } from './pages/networks';
 import { HardwarePage } from './pages/hardware';
 import { AlertsPage } from './pages/alerts';
-import { AvailabilityPage } from './pages/availability';
+import { AvailabilityHub } from './pages/availability';
 import { ServerPage } from './pages/server';
 import { AccessPage } from './pages/access';
 import { MeshAiPage } from './pages/mesh-ai';
@@ -28,7 +28,6 @@ import { FilesPage } from './pages/files';
 import { DirectoryPage } from './pages/directory';
 import { RolesPage } from './pages/roles';
 import { CommandPage } from './pages/command';
-import { HaPage } from './pages/ha';
 import { HA_STATE_NAMES, type HaStatus } from '@fbrx/shared';
 
 // The terminal brings xterm.js along: loaded when opened.
@@ -111,7 +110,7 @@ function Console() {
           { id: 'overview', label: 'Overview', icon: 'dashboard', section: 'Virtual' },
           { id: 'vms', label: 'Virtual machines', icon: 'layers', section: 'Virtual' },
           { id: 'storage', label: 'Storage & ISOs', icon: 'drive', section: 'Virtual' },
-          { id: 'networks', label: 'Networks', icon: 'network', section: 'Virtual' },
+          { id: 'networks', label: 'VM networks', icon: 'network', section: 'Virtual' },
         ] satisfies NavItem[])
       : []),
     ...(app.has('gate')
@@ -134,12 +133,12 @@ function Console() {
     { id: 'hardware', label: 'Hardware map', icon: 'cpu', section: 'Server' },
     { id: 'server', label: 'Server & BIOS', icon: 'server', section: 'Server' },
     ...(app.has('ai') ? ([{ id: 'fabrix', label: 'Fabrix', icon: 'agent', section: 'Server' }] satisfies NavItem[]) : []),
-    { id: 'mesh', label: 'Mesh & AI', icon: 'sparkles', section: 'Server' },
+    { id: 'ai', label: 'AI', icon: 'sparkles', section: 'Server' },
+    { id: 'mesh', label: 'Mesh', icon: 'network', section: 'Server' },
     { id: 'command', label: 'FBRX Command', icon: 'globe', section: 'Server' },
     { id: 'roles', label: 'Roles', icon: 'layers', section: 'Server' },
-    { id: 'ha', label: 'High availability', icon: 'repeat', section: 'Server' },
     ...(app.can('admin') ? [{ id: 'terminal', label: 'Terminal', icon: 'terminal', section: 'Server' } as NavItem] : []),
-    ...(app.can('admin') ? [{ id: 'access', label: 'Users & audit', icon: 'users', section: 'Access' } as NavItem] : []),
+    ...(app.can('admin') ? [{ id: 'access', label: 'Audit & apps', icon: 'history', section: 'Access' } as NavItem] : []),
   ];
   // Without virtual machines, the console opens on the gate (or the hardware map).
   const home = virtual ? 'overview' : app.has('gate') ? 'gate' : 'hardware';
@@ -174,13 +173,15 @@ function Console() {
       case 'alerts':
         return <AlertsPage />;
       case 'availability':
-        return <AvailabilityPage />;
+        return <AvailabilityHub tab={route.id} />;
       case 'server':
         return <ServerPage tab={route.id} />;
       case 'fabrix':
         return <FabrixPage id={route.id} />;
       case 'mesh':
-        return <MeshAiPage tab={route.id} />;
+        return <MeshAiPage kind="mesh" tab={route.id} />;
+      case 'ai':
+        return <MeshAiPage kind="ai" tab={route.id} />;
       case 'time':
         return <TimePage tab={route.id} />;
       case 'files':
@@ -192,7 +193,7 @@ function Console() {
       case 'command':
         return <CommandPage />;
       case 'ha':
-        return <HaPage />;
+        return <AvailabilityHub tab="pair" />;
       case 'terminal':
         return (
           <Suspense fallback={<Spinner />}>

@@ -147,7 +147,7 @@ export interface MeshHost {
   networkFinding?: (device: MeshDevice, finding: MeshNetworkFinding) => void;
   /** How this computer is protected (antivirus, threats), for a MiniDome allowed to ask. */
   protection?: () => MeshProtectionInfo | null;
-  /** Whether messages are welcome here (Settings → Messages); false turns them away. */
+  /** Whether messages are welcome here (Messages → Settings); false turns them away. */
   acceptMessages?: () => boolean;
 }
 
@@ -1022,7 +1022,7 @@ export class MeshService {
         if (!text) throw new CoreError('INVALID_ARGUMENT', 'Empty message');
         // Just the two of you, or everyone on the mesh. Older computers only broadcast; a phone talks to this computer only.
         const direct = typeof p.direct === 'boolean' ? p.direct : d.kind === 'mobile';
-        // Messages decides about the notification (Settings → Messages, the conversation open on screen).
+        // Messages decides about the notification (Messages → Settings, the conversation open on screen).
         this.storeMessage({ id: /^[\w-]{4,64}$/.test(p.id) ? p.id : newId('mmsg'), fromId: d.id, fromName: d.name, text, at: new Date().toISOString(), conversation: direct ? d.id : 'all' });
         return { ok: true };
       }

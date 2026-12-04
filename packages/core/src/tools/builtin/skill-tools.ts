@@ -27,7 +27,7 @@ export function skillTools(skills: SkillStore): ToolSpec[] {
       },
       async run(i) {
         const s = skills.save({ name: i.name, when: i.when, steps: i.steps, source: 'learned' });
-        return { output: `Saved the skill "${s.name}" (${s.steps.length} steps). It is used when a request fits it; Settings → Skills shows it.`, data: { id: s.id } };
+        return { output: `Saved the skill "${s.name}" (${s.steps.length} steps). It is used when a request fits it; AI Toolkit → Skills shows it.`, data: { id: s.id } };
       },
     },
     {

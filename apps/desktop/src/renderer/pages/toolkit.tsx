@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { builtinFor, TOOLKIT_INPUT_KINDS, TOOLKIT_LIMITS, TOOLKIT_SYSTEMS, TOOLKIT_SYSTEM_NAMES, toolkitPlaceholders, type ToolkitAction, type ToolkitInput, type ToolkitInputKind, type ToolkitSystem } from '@fbrx/shared';
 import { Badge, Button, Callout, Card, Empty, Field, Input, Modal, Page, Select, Tabs, TextArea, Toggle, timeAgo, useAction, useConfirm } from '@fbrx/ui';
+import { routeArg } from '../app';
 import { call } from '../client';
 import { useAgentName, useCore } from '../hooks';
 import { SkillsSettings } from './settings-skills';
@@ -50,7 +51,8 @@ const toDraft = (a: ToolkitAction): Draft => ({
 
 export function ToolkitPage() {
   const agent = useAgentName();
-  const [tab, setTab] = useState<'toolkits' | 'skills'>('toolkits');
+  // Skills live here alone (Settings no longer has them, 2.7.1): toolkit/skills opens on them.
+  const [tab, setTab] = useState<'toolkits' | 'skills'>(() => (routeArg() === 'skills' ? 'skills' : 'toolkits'));
   const [draft, setDraft] = useState<Draft | null>(null);
   const kit = useCore('toolkit.list', undefined, ['toolkit.changed']);
   return (

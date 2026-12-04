@@ -41,10 +41,15 @@ export function NetworksPage() {
   const onLan = list.some((n) => kindOf(n) === 'gate' || kindOf(n) === 'bridge');
   return (
     <Page
-      title="Networks"
+      title="VM networks"
       description="Where virtual machines plug in. On your network, a machine is one more device next to your others (any number of machines share the port with the server, like a virtual switch). On a private network it stays behind the server."
       actions={app.can('admin') && <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>New private network</Button>}
     >
+      {app.has('gate') && (
+        <p className="fx-secondary">
+          Your own networks and VLANs (the LAN, guests, servers) are the gate’s: <a href="#/gate-networks">Gate → Networks &amp; VLANs</a>. A network there that lets virtual machines join shows here.
+        </p>
+      )}
       {nets.data && !onLan && (
         <Callout tone="info" title="Put machines on your network">
           {app.has('gate') ? (

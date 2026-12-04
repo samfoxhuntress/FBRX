@@ -489,6 +489,8 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     { id: 'agent', label: agentName, icon: 'sparkles', section: 'Command' },
     // Every edition: the actions the AI runs, and the ones it built, to look over and change.
     { id: 'toolkit', label: 'AI Toolkit', icon: 'braces', section: 'Command' },
+    // The models the AI runs on, beside the AI and its toolkit (in Connect before 2.7.1).
+    { id: 'runtime', label: 'AI models', icon: 'cpu', section: 'Command' },
     { id: 'alerts', label: 'Alerts', icon: 'bell', count: alertCounts?.unread, section: 'Command' },
     // Chat with your other devices and the organization's (or family's) computers, in every edition.
     ...(messagesOn ? [{ id: 'messages', label: 'Messages', icon: 'message' as IconName, count: unreadMessages || undefined, section: 'Command' }] : []),
@@ -517,7 +519,6 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
     { id: 'library', label: 'Library', icon: 'book', section: 'Utilities' },
     { id: 'mesh', label: 'Mesh & phone', icon: 'phone', section: 'Connect', need: 'basic' },
     { id: 'vpn', label: 'FBRX VPN', icon: 'lock', section: 'Connect', need: 'ultra' },
-    { id: 'runtime', label: 'AI models', icon: 'cpu', section: 'Connect' },
     { id: 'ai-usage', label: 'AI usage', icon: 'gauge', section: 'Connect' },
     { id: 'aicoord', label: 'AI coordination', icon: 'zap', section: 'Connect', need: 'ultra' },
     { id: 'connections', label: 'Connections', icon: 'link', section: 'Connect', need: 'ultra' },
@@ -820,7 +821,7 @@ function MainApp({ route, settings }: { route: Route; settings: ReturnType<typeo
         onCollapsedChange={setCollapsed}
         active={route}
         onNavigate={(id) => navigate(id)}
-        topbar={<TopBar route={route} status={status} agentName={agentName} critical={alertCounts?.critical ?? 0} spotlightKey={s.spotlight.enabled ? s.spotlight.hotkey : null} providers={providers} defaultProvider={SIDE_APP ? DIGGER_AI_PROVIDER.id : s.ai.defaultProvider} defaultModel={SIDE_APP ? '' : s.ai.defaultModel} presenter={presenter} learner={learner} />}
+        topbar={<TopBar route={route} status={status} agentName={agentName} critical={alertCounts?.critical ?? 0} spotlightKey={s.spotlight.enabled ? s.spotlight.hotkey : null} providers={providers} defaultProvider={SIDE_APP ? DIGGER_AI_PROVIDER.id : s.ai.defaultProvider} defaultModel={SIDE_APP ? '' : s.ai.defaultModel} chatServer={SIDE_APP ? null : (s.ai.server ?? null)} hermesFirst={!SIDE_APP && s.ai.agents?.[0]?.kind === 'hermes'} presenter={presenter} learner={learner} />}
         footer={
           <span>
             <span title={SIDE_APP ? SIDE.name : TIER_NAMES[tier]}>{SIDE_APP ? `Version ${status.version}` : displayVersion(status.version)}</span>
@@ -938,9 +939,15 @@ function TopBar({
   providers,
   defaultProvider,
   defaultModel,
+  chatServer,
+  hermesFirst,
   presenter,
   learner,
 }: {
+  /** The FBRX Server new chats run on (Where your chats run), or null for this computer. */
+  chatServer?: string | null;
+  /** Hermes Agent first among the agents for the chat. */
+  hermesFirst?: boolean;
   route: Route;
   status: SystemStatus;
   agentName: string;
@@ -957,6 +964,12 @@ function TopBar({
   const openConsoles = (consoles.data ?? []).filter((c) => c.state === 'open').length;
   const p = providers?.find((x) => x.id === defaultProvider);
   const model = defaultModel || p?.defaultModel || null;
+  // Who answers new chats, as the pill says it (2.7.1): the server they run on, Hermes Agent when it answers first,
+  // else the model.
+  const servers = useCore('ai.servers', undefined, ['mesh.changed'], chatServer ? 30_000 : undefined);
+  const hermes = useCore('ai.hermes.status', undefined, ['settings.changed'], hermesFirst ? 60_000 : undefined);
+  const server = chatServer ? servers.data?.find((x) => x.id === chatServer) : null;
+  const hermesAnswers = !!hermesFirst && !chatServer && !!hermes.data?.found && !!hermes.data.allowed && !hermes.data.error;
   // FBRX Digger and FBRX View have no Spotlight, and an AI only while FBRX Endpoint's is there.
   const ai = !SIDE_APP || !!p?.available;
   return (
@@ -1018,10 +1031,22 @@ function TopBar({
         )
       ) : (
         !learner && (
-          <button className="model-pill" onClick={() => navigate('runtime')} title={p ? `${p.name}: ${p.available ? 'ready' : (p.message ?? 'not available')}. Click to choose a model.` : 'Choose a model'}>
-            <span className={`dot ${p?.available ? 'ok' : 'bad'}`} aria-hidden />
-            {model ? <span className="mono">{model}</span> : <span>{p?.name ?? 'Choose a model'}</span>}
-          </button>
+          chatServer ? (
+            <button className="model-pill" onClick={() => navigate('runtime')} title={`New chats run on ${server?.name ?? 'your FBRX Server'}${server && !server.online ? ', which does not answer right now' : ''}. Click to change.`}>
+              <span className={`dot ${server?.online ? 'ok' : 'bad'}`} aria-hidden />
+              <span>On {server?.name ?? 'your server'}</span>
+            </button>
+          ) : hermesAnswers ? (
+            <button className="model-pill" onClick={() => navigate('runtime')} title={`Hermes Agent answers new chats first${p ? `; ${p.name} when it cannot` : ''}. Click to change.`}>
+              <span className="dot ok" aria-hidden />
+              <span>Hermes Agent</span>
+            </button>
+          ) : (
+            <button className="model-pill" onClick={() => navigate('runtime')} title={p ? `${p.name}: ${p.available ? 'ready' : (p.message ?? 'not available')}. Click to choose a model.` : 'Choose a model'}>
+              <span className={`dot ${p?.available ? 'ok' : 'bad'}`} aria-hidden />
+              {model ? <span className="mono">{model}</span> : <span>{p?.name ?? 'Choose a model'}</span>}
+            </button>
+          )
         )
       )}
       {/* The one general "Ask" button in the app; pages only add buttons that ask about something specific. */}
@@ -1141,11 +1166,11 @@ const STANDARD_WHAT: Partial<Record<Route, string>> = {
 };
 
 const SECTIONS: Array<{ id: string; section: string; label: string; hint: string; basicHint?: string; learnerHint?: string; icon: IconName }> = [
-  { id: 'glass', section: 'Command', label: 'Home', hint: 'Dash, agent, messages, alerts', learnerHint: 'Home, helper, messages', icon: 'compass' },
+  { id: 'glass', section: 'Command', label: 'Home', hint: 'Dash, agent, AI models, alerts', learnerHint: 'Home, helper, messages', icon: 'compass' },
   { id: 'studio', section: 'Workspace', label: 'Studio', hint: 'Calendar, tasks, notes, automations', learnerHint: 'Calendar, notes and to-dos', icon: 'layers' },
   { id: 'pitstop', section: 'PC care', label: 'Pit Stop', hint: 'Storage, security, repairs', icon: 'wrench' },
   { id: 'workbench', section: 'Utilities', label: 'Workbench', hint: 'Files, tools, clipboard', learnerHint: 'Tools and stories', icon: 'toolbox' },
-  { id: 'orbit', section: 'Connect', label: 'Orbit', hint: 'Phone, mesh, VPN, AI models', basicHint: 'AI models', icon: 'orbit' },
+  { id: 'orbit', section: 'Connect', label: 'Orbit', hint: 'Phone, mesh, VPN, AI usage', basicHint: 'Phone, mesh, AI usage', icon: 'orbit' },
   { id: 'stronghold', section: 'Protect', label: 'Stronghold', hint: 'Antivirus, approvals, keys, backups', icon: 'castle' },
   { id: 'lab', section: 'Advanced', label: 'Lab', hint: 'Terminal, virtual lab, FBRX Server', icon: 'flask' },
   { id: 'control', section: 'System', label: 'Control', hint: 'Organization, settings', basicHint: 'Settings, license', learnerHint: 'Settings', icon: 'settings' },

@@ -5,7 +5,7 @@ import { call } from '../client';
 import { useAgentName, useCore } from '../hooks';
 
 /**
- * Settings → Skills: the jobs the AI knows how to do step by step. Starter skills come with FBRX; learned ones are the
+ * AI Toolkit → Skills: the jobs the AI knows how to do step by step. Starter skills come with FBRX; learned ones are the
  * ones it offered to keep after a job (each kept only when you approved it); yours are the ones you write. The ones
  * that fit a request go with it, so even a small model follows steps that worked before.
  */

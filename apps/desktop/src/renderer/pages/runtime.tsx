@@ -6,6 +6,8 @@ import { isLocked, useCore } from '../hooks';
 import { navigate, routeArg } from '../app';
 import { ModelPicker, useModels } from '../widgets';
 import { PromoCode, useAccount, useCloudAi } from '../account';
+import { useAtLeast } from '../edition';
+import { AgentsForTheChat, WhereChatsRun } from './settings-agents';
 
 export function RuntimePage() {
   const rt = useCore('runtime.status', undefined, ['runtime.changed', 'settings.changed']);
@@ -42,7 +44,9 @@ export function RuntimePage() {
       `${label} is now the default model`,
     );
   return (
-    <Page title="AI models" description="Run the agent fully on this computer with the built-in llama.cpp runtime, use Ollama, or connect cloud models such as Claude. Your governance policy decides which providers are allowed.">
+    <Page title="AI models" description="Who answers your chats, and the models they use: Hermes Agent, a server, the built-in llama.cpp runtime, Ollama, or cloud models such as Claude. Your governance policy decides which providers are allowed.">
+      {/* Who answers (here since 2.7.1, beside the models; it was in Settings → Agent): where chats run, and the agents. */}
+      {ai && <ChatAnswerers />}
       <Grid cols={2}>
         <Card
           title="Built-in local runtime"
@@ -576,6 +580,32 @@ function RuntimeFix({ problem, modelId, busy, run }: { problem: string | null; m
         </Button>
       </div>
       {lines && <pre className="fx-code" style={{ maxHeight: 220, overflow: 'auto', fontSize: 11.5 }}>{lines.join('\n') || 'Nothing yet.'}</pre>}
+    </>
+  );
+}
+
+/** Where new chats run (this computer or an FBRX Server) and the agents behind them (Fabrix's own, Hermes Agent). */
+function ChatAnswerers() {
+  const settings = useCore('settings.get', undefined, ['settings.changed']);
+  const ultra = useAtLeast('ultra');
+  const s = settings.data?.settings;
+  if (!s) return null;
+  const locked = settings.data?.locked ?? [];
+  const L = (path: string) => isLocked(locked, path);
+  const patch = (p: unknown) => call('settings.update', { patch: p as never });
+  return (
+    <>
+      <WhereChatsRun agentName={s.ai.agentName} server={s.ai.server ?? null} locked={L('ai.server')} onChange={(server) => void patch({ ai: { server } })} />
+      <AgentsForTheChat
+        server={s.ai.server ?? null}
+        agentName={s.ai.agentName}
+        agents={s.ai.agents}
+        locked={L('ai.agents')}
+        ultra={ultra}
+        newChatsOffline={s.ai.newChatsOffline}
+        onStartOnline={L('ai.newChatsOffline') ? null : () => void patch({ ai: { newChatsOffline: false } })}
+        onChange={async (agents) => void (await patch({ ai: { agents } }))}
+      />
     </>
   );
 }

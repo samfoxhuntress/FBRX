@@ -4,6 +4,7 @@ import { Button, Callout, Card, Empty, Icons, InfoTip, Input, Modal, Page, Spinn
 import { call, onEvent } from '../client';
 import { useCore } from '../hooks';
 import { navigate, routeArg } from '../app';
+import { MessagesSettings } from './settings';
 import { useAtLeast, useLearner, useVertical } from '../edition';
 
 /**
@@ -12,7 +13,9 @@ import { useAtLeast, useLearner, useVertical } from '../edition';
  */
 export function MessagesPage() {
   const overview = useCore('messages.overview', undefined, ['messages.changed', 'mesh.changed', 'fleet.changed', 'settings.changed'], 60_000);
-  const [picked, setPicked] = useState<string | null>(() => routeArg());
+  // messages/settings opens Messages' settings (they live here since 2.7.1); anything else after messages/ is a chat.
+  const [picked, setPicked] = useState<string | null>(() => (routeArg() === 'settings' ? null : routeArg()));
+  const [settingsOpen, setSettingsOpen] = useState(() => routeArg() === 'settings');
   const [query, setQuery] = useState('');
   const [starting, setStarting] = useState(false);
   const ultra = useAtLeast('ultra');
@@ -22,7 +25,9 @@ export function MessagesPage() {
   // A link to a conversation (Mesh & phone, a notification) picks it.
   useEffect(() => {
     const on = () => {
-      if (location.hash.startsWith('#/messages')) setPicked(routeArg());
+      if (!location.hash.startsWith('#/messages')) return;
+      if (routeArg() === 'settings') setSettingsOpen(true);
+      else setPicked(routeArg());
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
@@ -47,10 +52,11 @@ export function MessagesPage() {
     return (
       <Page title="Messages" description="Chat with your other devices and the computers in your organization.">
         <Card>
-          <Empty title="Messages are off" action={!learner && <Button onClick={() => navigate('settings/messages')}>Open Settings</Button>}>
+          <Empty title="Messages are off" action={!learner && <Button icon="settings" onClick={() => setSettingsOpen(true)}>Messages settings</Button>}>
             {o.mesh.note ?? 'Messages are turned off on this computer.'}
           </Empty>
         </Card>
+        {settingsOpen && <MessagesSettingsModal onClose={() => setSettingsOpen(false)} />}
       </Page>
     );
   }
@@ -62,13 +68,19 @@ export function MessagesPage() {
       title="Messages"
       description={home ? 'Chat with the family’s computers and your own devices. Messages arrive the moment they are sent.' : 'Chat with your other devices and with the computers in your organization.'}
       actions={
-        o?.org.on && (
-          <Button variant="primary" icon="plus" onClick={() => setStarting(true)}>
-            New message
+        <>
+          <Button variant="ghost" icon="settings" onClick={() => setSettingsOpen(true)}>
+            Settings
           </Button>
-        )
+          {o?.org.on && (
+            <Button variant="primary" icon="plus" onClick={() => setStarting(true)}>
+              New message
+            </Button>
+          )}
+        </>
       }
     >
+      {settingsOpen && <MessagesSettingsModal onClose={() => setSettingsOpen(false)} />}
       {overview.error && <Callout tone="warning">{overview.error}</Callout>}
       {!o ? (
         <Card>
@@ -473,3 +485,11 @@ function NewMessage({ orgName, onClose, onPick }: { orgName: string; onClose: ()
   );
 }
 
+/** Messages' settings, beside the chats they are about (they were in Settings before 2.7.1). */
+function MessagesSettingsModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Messages settings" onClose={onClose} wide>
+      <MessagesSettings />
+    </Modal>
+  );
+}

@@ -55,7 +55,11 @@ export function GateNetworksPage() {
   return (
     <GatePage
       title="Networks & VLANs"
-      description="The internet port, the server's ports and VLANs on them, and the networks behind the gate: each with its own addresses, what it may reach, and addresses handed out to its devices."
+      description={
+        <>
+          The internet port, the server's ports and VLANs on them, and the networks behind the gate: each with its own addresses, what it may reach, and addresses handed out to its devices. Virtual machines' private networks are in <a href="#/networks">VM networks</a>.
+        </>
+      }
       actions={
         admin && (
           <Button variant="primary" icon="plus" onClick={() => setEditing('new')}>

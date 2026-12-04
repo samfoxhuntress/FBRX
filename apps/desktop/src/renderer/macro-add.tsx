@@ -17,7 +17,7 @@ type KeyMacro = Settings['keyMacros'][number];
 export interface MacroDraft {
   name: string;
   text: string;
-  /** Editing a macro that exists (Settings → Macros). */
+  /** Editing a macro that exists (Snippets → Macros). */
   id?: string;
   /** Offer it in the / menu too, under this name. */
   slash?: boolean;
@@ -89,7 +89,7 @@ function MacroDialog({ draft, onClose }: { draft: MacroDraft; onClose: () => voi
       await call('settings.update', { patch: macros ? { keyMacros, macros } : { keyMacros } });
       onClose();
       const how = [hotkey && keyLabel(hotkey), slash && `/${slashName}`].filter(Boolean).join(' or ');
-      toast.success(editing ? 'Macro saved' : 'Added to macros', how ? `${how} types it.` : 'Give it a shortcut in Settings → Macros.', editing ? undefined : { label: 'Open Macros', onClick: () => navigate('settings/macros') });
+      toast.success(editing ? 'Macro saved' : 'Added to macros', how ? `${how} types it.` : 'Give it a shortcut in Snippets → Macros.', editing ? undefined : { label: 'Open Macros', onClick: () => navigate('snippets/macros') });
     });
 
   return (
