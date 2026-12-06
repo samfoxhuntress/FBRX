@@ -5,7 +5,7 @@ import type { RuntimeStatus } from '@fbrx/shared';
 import { explainLoadFailure } from '../src/ai/runtime/load-failure';
 import { autoContextSize, fitsOnCard, kvBytesPerToken } from '../src/ai/runtime/context-size';
 import { parseGgufHeader, readGgufInfo } from '../src/ai/runtime/gguf';
-import { makeKernel, tempDir, USER } from './helpers';
+import { freePort, makeKernel, tempDir, USER } from './helpers';
 
 /** A small GGUF header with the keys llama.cpp writes first. */
 function gguf(kv: Array<[string, 'str' | 'u32', string | number]>): Buffer {
@@ -136,7 +136,7 @@ require('http').createServer((q, s) => { s.writeHead(200); s.end('{"status":"ok"
     const { kernel, cleanup } = await makeKernel();
     try {
       const m = await kernel.models.import(modelFile, 'Qwen3 14B');
-      kernel.settings.update({ runtime: { enabled: true, binaryPath: fake, modelId: m.id, port: 47973, gpuLayers: -1, idleStopMinutes: 0 } });
+      kernel.settings.update({ runtime: { enabled: true, binaryPath: fake, modelId: m.id, port: await freePort(), gpuLayers: -1, idleStopMinutes: 0 } });
       const st = (await kernel.call('runtime.start', undefined, USER)) as RuntimeStatus;
       expect(st.state).toBe('running');
       expect(st.message).toBe("Qwen3 14B did not all fit in the graphics card's memory: 20 of its 40 layers run there and the rest on the processor. Answers come a little slower.");

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RemoteFrame, RemoteInput, RemoteMode, RemoteSession } from '@fbrx/shared';
 import type { ScreenShare } from '../src/platform';
 import type { Kernel } from '../src/kernel';
-import { makeKernel, waitFor, USER } from './helpers';
+import { freePort, makeKernel, waitFor, USER } from './helpers';
 
 /** Remote screen over FBRX Mesh: off until the computer allows it, asked there, and only the asker's session. */
 let D: Awaited<ReturnType<typeof makeKernel>>;
@@ -28,11 +28,12 @@ beforeAll(async () => {
   L = await makeKernel({ platform: { screenShare: share } });
   kd = D.kernel;
   kl = L.kernel;
-  kd.settings.update({ mesh: { enabled: true, port: 47891 }, general: { deviceName: 'desk' } });
-  kl.settings.update({ mesh: { enabled: true, port: 47892 }, general: { deviceName: 'laptop' } });
+  const [deskPort, laptopPort] = [await freePort(), await freePort()];
+  kd.settings.update({ mesh: { enabled: true, port: deskPort }, general: { deviceName: 'desk' } });
+  kl.settings.update({ mesh: { enabled: true, port: laptopPort }, general: { deviceName: 'laptop' } });
   await waitFor(() => kd.mesh.running && kl.mesh.running);
   const pairing = (await kl.call('mesh.startPairing', undefined, USER)) as { code: string };
-  laptopOnDesk = ((await kd.call('mesh.pair', { code: pairing.code, host: '127.0.0.1:47892' }, USER)) as { id: string }).id;
+  laptopOnDesk = ((await kd.call('mesh.pair', { code: pairing.code, host: `127.0.0.1:${laptopPort}` }, USER)) as { id: string }).id;
   deskOnLaptop = kl.mesh.devices()[0].id;
 }, 60_000);
 

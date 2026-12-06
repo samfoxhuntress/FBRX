@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import nacl from 'tweetnacl';
-import { makeKernel, waitFor, USER } from './helpers';
+import { freePort, makeKernel, waitFor, USER } from './helpers';
 import { b64, fingerprint, normalizeCode, open, pairingMac, ReplayGuard, seal, unb64 } from '../src/mesh/mesh-crypto';
 import type { Kernel } from '../src/kernel';
 
@@ -94,8 +94,10 @@ describe('mesh crypto', () => {
 
 describe('mesh pairing and permissions', () => {
   it('pairs two computers with a one-time code and enforces per-device permissions', async () => {
-    const A = await meshKernel(47811);
-    const B = await meshKernel(47812);
+    // Free ports, not fixed ones: a fixed port in the ephemeral range can be taken by another test file's.
+    const [pa, pb] = [await freePort(), await freePort()];
+    const A = await meshKernel(pa);
+    const B = await meshKernel(pb);
     const ka: Kernel = A.kernel;
     const kb: Kernel = B.kernel;
     try {
@@ -103,25 +105,25 @@ describe('mesh pairing and permissions', () => {
       const pairing = await ka.call('mesh.startPairing', undefined, USER) as any;
       expect(pairing.code).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$/);
       expect(pairing.qrDataUrl).toMatch(/^data:image\/png;base64,/);
-      await expect(kb.call('mesh.pair', { code: 'AAAA-AAAA-AAAA-AAAA-AAAA', host: '127.0.0.1:47811' }, USER)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await expect(kb.call('mesh.pair', { code: 'AAAA-AAAA-AAAA-AAAA-AAAA', host: `127.0.0.1:${pa}` }, USER)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
 
       // The right code pairs both ways.
-      const peer = (await kb.call('mesh.pair', { code: pairing.code.toLowerCase(), host: '127.0.0.1:47811' }, USER)) as any;
-      expect(peer).toMatchObject({ name: 'pc-47811', kind: 'desktop', online: true });
+      const peer = (await kb.call('mesh.pair', { code: pairing.code.toLowerCase(), host: `127.0.0.1:${pa}` }, USER)) as any;
+      expect(peer).toMatchObject({ name: `pc-${pa}`, kind: 'desktop', online: true });
       expect(ka.mesh.devices()).toHaveLength(1);
       expect(ka.mesh.status().pairing).toBeNull();
       // The code works once.
-      await expect(kb.call('mesh.pair', { code: pairing.code, host: '127.0.0.1:47811' }, USER)).rejects.toBeTruthy();
+      await expect(kb.call('mesh.pair', { code: pairing.code, host: `127.0.0.1:${pa}` }, USER)).rejects.toBeTruthy();
 
       // Default desktop permissions: status and chat, not the agent.
       const status = (await kb.call('mesh.peerInfo', { id: peer.id }, USER)) as any;
-      expect(status.name).toBe('pc-47811');
+      expect(status.name).toBe(`pc-${pa}`);
       await expect(kb.call('mesh.ask', { id: peer.id, prompt: 'hi', reqId: 'r1' }, USER)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(kb.call('mesh.action', { id: peer.id, action: 'lock' }, USER)).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
       const got = new Promise((r) => ka.events.on('mesh.message', r));
       expect(await kb.call('mesh.message', { text: 'hello A' }, USER)).toMatchObject({ delivered: 1, total: 1, message: { state: 'sent' } });
-      expect(await got).toMatchObject({ fromName: 'pc-47812', text: 'hello A' });
+      expect(await got).toMatchObject({ fromName: `pc-${pb}`, text: 'hello A' });
 
       // A revokes B: B's requests are refused immediately.
       const bOnA = ka.mesh.devices()[0];
@@ -135,10 +137,11 @@ describe('mesh pairing and permissions', () => {
   });
 
   it('locks pairing after repeated wrong codes', async () => {
-    const A = await meshKernel(47813);
+    const pa = await freePort();
+    const A = await meshKernel(pa);
     try {
       await A.kernel.call('mesh.startPairing', undefined, USER);
-      const phone = new Phone('http://127.0.0.1:47813');
+      const phone = new Phone(`http://127.0.0.1:${pa}`);
       for (let i = 0; i < 5; i++) await expect(phone.pair('ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ')).rejects.toBeTruthy();
       expect(A.kernel.mesh.status().pairing).toBeNull();
     } finally {
@@ -147,9 +150,10 @@ describe('mesh pairing and permissions', () => {
   });
 
   it('serves FBRX Mobile and speaks its sealed protocol', async () => {
-    const A = await meshKernel(47814);
+    const pa = await freePort();
+    const A = await meshKernel(pa);
     try {
-      const base = 'http://127.0.0.1:47814';
+      const base = `http://127.0.0.1:${pa}`;
       const page = await fetch(`${base}/m/`);
       expect(page.status).toBe(200);
       expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
@@ -165,7 +169,7 @@ describe('mesh pairing and permissions', () => {
       await phone.rpc('tasks.save', { title: 'From my phone' });
       expect(A.kernel.workspace.listTasks()[0].title).toBe('From my phone');
       const sync = await phone.rpc('sync');
-      expect(sync).toMatchObject({ name: 'pc-47814', approvals: [], jobs: [] });
+      expect(sync).toMatchObject({ name: `pc-${pa}`, approvals: [], jobs: [] });
       // Home on the phone: the computer's edition, its split-flap board and the notes from FBRX.
       expect(sync.home).toMatchObject({ tier: 'blackhole', agentName: 'Fabrix', board: expect.any(Array), notes: expect.arrayContaining([expect.objectContaining({ id: 'models', action: { label: 'AI models', to: 'models' } })]) });
       A.kernel.meta.set('edition.chosen', 'essentials');

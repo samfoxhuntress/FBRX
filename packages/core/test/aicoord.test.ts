@@ -4,19 +4,20 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { makeKernel, waitFor, USER } from './helpers';
+import { freePort, makeKernel, waitFor, USER } from './helpers';
 import { AiCoordination } from '../src/aicoord/aicoord';
 
 const SHIM = resolve(__dirname, '../src/aicoord/mcp-shim.ts');
 
 describe('AI coordination', () => {
   it('lets an MCP client use FBRX tools through the governed Local API', async () => {
-    const { kernel, sandbox, cleanup } = await makeKernel({ localApiPort: 47835 });
+    const port = await freePort();
+    const { kernel, sandbox, cleanup } = await makeKernel({ localApiPort: port });
     const client = new Client({ name: 'test-host', version: '1.0.0' });
     try {
       await waitFor(() => kernel.localApi.running);
       const tokenFile = JSON.parse(readFileSync(join(kernel.paths.root, 'localapi-agent.json'), 'utf8'));
-      expect(tokenFile.url).toBe('http://127.0.0.1:47835');
+      expect(tokenFile.url).toBe(`http://127.0.0.1:${port}`);
 
       await client.connect(
         new StdioClientTransport({
