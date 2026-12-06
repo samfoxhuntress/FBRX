@@ -8,7 +8,7 @@
 
 export const VIEW_NAME = 'FBRX View';
 /** View's own version: its releases are tagged view-v<version>. */
-export const VIEW_VERSION = '1.0.1';
+export const VIEW_VERSION = '1.0.2';
 
 /**
  * The pages View shows: its connections and sessions, FBRX Server (with Black Hole Edition: the servers, their consoles
