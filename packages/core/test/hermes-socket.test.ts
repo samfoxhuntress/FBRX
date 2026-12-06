@@ -83,6 +83,27 @@ describe.skipIf(process.platform === 'win32')('Hermes Agent in an account of its
     }
   });
 
+  it('looks again at once when asked: Hermes installed a moment ago is found', async () => {
+    const path = join(dir, 'later.sock');
+    const env: NodeJS.ProcessEnv = {};
+    const server = createServer({ pauseOnConnect: true }, (sock) => {
+      const child = spawn(process.execPath, [RUNNER], { stdio: [sock, sock, 'ignore'], env: { PATH: '/usr/bin:/bin', HOME: dir, ...env } });
+      child.on('spawn', () => sock.destroy());
+    });
+    await new Promise<void>((ok) => server.listen(path, ok));
+    try {
+      const hermes = new HermesConnection({ runner: { spawn: hermesOverSocket(path) } });
+      expect(await hermes.status()).toMatchObject({ found: false });
+      env.FBRX_HERMES_BIN = fake;
+      // The answer of the last minute, unless asked to look now (the console's Look again).
+      expect(await hermes.status()).toMatchObject({ found: false });
+      expect(await hermes.status(undefined, { fresh: true })).toMatchObject({ found: true, version: 'Hermes Agent v0.9.0' });
+      expect(await hermes.status()).toMatchObject({ found: true });
+    } finally {
+      server.close();
+    }
+  });
+
   it('says when Hermes is not installed for its account, or its service is not running', async () => {
     const path = join(dir, 'none.sock');
     const server = await runnerSocket(path, {});

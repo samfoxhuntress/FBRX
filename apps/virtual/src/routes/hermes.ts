@@ -8,9 +8,9 @@ import { audited, need, type VirtualContext } from '../context';
  * the agents behind this server's chats, and (administrators) who may have it answer, from the console and from phones.
  */
 export async function hermesRoutes(app: FastifyInstance, ctx: VirtualContext) {
-  app.get('/v1/hermes', async (req) => {
+  app.get<{ Querystring: { fresh?: string } }>('/v1/hermes', async (req) => {
     const user = need(req, 'operator');
-    return ctx.hermes.view(user.username, user.role);
+    return ctx.hermes.view(user.username, user.role, req.query.fresh === '1');
   });
 
   app.put('/v1/hermes', async (req) => {

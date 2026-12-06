@@ -133,8 +133,9 @@ export class HermesAccess {
     this.timer = this.soon = null;
   }
 
-  async view(actor: string, role: VirtualRole): Promise<HermesServerView> {
-    const status = await this.o.core.call<HermesServerView['status'] & object>('ai.hermes.status', {}, actor, 90_000).then(
+  /** `fresh`: the core looks for Hermes now (Look again), not the answer of the last minute. */
+  async view(actor: string, role: VirtualRole, fresh = false): Promise<HermesServerView> {
+    const status = await this.o.core.call<HermesServerView['status'] & object>('ai.hermes.status', fresh ? { fresh: true } : {}, actor, 90_000).then(
       (s) => ({ found: s.found, path: s.path, version: s.version, error: s.error }),
       () => null,
     );

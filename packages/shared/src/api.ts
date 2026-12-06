@@ -801,7 +801,8 @@ export interface CoreMethods extends ExtMethods {
   /** This month's AI use on this computer, the monthly budget, and the FBRX account's FBRX Cloud AI. */
   'ai.usage': () => AiUsageReport;
   /** Hermes Agent on this computer, for the chat (Settings → Agent → Agents for the chat): found, and its version. */
-  'ai.hermes.status': () => HermesAgentStatus;
+  /** fresh: look now instead of the answer of the last minute (Look again, after an install). */
+  'ai.hermes.status': (p?: { fresh?: boolean }) => HermesAgentStatus;
   /** The FBRX Servers paired over FBRX Mesh that chats can run on. */
   'ai.servers': () => ChatServer[];
   /** Who answers this computer's chats on that FBRX Server, as the server says. */

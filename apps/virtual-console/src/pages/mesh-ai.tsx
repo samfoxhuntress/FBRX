@@ -647,7 +647,8 @@ function Hermes() {
           <Status tone={tone}>{words}</Status>
           {st?.path && <span className="mono fx-muted">{st.path}</span>}
           <span style={{ flex: 1 }} />
-          <Button size="sm" icon="refresh" loading={busy === 'look'} onClick={() => void run('look', () => h.reload())}>
+          {/* The core looks now, not the answer of the last minute: Hermes may have been installed a moment ago. */}
+          <Button size="sm" icon="refresh" loading={busy === 'look'} onClick={() => void run('look', () => api('GET', '/v1/hermes?fresh=1').then(() => h.reload()))}>
             Look again
           </Button>
         </div>

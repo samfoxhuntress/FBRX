@@ -297,7 +297,7 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.explain': (p) => k.agent.explain(z.object({ offline: z.boolean().optional() }).parse(p ?? {})),
     'ai.context': (p) => k.agent.context(z.object({ conversationId: z.string().max(80).optional(), providerId: z.string().max(80).optional(), model: z.string().max(200).optional() }).parse(p)),
     'ai.usage': () => k.aiUsage(),
-    'ai.hermes.status': async () => ({ ...(await k.hermes.status()), allowed: atLeast(k.license.status().tier, 'ultra') }),
+    'ai.hermes.status': async (p) => ({ ...(await k.hermes.status(undefined, z.object({ fresh: z.boolean().optional() }).parse(p ?? {}))), allowed: atLeast(k.license.status().tier, 'ultra') }),
     'ai.servers': () => k.chatServers(),
     // FBRX Endpoint: who answers this computer's chats on that FBRX Server (its agents, for the person here).
     'ai.servers.agents': (p) => k.chatServerAgents(z.object({ id: z.string().min(1).max(64) }).parse(p).id),

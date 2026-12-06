@@ -135,10 +135,13 @@ export class HermesConnection {
     return this.o.runner ? 'hermes' : findHermes(command, this.o.home);
   }
 
-  /** Whether Hermes Agent is here, and its version (asked again at most once a minute). */
-  async status(command?: string | null): Promise<HermesStatus> {
+  /**
+   * Whether Hermes Agent is here, and its version (asked again at most once a minute). `fresh`: look now, for "Look
+   * again" right after Hermes was installed.
+   */
+  async status(command?: string | null, o: { fresh?: boolean } = {}): Promise<HermesStatus> {
     const key = command?.trim() ?? '';
-    if (this.cached && this.cached.key === key && Date.now() - this.cached.at < 60_000) return this.cached.status;
+    if (!o.fresh && this.cached && this.cached.key === key && Date.now() - this.cached.at < 60_000) return this.cached.status;
     if (this.checking?.key === key) return this.checking.status;
     const status = this.look(command, key).finally(() => {
       if (this.checking?.status === status) this.checking = null;
