@@ -29,9 +29,9 @@ saved connections are shared between them.
 | **FBRX Endpoint** | Every edition | Now |
 | **FBRX Digger**: every network tool | Ultra | 2.5.0 |
 | **FBRX View**: remote desktop (see [VIEW.md](VIEW.md)) | Ultra | 2.6.0 |
-| **FBRX Browser** | Every edition | 2.9.0 |
-| **FBRX Shield**, as a background service | Pro | 2.9.0 |
-| **FBRX Sandbox**: the virtual and coding labs | Ultra | 2.10.0 |
+| **FBRX Browser** | Every edition | 2.12.0 |
+| **FBRX Shield**, as a background service | Pro | 2.12.0 |
+| **FBRX Sandbox**: the virtual and coding labs | Ultra | 2.13.0 |
 
 **Settings → FBRX apps** in FBRX Endpoint lists them. For each it shows whether it is installed (and its version),
 with **Open**; **Get** when your edition includes it and it is not installed yet; and the edition it needs otherwise.
