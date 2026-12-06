@@ -60,7 +60,7 @@ roles fit.
 | Role | | Status |
 | --- | --- | --- |
 | `virtual` | FBRX Virtual, the hypervisor (the web console comes with every role) | First stage |
-| `ai` | The FBRX core: an AI agent on FBRX Mesh with Mesh Assist, set up from the console's *Mesh & AI* | First stage |
+| `ai` | The FBRX core: an AI agent on FBRX Mesh with Mesh Assist, set up from the console's *AI* and *Mesh* | First stage |
 | `gate` | FBRX Gate: the network's router and firewall | First stage |
 | `minidome` | FBRX MiniDome: threat detection through the gate | First stage |
 | `time` | FBRX Time: image backups of virtual machines and computers, each checked by starting it | 1.0 |

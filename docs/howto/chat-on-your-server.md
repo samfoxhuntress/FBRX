@@ -20,7 +20,7 @@ and you chat on this computer as always. Your computer does not need an AI of it
 
 ## Choose where your chats run
 
-1. Open **Settings → Agent**.
+1. Open **AI models** (in the Command section).
 2. In **Where your chats run**, set **New chats run** to **On** your server.
 3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server.
 4. **Agents for the chat** now says who answers there: the server's own agent, or Hermes Agent on the server if its

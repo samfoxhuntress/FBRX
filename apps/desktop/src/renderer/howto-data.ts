@@ -41,7 +41,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Open **Settings → Agent**.\n2. In **Where your chats run**, set **New chats run** to **On** your server.\n3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server.\n4. **Agents for the chat** now says who answers there: the server's own agent, or Hermes Agent on the server if its\n   administrators let you have it. The agents chosen below it are for chats on this computer."
+        "text": "1. Open **AI models** (in the Command section).\n2. In **Where your chats run**, set **New chats run** to **On** your server.\n3. You can still choose for each new chat: under the message box, pick **On this computer** or **On** the server.\n4. **Agents for the chat** now says who answers there: the server's own agent, or Hermes Agent on the server if its\n   administrators let you have it. The agents chosen below it are for chats on this computer."
       },
       {
         "k": "img",
@@ -116,7 +116,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Open **Settings → Agent**.\n2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.\n3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).\n4. FBRX shows whether it found Hermes, and which version. On Windows, Hermes's first starts after an install or an\n   update can take up to a minute: FBRX waits for it.\n5. If it says **New chats start offline**, choose **Start new chats online**. An offline chat stays with Fabrix's own\n   agent: Hermes may use the internet, and an offline chat never does.\n6. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults."
+        "text": "1. Open **AI models** (in the Command section).\n2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.\n3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).\n4. FBRX shows whether it found Hermes, and which version. On Windows, Hermes's first starts after an install or an\n   update can take up to a minute: FBRX waits for it.\n5. If it says **New chats start offline**, choose **Start new chats online**. An offline chat stays with Fabrix's own\n   agent: Hermes may use the internet, and an offline chat never does.\n6. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults."
       },
       {
         "k": "img",
@@ -318,7 +318,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "* Pair the two servers (**High availability** in the console's menu).\n* Each needs a free network port: one with nothing set up on it (no address of its own, not in a bridge)."
+        "text": "* Pair the two servers (**Availability → High availability** in the console's menu).\n* Each needs a free network port: one with nothing set up on it (no address of its own, not in a bridge)."
       },
       {
         "k": "h",
@@ -326,7 +326,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Plug a network cable into the free port of each server.\n2. On either server, open **High availability**, then **Settings**. Within a few seconds **Cable between the two** shows\n   the port on each server and the speed, and that the copies go over it. In **The pair**, the two are joined by\n   **Cable** and **Network**."
+        "text": "1. Plug a network cable into the free port of each server.\n2. On either server, open **Availability → High availability**, then **Settings**. Within a few seconds **Cable between\n   the two** shows the port on each server and the speed, and that the copies go over it. In **The pair**, the two are\n   joined by **Cable** and **Network**."
       },
       {
         "k": "img",
@@ -439,7 +439,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with\n  a standby** on the other).\n* Give both servers the files role (**Roles**), and set up the shares and accounts on the active one (**File server**).\n* Give the standby at least as much room for the shares as the active one has."
+        "text": "* Pair the two servers (**Availability → High availability** in the console's menu: **Make a pairing code** on the\n  standby, **Pair with a standby** on the other).\n* Give both servers the files role (**Roles**), and set up the shares and accounts on the active one (**File server**).\n* Give the standby at least as much room for the shares as the active one has."
       },
       {
         "k": "h",
@@ -447,7 +447,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. On the active server, open **High availability**.\n2. Under **What** the standby **has**, **File shares** shows **Up to date** once the standby has every file. While files\n   are on their way it says how many, and for how long."
+        "text": "1. On the active server, open **Availability → High availability**.\n2. Under **What** the standby **has**, **File shares** shows **Up to date** once the standby has every file. While files\n   are on their way it says how many, and for how long."
       },
       {
         "k": "img",
@@ -460,7 +460,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. Choose an address nobody else uses, in the network both servers are on (for example `192.168.1.20/24`, with its\n   size).\n2. On either server, open **High availability** and type it in **The pair's address**. Click **Save**: both servers take\n   it.\n3. The card says it is on the server that serves, and the port it is on."
+        "text": "1. Choose an address nobody else uses, in the network both servers are on (for example `192.168.1.20/24`, with its\n   size).\n2. On either server, open **Availability → High availability** and type it in **The pair's address**. Click **Save**:\n   both servers take it.\n3. The card says it is on the server that serves, and the port it is on."
       },
       {
         "k": "img",
@@ -513,7 +513,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with\n  a standby** on the other).\n* Give both servers the `virtual` role (**Roles**). Make and change the machines on the active server.\n* Give the standby at least as much room in its images folder as the active one uses."
+        "text": "* Pair the two servers (**Availability → High availability** in the console's menu: **Make a pairing code** on the\n  standby, **Pair with a standby** on the other).\n* Give both servers the `virtual` role (**Roles**). Make and change the machines on the active server.\n* Give the standby at least as much room in its images folder as the active one uses."
       },
       {
         "k": "h",
@@ -521,7 +521,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. On the active server, open **High availability**.\n2. Under **What** the standby **has**, **Virtual machines** shows **Up to date** once the standby has a whole copy of\n   each machine. The first copy of a big disk takes a while; after it, only what changes goes. If a machine cannot be\n   copied, its name and why show under the line."
+        "text": "1. On the active server, open **Availability → High availability**.\n2. Under **What** the standby **has**, **Virtual machines** shows **Up to date** once the standby has a whole copy of\n   each machine. The first copy of a big disk takes a while; after it, only what changes goes. If a machine cannot be\n   copied, its name and why show under the line."
       },
       {
         "k": "img",
@@ -551,7 +551,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "On the active server, open **High availability**, then **Settings**:"
+        "text": "On the active server, open **Availability → High availability**, then **Settings**:"
       },
       {
         "k": "md",
@@ -568,7 +568,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. On the active server, open **High availability** and click **Switch over**.\n2. Each machine shuts down, the standby gets it as it was left, and starts it: the steps of the switchover say what\n   happened to each. **Hand back** when you are done."
+        "text": "1. On the active server, open **Availability → High availability** and click **Switch over**.\n2. Each machine shuts down, the standby gets it as it was left, and starts it: the steps of the switchover say what\n   happened to each. **Hand back** when you are done."
       },
       {
         "k": "note",
@@ -606,7 +606,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. In the console, open **Mesh & AI → Hermes Agent**. It says **not installed for its account**.\n2. Open **Terminal** (or connect over SSH) and start a shell as Hermes's account: `sudo -u fbrx-hermes -H bash`.\n3. Install Hermes Agent there with its own installer, then set it up (its model and keys) until `hermes` works in that\n   shell.\n4. Back on **Hermes Agent**, choose **Look again**. It shows the version it found, or why Hermes does not start."
+        "text": "1. In the console, open **AI → AI providers**. **Hermes Agent**, below the providers, says **not installed for its\n   account**.\n2. Open **Terminal** (or connect over SSH) and start a shell as Hermes's account: `sudo -u fbrx-hermes -H bash`.\n3. Install Hermes Agent there with its own installer, then set it up (its model and keys) until `hermes` works in that\n   shell.\n4. Back on **Hermes Agent**, choose **Look again**. It shows the version it found, or why Hermes does not start."
       },
       {
         "k": "img",
@@ -619,7 +619,7 @@ export const HOWTOS: Howto[] = [
       },
       {
         "k": "md",
-        "text": "1. In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent**. Fabrix's own agent answers\n   whenever Hermes cannot.\n2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.\n3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or\n   **Everyone who may chat here**.\n4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats on their computers**. On their\n   computers, it answers the people you chose when they are signed in on a computer in this server's directory that\n   runs its chats on this server (Settings → Agent → Where your chats run on that computer)."
+        "text": "1. In **Behind this server's chats**, choose **Hermes first, then Fabrix's own agent**. Fabrix's own agent answers\n   whenever Hermes cannot.\n2. Optional: a **Hermes profile** and a **Hermes model**. Empty uses Hermes's own defaults.\n3. Under **Whose chats it answers**, choose **Administrators**, **People and groups you choose** (then tick them) or\n   **Everyone who may chat here**.\n4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats on their computers**. On their\n   computers, it answers the people you chose when they are signed in on a computer in this server's directory that\n   runs its chats on this server (AI models → Where your chats run on that computer)."
       },
       {
         "k": "img",

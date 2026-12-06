@@ -51,7 +51,7 @@ One finding per device and subject (a domain, an address), counted, with the lat
 **Looking into it** marks it as yours; **Resolve** closes it (it opens again if it happens again); **Mute** keeps
 counting it but never raises it again.
 
-* **Explain with AI**: this server's AI (the ai role, *Mesh & AI*) explains the finding in plain words, how worried to
+* **Explain with AI**: this server's AI (the ai role, *AI*) explains the finding in plain words, how worried to
   be, and what to do next. The finding and its evidence go to the AI provider set up there.
 * **Block on the gate**: for a domain, adds it to the gate's blocking, waiting in *Changes* for a commit.
 

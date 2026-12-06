@@ -8,7 +8,7 @@ itself (health, power and **BIOS settings**) through its management controller.
 With the **ai** role (on by default) the server also runs the **FBRX core**: an AI agent on **FBRX Mesh** that works
 with your other FBRX computers through **Mesh Assist**, lending its AI when theirs runs out of steps or credits,
 borrowing theirs, and, as a **controller**, handing out work to them. It is managed from the same console
-(*Mesh & AI*, below).
+(*AI* and *Mesh*, below).
 
 With the **gate** role the server routes and protects your network (**FBRX Gate**: firewall, VLANs, DHCP and DNS, VPN,
 traffic priority and Prefer Mesh, [GATE.md](GATE.md)); with **minidome** it also watches it for threats (**FBRX
@@ -210,14 +210,14 @@ still has their account for everything else. Every change and sign-in is in the 
       bridge_fd 0
   ```
 
-## Mesh & AI (the ai role)
+## AI and Mesh (the ai role)
 
 The FBRX core runs as its own unprivileged account (`fbrx-core`, no login, no sudo) with only `/var/lib/fbrx-core`
 writable, so its agent can look around the server but not change it as root; its tools follow FBRX policy and ask
 before anything risky, like on any FBRX computer. It listens for FBRX Mesh on port **47800** and for its console on
 `127.0.0.1:47821` only.
 
-*Mesh & AI* in the console:
+*Mesh* in the console:
 
 * **Mesh Assist:** when this server brings other computers' AI in (out of steps, AI provider out of credits or
   unreachable, the agent consulting another), whether it lends its own (never, ask an operator here first, or
@@ -236,18 +236,22 @@ before anything risky, like on any FBRX computer. It listens for FBRX Mesh on po
 * **Computers on the mesh:** turn FBRX Mesh on or off, show a pairing code for another computer (on that computer:
   *Mesh & phone → Add a device → Enter a code*), join another computer's code, and set what each paired computer may do here,
   including **Help with AI** and **Controller**.
+
+*AI* in the console:
+
 * **Models on this server:** run the AI right here, with FBRX's built-in runtime (llama.cpp), so the server is the
   big agent the other computers lean on (see below). Paired computers may also think with the model itself while their
   own agent keeps working on them (*AI models → Your other computers' AI* there; see
   [MESH.md](MESH.md#think-with-your-fbrx-servers-ai)): the same lending setting and Help with AI permission decide.
 * **Computers' chats on this server:** a computer allowed to **Ask this computer's agent** can run its chats here
-  (Settings → Agent → *Where your chats run* on that computer): this server's agent does the work, under this server's
+  (*AI models → Where your chats run* on that computer): this server's agent does the work, under this server's
   policy, and the computer shows it as it happens. With **Approve or deny waiting actions**, its person answers the
   agent's questions there; without it, they wait here for an operator. Each chat is that computer's own: the console
   neither lists nor opens it, and the audit log records each one started. See
   [MESH.md](MESH.md#chat-on-your-fbrx-server).
-* **AI provider:** what this server's agent runs on: a cloud provider with an API key (kept encrypted in the core's
-  vault, never shown again), or a model on your network (Ollama or any OpenAI-compatible server, by address).
+* **AI providers:** what this server's agent runs on: a cloud provider with an API key (kept encrypted in the core's
+  vault, never shown again), or a model on your network (Ollama or any OpenAI-compatible server, by address); and
+  **Hermes Agent**, beside them (see [Hermes Agent on the server](#hermes-agent-on-the-server)).
 
 ### The AI sets itself up
 
@@ -267,7 +271,7 @@ larger one and lend it over FBRX Mesh: a computer whose own AI is too small for 
 answering asks Mesh Assist, which hands the work to the server (*Mesh Assist* tab: who may ask, how many at once, at
 what priority).
 
-1. *Mesh & AI → Models on this server* shows the server's memory, threads and graphics cards, and for every model
+1. *AI → Models on this server* shows the server's memory, threads and graphics cards, and for every model
    whether it fits the graphics cards (llama.cpp spreads a model over all of them), fits in memory (processors only:
    slower, fine for background work), only just fits, or is too big. Leave room for the virtual machines.
    `sudo fbrx-server ai recommend` names the best one for this server.
@@ -304,7 +308,7 @@ A GGUF file of your own works too: copy it to the server (not into a home folder
 On **Auto** (the default) the server gives it as much as it has room for, up to 128K tokens and never more than the
 model was made for: in memory, after the model and a quarter left for the system and the virtual machines; on the
 graphics cards, what they have left after the model, so the model stays on them. Kept in 8 bits with flash attention,
-it takes about half the memory it otherwise would. *Mesh & AI → Models on this server* shows it and lets
+it takes about half the memory it otherwise would. *AI → Models on this server* shows it and lets
 administrators fix it (16K to 256K tokens; `sudo fbrx-server ai context 64k`, or `auto`); the runtime restarts with it
 at the next question. A long context window only helps models made for it: the 2507 Qwen3 models, gpt-oss and Llama 3.3
 read 128K tokens, the earlier Qwen3 models 32K.
@@ -349,8 +353,8 @@ system prompt). The console token can never read a secret back or the Local API'
 *Fabrix* (in the console's Server section, with the ai role) is a chat with the server's own agent: ask how the
 server is doing, which virtual machines use what, what filled the disk, or hand it a job. Its answer shows as it is
 written, with each step it takes; Stop ends a run. It works under the server's FBRX policy like on any FBRX computer:
-it looks things up freely, and what needs a yes waits for an administrator (in the chat, or under Mesh & AI). A new
-chat stays offline unless *May use the internet* is on.
+it looks things up freely, and what needs a yes waits for an administrator (in the chat, or under *Waiting for a yes*
+on the AI and Mesh pages). A new chat stays offline unless *May use the internet* is on.
 
 **Attach** (or drop, or paste) files and pictures for it to read, up to ten a message and 25 MB each: they go to the
 server, where its agent reads them. What it makes (documents, drawings) shows under the step that made it, pictures as
@@ -373,7 +377,8 @@ the console keeps working.
 ## Hermes Agent on the server
 
 If you use Hermes Agent, it can answer this server's chats, in the same chat: Fabrix's chat looks and works the same,
-and Hermes does the work behind it. It is off until an administrator turns it on, under **Mesh & AI → Hermes Agent**.
+and Hermes does the work behind it. It is off until an administrator turns it on, under **AI → AI providers →
+Hermes Agent**.
 
 **Install it for its account.** Hermes runs in an account of its own, `fbrx-hermes`, not yours and not the AI role's
 (`fbrx-core`, which holds everyone's chats). In **Terminal** (or over SSH), open a shell as that account with
@@ -399,7 +404,7 @@ chat, get Fabrix's own agent:
   directory, the person signed in counts: Hermes answers them when they are among the people above and have an
   account on that computer. With **Everyone who may chat here**, it answers every computer that may chat here. Each
   computer says which it is on FBRX Mesh as it syncs with the directory (FBRX OS 2.7.0, FBRX Mesh on), and the tab
-  says how many have. The computer's Settings → Agent shows whether Hermes answers there.
+  says how many have. The computer's AI models page shows whether Hermes answers there.
 
 **What it may do.** Hermes runs in its own account, started for each question by a small service (`fbrx-hermes.socket`)
 that only the AI role may reach. It can look around the server, but not change it as root, and cannot read the AI
@@ -842,7 +847,7 @@ system, and runs every command line tool on the server, `fbrx-server` and `fbrx-
   after you leave (start long jobs with `systemd-run` or in `tmux` if you need them to carry on).
 * Up to four terminals can be open on a server at once.
 
-Every session is in *Users & audit* (who opened it, when, and for how long), and what was on the screen is recorded on
+Every session is in *Audit & apps* (who opened it, when, and for how long), and what was on the screen is recorded on
 the server in `/var/lib/fbrx-virtual/terminal`, readable by root only and kept 30 days. What you type without it being
 shown, such as a password, is not in the recording.
 
@@ -894,12 +899,13 @@ sudo fbrx-server update rollback  # back to the version before the last update
 * **rollback** puts the kept version back, its databases included (changes made in the console since the update go
   back with them).
 
-**A pair updates with no downtime.** On the server that serves, open **High availability** and click **Look for an
-update and install it on both** (under **Update both servers**): both servers get the newest version ready, the
-standby is updated first and comes back as the standby, the work is switched over to it, then the other server is
-updated in turn (with **hand back by itself** on, it gets the work back a little later). The card shows each step; if
-one fails, the update stops and the server that serves goes on serving. `update commit` on its own refuses to update
-the server that serves a pair (the other server would take over while it restarts): use the card, or switch over first.
+**A pair updates with no downtime.** On the server that serves, open **Availability → High availability** and click
+**Look for an update and install it on both** (under **Update both servers**): both servers get the newest version
+ready, the standby is updated first and comes back as the standby, the work is switched over to it, then the other
+server is updated in turn (with **hand back by itself** on, it gets the work back a little later). The card shows each
+step; if one fails, the update stops and the server that serves goes on serving. `update commit` on its own refuses to
+update the server that serves a pair (the other server would take over while it restarts): use the card, or switch over
+first.
 
 `fbrx-server status` says when an update is ready. A server installed before `update` existed (FBRX Server 0.1.0,
 where `fbrx-server` has no `update`) updates by hand once, with the newest bundle, then with these commands from then
@@ -953,7 +959,7 @@ No new ISO is needed for this, or for any update: the ISO is only for a server's
 | `FBRX_V_TERMINAL_KEEP_DAYS` | `30` | How long terminal recordings are kept. |
 
 `/etc/fbrx-core/fbrx-core.env` (ai role; `sudo systemctl restart fbrx-core` after a change): `FBRX_SERVER_ROLES`, the
-roles this server announces (the installer writes it). Everything else about the core is set from *Mesh & AI*.
+roles this server announces (the installer writes it). Everything else about the core is set from *AI* and *Mesh*.
 
 ## Security
 
@@ -969,7 +975,7 @@ roles this server announces (the installer writes it). Everything else about the
   and so are the passwords backups use for other devices. File server accounts have no login on the server, and their
   passwords are kept by Samba only.
 * The FBRX core (ai role) runs unprivileged and sandboxed by systemd (read-only system, only its data folder
-  writable); see *Mesh & AI* for how the console reaches it.
+  writable); see [AI and Mesh](#ai-and-mesh-the-ai-role) for how the console reaches it.
 * FBRX Command (command role) runs unprivileged and sandboxed the same way, as its own `fbrx-command` account; its
   secrets file is readable by root only, and the console reads its status on a port only this computer reaches.
 * Fabrix on your network signs people in with a cookie only its own page reads (a phone's browser keeps it, scripts
@@ -1032,7 +1038,7 @@ a change waiting to be confirmed; problems it found) and FBRX MiniDome (whether 
 findings). An administrator of the server signs in once. The server then gives this computer read-only access: it can
 look at everything above but never change anything, and it never sees keys or passwords. The password you typed is
 not kept; the access is, in your vault (unlock it if FBRX asks). **Stop** gives the access back. On the server,
-*Users & audit → Apps with access* lists every computer that may look, when each last did, and **Revoke**s any of them.
+*Audit & apps → Apps with access* lists every computer that may look, when each last did, and **Revoke**s any of them.
 
 ## FBRX Server inside FBRX Endpoint (for now)
 

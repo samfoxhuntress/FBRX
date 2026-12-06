@@ -14,14 +14,14 @@ from their copies, in the order you choose. A switchover moves them without losi
 
 ## Before you start
 
-* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with
-  a standby** on the other).
+* Pair the two servers (**Availability → High availability** in the console's menu: **Make a pairing code** on the
+  standby, **Pair with a standby** on the other).
 * Give both servers the `virtual` role (**Roles**). Make and change the machines on the active server.
 * Give the standby at least as much room in its images folder as the active one uses.
 
 ## Check that the machines are copied
 
-1. On the active server, open **High availability**.
+1. On the active server, open **Availability → High availability**.
 2. Under **What** the standby **has**, **Virtual machines** shows **Up to date** once the standby has a whole copy of
    each machine. The first copy of a big disk takes a while; after it, only what changes goes. If a machine cannot be
    copied, its name and why show under the line.
@@ -41,7 +41,7 @@ When the standby takes over, a database or a directory may need to be running be
 
 ## Optional: copy on a schedule, and wait before taking over
 
-On the active server, open **High availability**, then **Settings**:
+On the active server, open **Availability → High availability**, then **Settings**:
 
 1. **Copy the virtual machines**: keep **Continuously**, or pick **Every…** (minutes) or **At set times** (times like
    `02:00, 13:00` and the days). Click **Save**. A takeover then starts each machine from its last copy; a switchover
@@ -53,7 +53,7 @@ On the active server, open **High availability**, then **Settings**:
 
 ## Try it
 
-1. On the active server, open **High availability** and click **Switch over**.
+1. On the active server, open **Availability → High availability** and click **Switch over**.
 2. Each machine shuts down, the standby gets it as it was left, and starts it: the steps of the switchover say what
    happened to each. **Hand back** when you are done.
 

@@ -14,15 +14,15 @@ other if the network between them breaks.
 
 ## Before you start
 
-* Pair the two servers (**High availability** in the console's menu).
+* Pair the two servers (**Availability → High availability** in the console's menu).
 * Each needs a free network port: one with nothing set up on it (no address of its own, not in a bridge).
 
 ## Plug it in
 
 1. Plug a network cable into the free port of each server.
-2. On either server, open **High availability**, then **Settings**. Within a few seconds **Cable between the two** shows
-   the port on each server and the speed, and that the copies go over it. In **The pair**, the two are joined by
-   **Cable** and **Network**.
+2. On either server, open **Availability → High availability**, then **Settings**. Within a few seconds **Cable between
+   the two** shows the port on each server and the speed, and that the copies go over it. In **The pair**, the two are
+   joined by **Cable** and **Network**.
 
 ![The cable found, and the copies going over it](img/ha-cable.png)
 

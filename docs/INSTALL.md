@@ -1,7 +1,7 @@
 # Installing FBRX
 
 FBRX OS for Windows, Mac and Linux is downloaded from the **FBRX website** (*Download*), never from an app store, and
-keeps itself up to date (*Settings → Updates*). The FBRX app for iPhone, iPad and Android is the one part in the app
+keeps itself up to date (*Updates → FBRX*). The FBRX app for iPhone, iPad and Android is the one part in the app
 stores: it pairs with your computer ([MESH.md](MESH.md)).
 
 ## What to download
@@ -37,12 +37,12 @@ FBRX OS opens straight into a chat with your own AI, running on your computer:
 5. installs it in Applications (Mac) or for your user with Start menu and desktop shortcuts (Windows), with an
    Ultra license in your name that activates by itself, and opens the app.
 
-To update later, choose **Update now** when FBRX OS offers a new version (*Settings → Updates*), or download the new
+To update later, choose **Update now** when FBRX OS offers a new version (*Updates → FBRX*), or download the new
 version into the same place and run the installer again; your data, settings and keys are kept, and a running FBRX OS
 is closed for you. Options: `--name "Acme Ltd"` (the name on your license), `--no-launch`, `--no-ai` (leave the model
 to the app), `--allow-downgrade`, `--signing-key <file>` (below). The full log is in `.fbrx-setup/setup.log`.
 
-**Removing it.** On a Mac or Linux, *Settings → Updates → Uninstall FBRX OS*, or run the installer with `--uninstall`
+**Removing it.** On a Mac or Linux, *Updates → FBRX → Uninstall FBRX OS*, or run the installer with `--uninstall`
 (on Linux, also right-click FBRX OS in your apps or dock → *Uninstall FBRX OS…*). It opens in a terminal window and
 asks first, closes FBRX OS (asking it to quit, so it stops its AI properly), and removes the app (on Linux its entry
 in your apps and the build in the FBRX folder). If FBRX OS will not close, nothing is removed and it says so. Your

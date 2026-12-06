@@ -20,7 +20,7 @@ round.
 
 ## Choose the agents
 
-1. Open **Settings → Agent**.
+1. Open **AI models** (in the Command section).
 2. In **Agents for the chat**, set **Primary** to **Hermes Agent (on this computer)**.
 3. Set **Secondary** to **Fabrix's own agent**: it answers whenever Hermes cannot (not installed, or it fails).
 4. FBRX shows whether it found Hermes, and which version. On Windows, Hermes's first starts after an install or an

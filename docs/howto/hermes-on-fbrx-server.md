@@ -20,7 +20,8 @@ does the work behind it. You choose whose chats it answers; everyone else keeps 
 
 Hermes runs in an account of its own, `fbrx-hermes`: not yours, and not the AI role's, which holds everyone's chats.
 
-1. In the console, open **Mesh & AI → Hermes Agent**. It says **not installed for its account**.
+1. In the console, open **AI → AI providers**. **Hermes Agent**, below the providers, says **not installed for its
+   account**.
 2. Open **Terminal** (or connect over SSH) and start a shell as Hermes's account: `sudo -u fbrx-hermes -H bash`.
 3. Install Hermes Agent there with its own installer, then set it up (its model and keys) until `hermes` works in that
    shell.
@@ -37,7 +38,7 @@ Hermes runs in an account of its own, `fbrx-hermes`: not yours, and not the AI r
    **Everyone who may chat here**.
 4. Choose where: **Chats in this console**, **Chats on phones and tablets** and **Chats on their computers**. On their
    computers, it answers the people you chose when they are signed in on a computer in this server's directory that
-   runs its chats on this server (Settings → Agent → Where your chats run on that computer).
+   runs its chats on this server (AI models → Where your chats run on that computer).
 
 ![Hermes Agent on, for chosen people and groups](img/hermes-on-server.png)
 

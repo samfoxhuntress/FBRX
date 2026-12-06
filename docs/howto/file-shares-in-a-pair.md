@@ -15,14 +15,14 @@ for them.
 
 ## Before you start
 
-* Pair the two servers (**High availability** in the console's menu: **Make a pairing code** on the standby, **Pair with
-  a standby** on the other).
+* Pair the two servers (**Availability → High availability** in the console's menu: **Make a pairing code** on the
+  standby, **Pair with a standby** on the other).
 * Give both servers the files role (**Roles**), and set up the shares and accounts on the active one (**File server**).
 * Give the standby at least as much room for the shares as the active one has.
 
 ## Check that the shares are copied
 
-1. On the active server, open **High availability**.
+1. On the active server, open **Availability → High availability**.
 2. Under **What** the standby **has**, **File shares** shows **Up to date** once the standby has every file. While files
    are on their way it says how many, and for how long.
 
@@ -32,8 +32,8 @@ for them.
 
 1. Choose an address nobody else uses, in the network both servers are on (for example `192.168.1.20/24`, with its
    size).
-2. On either server, open **High availability** and type it in **The pair's address**. Click **Save**: both servers take
-   it.
+2. On either server, open **Availability → High availability** and type it in **The pair's address**. Click **Save**:
+   both servers take it.
 3. The card says it is on the server that serves, and the port it is on.
 
 ![The pair's address, on the server that serves](img/ha-pair-address.png)

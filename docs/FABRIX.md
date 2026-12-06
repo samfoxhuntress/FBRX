@@ -156,10 +156,10 @@ A skill is how Fabrix does a job of several steps, written down so it does it th
   change.
 - **Learned skills**: after a job that took three or more tool steps and is likely to come up again, Fabrix saves how
   it did it (`skills.save`). FBRX asks you first, like any change, so a skill is kept only when you approve it.
-- **Your own**: Settings → Skills → **Add a skill**: a name, when to use it and the steps, one per line.
+- **Your own**: AI Toolkit → Skills → **Add a skill**: a name, when to use it and the steps, one per line.
 - The skills that fit what you ask (by the words of their name, when and keywords) go with your message, and the
   tools their steps name join a small model's short list of tools, so even a small model follows steps that worked.
-  Settings → Skills (also *AI Toolkit → Skills*) shows each skill's steps and how often it was used, turns any of them
+  AI Toolkit → Skills shows each skill's steps and how often it was used, turns any of them
   off, and edits or deletes yours and the learned ones.
 
 ## AI Toolkit: actions it runs for you

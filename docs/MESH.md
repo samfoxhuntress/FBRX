@@ -168,7 +168,7 @@ it came from (proven by the mesh pairing) and the person who asked, as that comp
 the FBRX account signed in there, and the system user. A computer sees its place in line (*3rd in line*) and who
 stopped a request.
 
-On the server, *Mesh & AI*:
+On the server, *Mesh*:
 
 * **Work queue:** what runs and what waits, with who asked and what. Operators run a request next, change its
   priority, or cancel it (running or waiting, whoever asked); administrators pause the queue, so what runs finishes and
@@ -200,9 +200,9 @@ happens there. A laptop that runs a small model, or none, gets the answers of yo
   run themselves; **Use for chats** makes one your default (it is an AI provider like any other, so it can also be
   chosen per chat, or set up by hand with type *mesh*). Each answer in a chat shows the model, the computer, and how
   long it took, so you can compare it with the AI on this computer.
-* **On the server:** the same setting lends it as Mesh Assist (*Lend the agent to other computers*, or *Mesh & AI* in
-  the server console) and the same **Help with AI** permission. With *Ask me first*, its person is asked once per
-  computer (until FBRX restarts there); a "no" holds for ten minutes.
+* **On the server:** the same setting lends it as Mesh Assist (*Lend the agent to other computers*, or *Mesh → Mesh
+  Assist* in the server console) and the same **Help with AI** permission. With *Ask me first*, its person is asked once
+  per computer (until FBRX restarts there); a "no" holds for ten minutes.
 * **Only an AI it runs itself.** A computer whose AI is a cloud provider does not lend it, so a conversation never
   leaves your computers this way. The server's own *Thinking* setting decides whether its model thinks first.
 * **How it travels:** the conversation goes to the server over the sealed mesh connection (up to 1 MiB a request, so
@@ -217,8 +217,8 @@ work, with its AI, its tools and its memory, and FBRX OS shows it in your chat h
 offers this (with its AI role); other computers lend their model instead.
 
 * **On the server:** give this computer **Ask this computer's agent**, and **Approve or deny waiting actions** if its
-  person may answer the agent's questions from here (in the server's console: *Mesh & AI → Computers on the mesh*).
-* **On this computer:** *Settings → Agent → Where your chats run* makes the server where new chats start, and each new
+  person may answer the agent's questions from here (in the server's console: *Mesh → Computers on the mesh*).
+* **On this computer:** *AI models → Where your chats run* makes the server where new chats start, and each new
   chat can be set under its message box (*On this computer* or *On* the server). See
   [COMMAND_CENTER.md](COMMAND_CENTER.md#chat-on-your-fbrx-server).
 * **How it travels:** each message goes to the server over the sealed mesh connection (text only, up to 32,000
@@ -231,7 +231,7 @@ offers this (with its AI role); other computers lend their model instead.
 ## Prefer Mesh
 
 A fast lane for traffic between FBRX computers, so their AI helping each other does not wait behind a backup or a
-download. Turn it on in **Mesh & phone → Network** (on an FBRX Server: *Mesh & AI → Network*).
+download. Turn it on in **Mesh & phone → Network** (on an FBRX Server: *Mesh → Prefer Mesh*).
 
 * **Mesh networks first.** List the networks the computers should reach each other through, in order (a VLAN for AI
   and servers, say). Computers tell each other their addresses when they say hello, and each one picks the other's

@@ -163,7 +163,7 @@ the dashboard health check and your tasks for the day. Long content is trimmed t
 When this computer is paired with an FBRX Server over FBRX Mesh ([MESH.md](MESH.md#chat-on-your-fbrx-server)), a chat
 can run on the server: the server's Fabrix does the work, with its AI, its tools and its memory, and you chat here as
 always. Under the message box, a new chat says where it runs (**On this computer** or **On** the server); an open chat
-on a server shows **On** its name. **Settings → Agent → Where your chats run** sets where new chats start.
+on a server shows **On** its name. **AI models → Where your chats run** sets where new chats start.
 
 * With new chats on a server, *Agents for the chat* says who answers them there: the server's own agent, or Hermes
   Agent on the server when its administrators let you have it (on a computer in the server's directory, the account
@@ -328,14 +328,15 @@ A **snippet** is text you paste often. Type **/** in the Fabrix chat, the Termin
 Fabrix side panel and your quick snippets pop up; ↑ ↓ and Enter paste one. **/snip** lists the snippet library from
 **Studio → Snippets** (keep typing to search: `/snip dns`), **/clip** pastes the clipboard, **/date**, **/time** and
 **/now** insert the date and time, **/snippets** opens the editor and **/macros** the keyboard shortcuts. Program your
-own in **Settings → Snippets**: the word you type, a description, where it works (everywhere, chat only, or Terminal
-and FBRX/1 only) and the text it pastes, with placeholders `{date}`, `{time}`, `{datetime}`, `{isodate}`, `{name}`,
-`{callme}`, `{host}`, `{clipboard}` and `{cursor}` (where the cursor lands). Three come built in: `/sig` (sign-off with
-your name), `/stamp` (date and time) and `/flushdns` (terminal). The same page lists your clipboard transforms.
+own in **Snippets → Quick snippets**: the word you type, a description, where it works (everywhere, chat only, or
+Terminal and FBRX/1 only) and the text it pastes, with placeholders `{date}`, `{time}`, `{datetime}`, `{isodate}`,
+`{name}`, `{callme}`, `{host}`, `{clipboard}` and `{cursor}` (where the cursor lands). Three come built in: `/sig`
+(sign-off with your name), `/stamp` (date and time) and `/flushdns` (terminal). The same page lists your clipboard
+transforms.
 
 ### Macros: keyboard shortcuts
 
-A **macro** is a quick key that works anywhere, even while FBRX is in the background. **Settings → Macros** lists them;
+A **macro** is a quick key that works anywhere, even while FBRX is in the background. **Snippets → Macros** lists them;
 click one and press new keys to change it, or turn it off:
 
 | Macro | Default | What it does |
@@ -344,7 +345,7 @@ click one and press new keys to change it, or turn it off:
 | Spotlight | **Alt+Space** | Search apps, files, settings and quick answers (Ctrl+K inside FBRX) |
 | Presenter-safe mode | **Ctrl+Alt+P** | On and off before you share your screen |
 
-**Your macros** (Settings → Macros) are shortcuts you make: press one in any app and FBRX types its command or text
+**Your macros** (Snippets → Macros) are shortcuts you make: press one in any app and FBRX types its command or text
 where you are (it puts the text on the clipboard, presses paste once you let go of the keys, and puts back what was on
 the clipboard; on a Mac it stays on the clipboard for ⌘V). The quickest way to make one is **Add to macros** on a
 command: the ⚡ button or the right-click menu on commands in Library → FBRX commands, the Terminal's reference panel
@@ -381,7 +382,7 @@ first. Text shows exactly as copied: a password ending in `|>` stays `|>`, never
 | **Delete** · **Ctrl+P** | Remove it · pin it (pinned copies stay when you clear the history) |
 | **Esc** | Clear the search, or close |
 
-The history is off until you turn it on (the first Ctrl+Alt+Z offers it, or **Settings → Macros**), lives in memory
+The history is off until you turn it on (the first Ctrl+Alt+Z offers it, or **Snippets → Macros**), lives in memory
 only and skips copies that password managers mark as secret. *Paste right away* can be turned off so a pick only goes
 on the clipboard.
 
@@ -532,7 +533,7 @@ text, so a SIEM can match a problem with its all-clear.
 
 * **Show notifications**, on or off, and a switch for each kind: alerts, approvals, messages, FBRX Mesh, help desk,
   your organization, calendar reminders, backups, notes from your AI, macros, FBRX itself and plugins. The alerts and
-  messages switches are the same ones as *Delivery → Desktop* and *Settings → Messages*.
+  messages switches are the same ones as *Delivery → Desktop* and *Messages → Settings*.
 * **Where they show.** Each notification shows in **one place**:
   * *Automatic* (the default): inside FBRX while you are using it, otherwise in Windows notifications (Notification
     Center on a Mac).
@@ -688,7 +689,7 @@ Approvals, with a notification); a yes lasts 2 hours. Every command asks them ag
 *Not run*. Each request is noted in the ticket (*Alex checked how Milo laptop is doing*), and FBRX Command's audit
 log keeps it. A computer that is off gets the request when it is back (within 30 minutes).
 
-Settings → Messages → **Help desk** on each computer (or `helpdesk.assist` in a profile, *The help desk works on the
+Messages → Settings → **Help desk** on each computer (or `helpdesk.assist` in a profile, *The help desk works on the
 computer*) chooses: **Ask me once per ticket** (the default), **Without asking** (commands then follow the governance
 policy, like any remote request), or **Never**.
 
@@ -755,7 +756,7 @@ profiles at a time. It shows what it found, and you tick what comes over:
 Hermes keeps its copy; nothing in its folder changes. Its API keys (`.env`), past conversations and scheduled jobs stay
 with it.
 
-**Hermes Agent behind the chat** (Ultra and up). Settings → Agent → **Agents for the chat** chooses who answers when you
+**Hermes Agent behind the chat** (Ultra and up). **AI models → Agents for the chat** chooses who answers when you
 chat with Fabrix: **Primary**, **Secondary** and **Tertiary**, each Fabrix's own agent (the models in AI models) or Hermes
 Agent on this computer. The chat looks and works the same whichever answers; when the first cannot (it is not
 installed, or it fails before answering), the next carries on with the same message, and the activity line says so.
@@ -837,9 +838,9 @@ model.
 ## New versions
 
 FBRX OS looks for new versions in its online repository a minute and a half after it starts and every six hours
-(**Settings → Updates → New versions**, where *Check now* and the automatic check live). When there is one, an alert
-says so, an **Update to 1.x.y** pill appears in the top bar, and the dialog shows what is new. Updating is always your
-choice:
+(**Updates → FBRX**, where *Check now* and the automatic check live; Settings → Updates in FBRX Digger and FBRX
+View). When there is one, an alert says so, an **Update to 1.x.y** pill appears in the top bar, and the dialog shows
+what is new. Updating is always your choice:
 
 * **Update now** downloads the new version into the folder FBRX was installed from and starts the installer there in
   its own window (Terminal on a Mac: press Return). FBRX closes, updates and opens again; your data, settings,
