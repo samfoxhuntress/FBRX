@@ -817,8 +817,8 @@ while it thinks. **Settings → Agent → How hard a local model may work this P
 | Full speed | All threads but one, normal priority; Ollama keeps it for 30 minutes |
 
 The built-in runtime also takes one conversation at a time (so the whole context goes to it), refuses a model that
-would not fit in memory, loads only when a chat needs it (or at start-up when it is the default provider), and is
-unloaded after 20 idle minutes (**Unload the local model when idle**: 5 minutes to never). Answers stream into the
+would not fit in memory, loads only when a chat needs it (or at start-up when it answers first: not when new chats
+run on an FBRX Server or Hermes Agent answers first), and is unloaded after 20 idle minutes (**Unload the local model when idle**: 5 minutes to never). Answers stream into the
 window in small batches rather than token by token, and the system monitor samples every 10 seconds instead of 2
 while the window is hidden.
 

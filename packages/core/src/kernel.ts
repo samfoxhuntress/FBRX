@@ -2106,12 +2106,15 @@ export class Kernel {
   }
 
   /**
-   * Whether to load the local model ahead of time: only when it is set to start automatically and the agent uses it.
-   * Otherwise it would sit in memory next to Ollama or a cloud model; it still loads on demand when a chat picks it.
+   * Whether to load the local model ahead of time: only when it is set to start automatically and it answers first.
+   * Otherwise it would sit in memory next to Ollama or a cloud model, and also when new chats run on an FBRX Server or
+   * Hermes Agent answers first (2.7.1, asked for by Sam). It still loads on demand when a chat ends up using it.
    */
-  private runtimeWanted(): boolean {
+  runtimeWanted(): boolean {
     const s = this.settings.get();
     if (!s.runtime.enabled || !s.runtime.autoStart) return false;
+    if (!this.server && s.ai.server) return false;
+    if (s.ai.agents?.[0]?.kind === 'hermes') return false;
     return s.ai.providers.find((p) => p.id === s.ai.defaultProvider)?.type === 'local-runtime';
   }
 
