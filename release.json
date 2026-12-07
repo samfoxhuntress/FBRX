@@ -1,54 +1,59 @@
 {
   "product": "FBRX OS",
   "stage": "Beta",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "codename": "Weft",
-  "released": "2026-12-03",
-  "importance": "recommended",
-  "summary": "FBRX 2.7.0 Beta (Weft): high availability for everything on FBRX Server, Hermes Agent on the server, and Settings → Agent saying who answers when your chats run on a server.",
+  "released": "2026-12-07",
+  "importance": "important",
+  "summary": "FBRX 2.7.1 Beta (Weft): security fixes, copy and paste and files in FBRX View, each setting in one place, and the chat saying who answers it.",
   "notes": [
-    "Chats on your FBRX Server: Settings → Agent says who answers them there, the server's own agent or Hermes Agent on the server, for you. Hermes Agent on the server answers the people its administrators choose, on their computers too.",
-    "The short menu has a way back to every tool, and Hermes Agent on Windows is found where its installer puts it and given time to start (from 2.6.2).",
-    "FBRX Digger 1.4.2 and FBRX View 1.0.1: a taskbar button of their own on Windows.",
-    "FBRX Server 1.6.0: high availability for virtual machines, file shares and the AI, updates with no downtime, the monthly availability report, and Hermes Agent (see FBRX Server below)."
+    "Security fixes from a review of the whole app: Fabrix asks before a request sends data out or carries what it read, other apps' keys and saved passwords are out of its reach, and plugins load only the Node modules they are allowed.",
+    "Each setting in one place: skills in AI Toolkit, snippets and macros in Snippets, Messages' settings in Messages, FBRX's updates in Updates → FBRX. The old places open the new ones.",
+    "Who answers the chat: the top bar says it (Hermes Agent, your FBRX Server, or the model), and where chats run and the agents for the chat are on AI models, above the models.",
+    "With chats on your FBRX Server or Hermes Agent first, the local model no longer starts when FBRX starts.",
+    "FBRX View 1.0.2: copy and paste with the other computer, files sent there and saved here, Ctrl+Alt+Del, Files beside an SSH console, and XRDP screens drawn straight.",
+    "FBRX Server 1.6.1: Hermes Agent in an account of its own, and the console's AI and Mesh pages (see FBRX Server below)."
   ],
-  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.7.0.zip",
-  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.0",
+  "download": "https://github.com/samfoxhuntress/FBRX/archive/refs/tags/v2.7.1.zip",
+  "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.1",
   "server": {
-    "version": "1.6.0",
-    "released": "2026-12-03",
-    "summary": "FBRX Server 1.6.0: high availability for everything (virtual machines, file shares, the AI), updates with no downtime, the monthly availability report, and Hermes Agent on the server.",
+    "version": "1.6.1",
+    "released": "2026-12-07",
+    "summary": "FBRX Server 1.6.1: Hermes Agent in an account of its own, security fixes, and tidier console pages.",
     "notes": [
-      "Virtual machines in a pair: their disks are copied to the standby a few seconds behind (all the time, every so many minutes, or at set times), and on a takeover they start there in their start order. A switchover moves each machine while it is off. The standby can wait up to an hour before taking over, to ride out a restart.",
-      "A cable straight between the two servers is found by itself, and the copies go over it instead of your network.",
-      "File shares are copied as each file is saved and served on the pair's own address, so computers keep their mapped drives after a takeover.",
-      "The AI is kept ready on the standby, and Update both servers updates the pair with no downtime. The monthly availability report shows each role's uptime and every incident, here and in FBRX Command.",
-      "Hermes Agent on the server (Mesh & AI → Hermes Agent): installed for the AI role's account, first or second behind the chats, for administrators, chosen people and groups or everyone, in the console, on phones and on their computers.",
-      "ISOs → Quick downloads → FBRX Server (newest): a virtual machine that runs FBRX Server starts on the current version.",
+      "Hermes Agent runs in an account of its own (fbrx-hermes), away from the AI role's chats, keys and settings. Installed it with 1.6.0? Install it again as that account: AI → AI providers → Hermes Agent shows how.",
+      "Look again finds Hermes as soon as it is installed.",
+      "The console's Mesh & AI page is now two: AI (models, AI providers with Hermes Agent beside them) and Mesh. Users & audit is Audit & apps; High availability is under Availability; Networks is VM networks.",
+      "Security fixes: a computer's FBRX Mesh id cannot be taken over by another computer, first passwords no longer stay on disk after a directory change, and the agent token follows its method list.",
       "From 1.1: sudo fbrx-server update check, then sudo fbrx-server update commit."
     ],
-    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.7.0/fbrx-server-1.6.0.tar.gz",
-    "sha256": "ef2dfb75df1d2b367471a2990697febd7cb7370678b08a713410bf677a7ca64e",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.0"
+    "bundle": "https://github.com/samfoxhuntress/FBRX/releases/download/v2.7.1/fbrx-server-1.6.1.tar.gz",
+    "sha256": "e8d249b0f05c66fcbd2dcfbbd82242010a105ae708c4400668440ff90e51fb9f",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/v2.7.1"
   },
   "digger": {
-    "version": "1.4.2",
-    "released": "2026-12-03",
-    "summary": "FBRX Digger 1.4.2: a taskbar button of its own on Windows.",
+    "version": "1.4.3",
+    "released": "2026-12-07",
+    "summary": "FBRX Digger 1.4.3: security fixes, and a shorter General settings page.",
     "notes": [
-      "On Windows, Digger has its own taskbar button and pinned shortcut, apart from FBRX Endpoint's."
+      "The security fixes of FBRX 2.7.1: plugins load only the Node modules they are allowed, and other apps' keys and saved passwords are out of reach.",
+      "Settings → General shows only what Digger uses."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.2",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.2"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.3",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/digger-v1.4.3"
   },
   "view": {
-    "version": "1.0.1",
-    "released": "2026-12-03",
-    "summary": "FBRX View 1.0.1: a taskbar button of its own on Windows.",
+    "version": "1.0.2",
+    "released": "2026-12-07",
+    "summary": "FBRX View 1.0.2: copy and paste, files both ways, Files beside an SSH console, and XRDP drawn straight.",
     "notes": [
-      "On Windows, View has its own taskbar button and pinned shortcut, apart from FBRX Endpoint's."
+      "Clipboard → Paste here or Type it, on a remote desktop and in a console; what you copy there comes here.",
+      "Files → Send files… to the other computer, and save what was copied there; drop files on the screen to send them.",
+      "Files beside an SSH console: look around, save here (Downloads → FBRX View), send there, make a folder.",
+      "Keys → Ctrl+Alt+Del and the Start key; an XRDP screen is no longer drawn slanted.",
+      "An organization can turn the clipboard or files off from FBRX Command."
     ],
-    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.1",
-    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.1"
+    "download": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.2",
+    "page": "https://github.com/samfoxhuntress/FBRX/releases/tag/view-v1.0.2"
   }
 }
