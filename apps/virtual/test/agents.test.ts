@@ -90,15 +90,17 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const agent = (over: Partial<ServerAgent> & { id: string; name: string }): ServerAgent => ({
-  purpose: '',
-  runs: { kind: 'fabrix', providerId: null, model: '' },
-  instructions: '',
-  tools: 'all',
-  on: true,
-  access: { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false },
-  ...over,
-});
+const agent = (over: Partial<ServerAgent> & { id: string; name: string }): ServerAgent =>
+  ({
+    purpose: '',
+    runs: { kind: 'fabrix', providerId: null, model: '' },
+    instructions: '',
+    tools: 'all',
+    on: true,
+    access: { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false },
+    node: null,
+    ...over,
+  }) as ServerAgent;
 const view = async (token: string) => (await req('GET', '/v1/agents', token)).body as ServerAgentsView;
 
 describe("FBRX Server's agents", () => {
@@ -213,6 +215,26 @@ describe("FBRX Server's agents", () => {
     expect(s.ctx.directory.meshComputers().filter((c) => c.meshId === mesh.front).map((c) => c.computerId)).toEqual([again.computerId]);
     expect(s.ctx.directory.meshComputers().find((c) => c.computerId === desk.computerId)?.meshId).toBe(mesh.desk);
     expect(kernel.audit.query({ category: 'agent' }).find((e) => e.action === 'server.agents')).toMatchObject({ details: { all: 'fabrix' } });
+  });
+
+  it('runs Claude Code, Codex and Gemini CLI only in an AI Node, under its preset', async () => {
+    const coder = agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, access: { who: 'admins', people: [], groups: [], console: true, phones: false, computers: true } });
+    expect((await req('PUT', '/v1/agents/coder', admin, coder)).body.error.message).toMatch(/Claude Code runs in an AI Node/);
+    const node = { cores: 2, memoryGb: 4, diskGb: 20, preset: 'supervised' as const };
+    expect((await req('PUT', '/v1/agents/coder', admin, { ...coder, node })).status).toBe(200);
+    expect((await req('PUT', '/v1/agents/coder', admin, { ...coder, node: { ...node, cores: 0 } })).status).toBe(400);
+    // The core is told the app and the preset; nothing answers in the node's place while it is not running.
+    const told = kernel.meta.get<AgentComputers>('fbrx.server.agents')!;
+    expect(told.agents.coder).toEqual({ id: 'coder', name: 'Coder', node: { app: 'claude-code', preset: 'supervised' } });
+    expect((await core(admin, 'ai.chat', { message: 'fix the build', agent: 'coder' })).body.error.message).toMatch(/Coder runs in an AI Node of its own, and that node is not running/);
+    // Fabrix in a node of its own: the preset decides its tools.
+    const locked = agent({ id: 'locked', name: 'Locked', node: { ...node, preset: 'locked' }, access: { who: 'admins', people: [], groups: [], console: true, phones: false, computers: true } });
+    expect((await req('PUT', '/v1/agents/locked', admin, locked)).status).toBe(200);
+    expect(kernel.meta.get<AgentComputers>('fbrx.server.agents')!.agents.locked).toEqual({ id: 'locked', name: 'Locked', node: { app: 'fabrix', preset: 'locked' }, tools: 'none' });
+    // The server's own agent stays on the server, as its helper.
+    const fabrix = (await view(admin)).agents.find((a) => a.id === 'fabrix')!;
+    expect((await req('PUT', '/v1/agents/fabrix', admin, { ...fabrix, node })).body.error.message).toMatch(/stays on the server/);
+    for (const id of ['coder', 'locked']) expect((await req('DELETE', `/v1/agents/${id}`, admin)).status).toBe(200);
   });
 });
 

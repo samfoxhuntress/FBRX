@@ -1,4 +1,4 @@
-import { DIGGER_AI_PROVIDER, type CloudAiUsage, type LentModel, type ModelInfo, type ProviderConfig, type ProviderStatus } from '@fbrx/shared';
+import { DIGGER_AI_PROVIDER, ESSENTIALS_LOCAL_AI, type CloudAiUsage, type LentModel, type ModelInfo, type ProviderConfig, type ProviderStatus } from '@fbrx/shared';
 import type { ModelLine } from './model-line';
 import { CoreError } from '../errors';
 import type { SettingsService } from '../settings/settings-service';
@@ -27,7 +27,7 @@ export class ProviderManager {
       /** The line in front of the built-in model (this computer's own requests first). */
       line?: ModelLine;
       /** FBRX Mesh, for another computer's AI: a sealed request to it, and its name. */
-      mesh?: { call: <T>(peerId: string, method: string, params: unknown, timeoutMs?: number) => Promise<T>; name: (peerId: string) => string | null };
+      mesh?: { call: <T>(peerId: string, method: string, params: unknown, timeoutMs?: number) => Promise<T>; name: (peerId: string) => string | null; localOnly?: () => boolean };
       /** FBRX Cloud AI, through the signed-in FBRX account: where it is, and the account's month there. */
       cloud?: { access: () => CloudAiAccess | null; usage: (signal?: AbortSignal) => Promise<CloudAiUsage>; learner: () => boolean };
       /**
@@ -143,6 +143,7 @@ export class ProviderManager {
         const mesh = this.d.mesh;
         const peer = cfg.peer;
         if (!mesh || !peer) throw new CoreError('INVALID_ARGUMENT', `${cfg.name} needs a paired computer`);
+        if (mesh.localOnly?.()) throw new CoreError('FEATURE_UNAVAILABLE', ESSENTIALS_LOCAL_AI);
         return new MeshModelProvider({
           id: cfg.id,
           peerName: mesh.name(peer) ?? cfg.name,

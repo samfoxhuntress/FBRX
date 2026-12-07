@@ -9,6 +9,7 @@ import {
   newId,
   type AgentConnection,
   type AgentRunSpec,
+  ESSENTIALS_LOCAL_AI,
   type AgentEvent,
   type ApprovalRequest,
   type AttachmentInfo,
@@ -229,6 +230,8 @@ export class AgentRuntime {
        */
       /** This core is FBRX Server's: Hermes Agent answers whom the server allows (ChatParams.hermes), not by edition. */
       onServer?: boolean;
+      /** FBRX Endpoint Essentials: the AI stays on this computer (no chats on a server, no Mesh Assist). */
+      localOnly?: () => boolean;
       hermes?: {
         run: (o: { prompt: string; sessionId?: string | null; profile?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: HermesStreamEvent) => void }) => Promise<HermesRunResult>;
         session: (conversationId: string) => string | null;
@@ -271,6 +274,8 @@ export class AgentRuntime {
 
   /** Starts a run and returns immediately; progress streams as `agent` events. */
   start(chat: ChatParams): { runId: string; conversationId: string; done: Promise<RunResult> } {
+    // An agent in an AI Node of its own runs there, never on the host: nothing answers in its place.
+    if (chat.agent?.node) throw new CoreError('UNAVAILABLE', `${chat.agent.name} runs in an AI Node of its own, and that node is not running`);
     const p = withAgent(chat);
     const text = p.message.trim();
     // What is attached is checked before anything is made, so a missing file stops the message here.
@@ -292,6 +297,7 @@ export class AgentRuntime {
     }
     // A chat on an FBRX Server: the whole agent runs there, and this chat shows what it does (mesh/server-chat.ts).
     const server = this.serverFor(p);
+    if (server && this.d.localOnly?.()) throw new CoreError('FEATURE_UNAVAILABLE', ESSENTIALS_LOCAL_AI);
     if (server) {
       const name = this.d.server!.name(server);
       if (!name) throw new CoreError('UNAVAILABLE', 'The FBRX Server this chat runs on is not paired with this computer any more. Start a new chat.');
@@ -433,7 +439,7 @@ export class AgentRuntime {
     ctx: { runId: string; conversationId: string; text: string; error?: string; signal: AbortSignal; progress: (detail: string) => void; providerId: string; model: string },
   ): Promise<{ answer: string } | { failed: string } | null> {
     const assist = this.d.assist;
-    if (!assist?.canHandoff(trigger)) return null;
+    if (this.d.localOnly?.() || !assist?.canHandoff(trigger)) return null;
     const r = await assist.handoff({ trigger, task: ctx.text, digest: this.digest(ctx.conversationId), error: ctx.error, signal: ctx.signal, onStatus: ctx.progress });
     if (!r.ok) return { failed: r.reason };
     const why = trigger === 'steps' ? `ran out of steps here` : `the AI provider stopped answering here`;

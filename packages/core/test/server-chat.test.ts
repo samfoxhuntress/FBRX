@@ -223,6 +223,21 @@ describe("FBRX Endpoint's chat on an FBRX Server", () => {
     }
   }, 30_000);
 
+  it('keeps FBRX Endpoint Essentials’ AI on the computer: no chats on a server, no other computer’s AI', async () => {
+    await kl.call('edition.choose', { tier: 'essentials' }, USER);
+    try {
+      expect(kl.localOnlyAi()).toBe(true);
+      expect(await kl.call('ai.servers', {}, USER)).toEqual([]);
+      await expect(kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).rejects.toThrow(/Essentials keeps its AI on this computer/);
+      await expect(kl.agent.runToCompletion({ message: 'on the server?', origin: 'user', actor: 'test', server: serverOnLaptop, offline: false })).rejects.toThrow(/Essentials keeps its AI on this computer/);
+      // FBRX Server's own core is never held to it.
+      expect(ks.localOnlyAi()).toBe(false);
+    } finally {
+      await kl.call('edition.choose', { tier: 'blackhole' }, USER);
+    }
+    expect(kl.localOnlyAi()).toBe(false);
+  });
+
   it('is offered by an FBRX Server only', async () => {
     // The laptop does not run chats for other computers.
     const laptopId = ks.mesh.devices().find((d) => d.name === 'laptop')!.id;

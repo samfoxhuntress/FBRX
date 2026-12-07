@@ -16,6 +16,7 @@ import {
   shouldNotify,
   essentialsNotifies,
   TIER_NAMES,
+  ESSENTIALS_LOCAL_AI,
   EDITION_PLANS,
   formatPrice,
   homeBoard,
@@ -504,6 +505,7 @@ export class Kernel {
       mesh: {
         call: (peerId, method, params, timeoutMs) => this.mesh.call(peerId, method, params, timeoutMs),
         name: (peerId) => this.mesh.devices().find((d) => d.id === peerId)?.name ?? null,
+        localOnly: () => this.localOnlyAi(),
       },
       cloud: {
         access: () => this.account.cloudAccess(),
@@ -544,6 +546,7 @@ export class Kernel {
         handoff: (h) => this.assist.handoff(h),
       },
       onServer: this.server,
+      localOnly: () => this.localOnlyAi(),
       // Hermes Agent behind the chat: its session for each chat is kept here, to carry on in.
       hermes: {
         run: (o) => this.hermes.run(o),
@@ -2226,6 +2229,7 @@ export class Kernel {
 
   /** Who answers this computer's chats on that FBRX Server (for the person here), as the server says. */
   async chatServerAgents(id: string): Promise<ChatServerAgents> {
+    if (this.localOnlyAi()) throw new CoreError('FEATURE_UNAVAILABLE', ESSENTIALS_LOCAL_AI);
     if (!this.chatServers().some((x) => x.id === id)) throw new CoreError('NOT_FOUND', 'That FBRX Server is not paired with this computer');
     const person = this.chatPerson();
     const r = await this.mesh.call<{ name: string; unavailable: string | null; answers?: unknown; hermesThere?: unknown; agent?: { id?: unknown; name?: unknown; purpose?: unknown } | null }>(id, 'server.chat.offer', person ? { person } : {}, 15_000);
@@ -2235,9 +2239,17 @@ export class Kernel {
     return { name: String(r.name ?? '').slice(0, 80), unavailable: r.unavailable ? String(r.unavailable).slice(0, 300) : null, answers: answers?.length ? answers : null, hermesThere: r.hermesThere === true, agent: a };
   }
 
+  /**
+   * FBRX Endpoint Essentials keeps its AI on this computer: no chats on an FBRX Server, no other computer's AI, no Mesh
+   * Assist (Pro and up). Not FBRX Server's own core, and not Digger's or View's (their AI is FBRX Endpoint's).
+   */
+  localOnlyAi(): boolean {
+    return !this.server && !this.sideApp && !atLeast(this.license.status().tier, 'basic');
+  }
+
   /** The FBRX Servers paired over FBRX Mesh that this computer's chats can run on (the ones with the AI role). */
   chatServers(): ChatServer[] {
-    if (this.server || this.sideApp) return [];
+    if (this.server || this.sideApp || this.localOnlyAi()) return [];
     return this.mesh
       .devices()
       .filter((d) => d.kind === 'desktop' && this.mesh.rolesOf(d.id).includes('ai'))

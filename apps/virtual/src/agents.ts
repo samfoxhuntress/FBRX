@@ -3,6 +3,8 @@ import {
   FABRIX_AGENT_ID,
   HERMES_POLICY_DEFAULT,
   HermesPolicySchema,
+  NODE_PRESET_RULES,
+  agentProblem,
   ServerAgentListSchema,
   ServerAgentSchema,
   type AgentComputers,
@@ -101,6 +103,7 @@ export class ServerAgents {
         tools: 'all',
         on: at >= 0,
         access: policy ?? HERMES_POLICY_DEFAULT,
+        node: null,
       };
       if (at === 0) list.unshift(hermes);
       else list.push(hermes);
@@ -133,16 +136,22 @@ export class ServerAgents {
     return this.list().filter((a) => a.on && a.access[where] && this.lets(a.access, username, role, mine));
   }
 
-  /** How an agent runs, as the core takes it with a chat. */
+  /**
+   * How an agent runs, as the core takes it with a chat. One in an AI Node carries its app and preset there, and the
+   * preset decides its tools.
+   */
   spec(a: ServerAgent): AgentRunSpec {
-    const base = { id: a.id, name: a.name, ...(a.purpose ? { purpose: a.purpose } : {}) };
-    if (a.runs.kind === 'hermes') return { ...base, hermes: { ...(a.runs.profile ? { profile: a.runs.profile } : {}), ...(a.runs.model ? { model: a.runs.model } : {}) } };
+    const r = a.runs;
+    const base = { id: a.id, name: a.name, ...(a.purpose ? { purpose: a.purpose } : {}), ...(a.node ? { node: { app: r.kind, preset: a.node.preset } } : {}) };
+    if (r.kind === 'hermes') return { ...base, hermes: { ...(r.profile ? { profile: r.profile } : {}), ...(r.model ? { model: r.model } : {}) } };
+    if (r.kind !== 'fabrix') return { ...base, ...(r.model ? { model: r.model } : {}) };
+    const tools = a.node ? NODE_PRESET_RULES[a.node.preset].tools : a.tools;
     return {
       ...base,
-      ...(a.runs.providerId ? { providerId: a.runs.providerId } : {}),
-      ...(a.runs.model ? { model: a.runs.model } : {}),
+      ...(r.providerId ? { providerId: r.providerId } : {}),
+      ...(r.model ? { model: r.model } : {}),
       ...(a.instructions.trim() ? { instructions: a.instructions.trim() } : {}),
-      ...(a.tools !== 'all' ? { tools: a.tools } : {}),
+      ...(tools !== 'all' ? { tools } : {}),
     };
   }
 
@@ -250,6 +259,8 @@ export class ServerAgents {
   async put(agent: ServerAgent): Promise<ServerAgent> {
     await this.migrate();
     const a = ServerAgentSchema.parse(agent);
+    const problem = agentProblem(a);
+    if (problem) throw badRequest(problem);
     this.checkGroups(a);
     const list = this.list();
     const at = list.findIndex((x) => x.id === a.id);

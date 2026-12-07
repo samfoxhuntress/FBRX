@@ -520,17 +520,55 @@ export const SERVER_AGENT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const FABRIX_AGENT_ID = 'fabrix';
 const HermesProfile = z.string().regex(/^[A-Za-z0-9._-]{0,64}$/, 'A profile name is letters, digits, dots, dashes and underscores');
 
+/** What an agent may do with tools: none (answers only), read (looks things up), all (what this server's policy allows). */
+export const AGENT_TOOL_LEVELS = ['none', 'read', 'all'] as const;
+export type AgentToolLevel = (typeof AGENT_TOOL_LEVELS)[number];
+
 export const ServerAgentRunsSchema = z.discriminatedUnion('kind', [
   /** Fabrix's own agent on this provider and model (null and empty: the server's own choice, AI → Models). */
   z.object({ kind: z.literal('fabrix'), providerId: z.string().min(1).max(64).nullable(), model: z.string().max(200) }),
   /** Hermes Agent, in its own account and under its own settings; Fabrix's own agent answers when it cannot. */
   z.object({ kind: z.literal('hermes'), profile: HermesProfile, model: z.string().max(200) }),
+  /** Claude Code, in an AI Node of its own (2.8.0). */
+  z.object({ kind: z.literal('claude-code'), model: z.string().max(200) }),
+  /** Codex, in an AI Node of its own. */
+  z.object({ kind: z.literal('codex'), model: z.string().max(200) }),
+  /** Gemini CLI, in an AI Node of its own. */
+  z.object({ kind: z.literal('gemini'), model: z.string().max(200) }),
 ]);
 export type ServerAgentRuns = z.infer<typeof ServerAgentRunsSchema>;
 
-/** What an agent may do with tools: none (answers only), read (looks things up), all (what this server's policy allows). */
-export const AGENT_TOOL_LEVELS = ['none', 'read', 'all'] as const;
-export type AgentToolLevel = (typeof AGENT_TOOL_LEVELS)[number];
+/**
+ * The command-line AI apps an agent can run in an AI Node (2.8.0), beside Fabrix's own agent and Hermes Agent: each
+ * under its own settings, signed in with a key kept on the server. More join one at a time, each with its tests.
+ */
+export const NODE_AI_APPS = ['claude-code', 'codex', 'gemini'] as const;
+export type NodeAiApp = (typeof NODE_AI_APPS)[number];
+export const NODE_AI_APP_NAMES: Record<NodeAiApp, string> = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
+
+/**
+ * An agent's governance in its AI Node (2.8.0): Locked (schools, regulated work), Supervised (the default) or Trusted
+ * (IT teams and labs). Each sets what its agent may do, its internet, and how its node is kept; what never changes
+ * (no way into the office network or the host, the cap, the audit log) is the same in all three.
+ */
+export const NODE_PRESETS = ['locked', 'supervised', 'trusted'] as const;
+export type NodePreset = (typeof NODE_PRESETS)[number];
+export const NODE_PRESET_RULES: Record<NodePreset, { tools: AgentToolLevel; internet: 'none' | 'provider' | 'any'; idleStopMinutes: number; wipeAfterTask: boolean }> = {
+  locked: { tools: 'none', internet: 'none', idleStopMinutes: 10, wipeAfterTask: true },
+  supervised: { tools: 'read', internet: 'provider', idleStopMinutes: 30, wipeAfterTask: true },
+  trusted: { tools: 'all', internet: 'any', idleStopMinutes: 120, wipeAfterTask: false },
+};
+
+/** An agent in an AI Node of its own: the node's size (2 cores, 4 GB and 20 GB unless set) and its preset. */
+export const AgentNodeSchema = z.object({
+  cores: z.number().int().min(1).max(32),
+  memoryGb: z.number().int().min(1).max(256),
+  diskGb: z.number().int().min(10).max(2000),
+  preset: z.enum(NODE_PRESETS),
+});
+export type AgentNode = z.infer<typeof AgentNodeSchema>;
+export const DEFAULT_AGENT_NODE: AgentNode = { cores: 2, memoryGb: 4, diskGb: 20, preset: 'supervised' };
+
 
 export const ServerAgentSchema = z.object({
   id: z.string().regex(SERVER_AGENT_ID, 'An agent id is lowercase letters, digits and dashes'),
@@ -544,8 +582,16 @@ export const ServerAgentSchema = z.object({
   on: z.boolean(),
   /** Who it is given to, and where (the same rule Hermes Agent had in 2.7). */
   access: HermesPolicySchema,
+  /** In an AI Node of its own (2.8.0), or null: on this server. Claude Code, Codex and Gemini CLI run only in one. */
+  node: AgentNodeSchema.nullable().default(null),
 });
 export type ServerAgent = z.infer<typeof ServerAgentSchema>;
+/** Whether an agent may be saved as it is: the app it runs in a node has one, and the server's own stays on the host. */
+export function agentProblem(a: ServerAgent): string | null {
+  if ((NODE_AI_APPS as readonly string[]).includes(a.runs.kind) && !a.node) return `${NODE_AI_APP_NAMES[a.runs.kind as NodeAiApp]} runs in an AI Node: give the agent one`;
+  if (a.id === FABRIX_AGENT_ID && a.node) return "The server's own agent stays on the server, as its helper";
+  return null;
+}
 
 export const DEFAULT_SERVER_AGENT: ServerAgent = {
   id: FABRIX_AGENT_ID,
@@ -556,6 +602,7 @@ export const DEFAULT_SERVER_AGENT: ServerAgent = {
   tools: 'all',
   on: true,
   access: { who: 'everyone', people: [], groups: [], console: true, phones: true, computers: true },
+  node: null,
 };
 
 export const ServerAgentListSchema = z
@@ -578,6 +625,11 @@ export const AgentRunSpecSchema = z.object({
   instructions: z.string().max(4000).optional(),
   tools: z.enum(AGENT_TOOL_LEVELS).optional(),
   hermes: z.object({ profile: HermesProfile.optional(), model: z.string().max(200).optional() }).optional(),
+  /**
+   * The agent runs in its AI Node (2.8.0): the core passes the chat to that node's core, which runs the agent (one of
+   * these apps, Hermes Agent, or Fabrix's own agent) under the node's preset.
+   */
+  node: z.object({ app: z.enum(['fabrix', 'hermes', ...NODE_AI_APPS]), preset: z.enum(NODE_PRESETS) }).optional(),
 });
 export type AgentRunSpec = z.infer<typeof AgentRunSpecSchema>;
 

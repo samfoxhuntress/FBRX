@@ -48,6 +48,11 @@ export const TIERS = ['essentials', 'basic', 'ultra', 'blackhole'] as const;
 export type Tier = (typeof TIERS)[number];
 export const TIER_NAMES: Record<Tier, string> = { essentials: 'FBRX Endpoint Essentials', basic: 'FBRX Endpoint Pro', ultra: 'FBRX Endpoint Ultra', blackhole: 'FBRX Endpoint Black Hole Edition' };
 /** "Essentials", "Pro", "Ultra", "Black Hole Edition" (badges, buttons). */
+/**
+ * FBRX Endpoint Essentials keeps its AI on this computer (Sam, 2026-12-07): chats on an FBRX Server (and its agents),
+ * another computer's AI and Mesh Assist come with Pro and up.
+ */
+export const ESSENTIALS_LOCAL_AI = 'FBRX Endpoint Essentials keeps its AI on this computer: chats on an FBRX Server, another computer’s AI and Mesh Assist come with FBRX Endpoint Pro.';
 export const TIER_SHORT: Record<Tier, string> = { essentials: 'Essentials', basic: 'Pro', ultra: 'Ultra', blackhole: 'Black Hole Edition' };
 /** What a license key can grant (a license never asks for Essentials: that is the person's choice). */
 export const LICENSE_TIERS = ['basic', 'ultra', 'blackhole'] as const;
