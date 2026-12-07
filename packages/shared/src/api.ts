@@ -8,7 +8,7 @@
 import type { ViewRequest } from './view';
 import type { LicenseStatus } from './license';
 import type { AppId, AppStatus } from './apps';
-import type { ChatServerAgents, HermesComputers } from './virtual';
+import type { AgentComputers, ChatServerAgents } from './virtual';
 import type { AccountDevice, AccountStatus, InvitationPreview, LocalAccountStatus } from './accounts';
 import type { CloudAiUsage, PromoRedeemed } from './cloud-ai';
 import type { AttachmentInfo } from './attachments';
@@ -245,6 +245,8 @@ export interface ChatServer {
 export interface OpenConversation extends Conversation {
   /** The FBRX Server this chat runs on, or null: it runs on this computer. */
   server?: { id: string; name: string } | null;
+  /** FBRX Server: the agent on its Agents tab that this chat is with (2.8.0). */
+  agent?: { id: string; name: string } | null;
   run: RunActivity | null;
 }
 
@@ -808,7 +810,8 @@ export interface CoreMethods extends ExtMethods {
   /** Who answers this computer's chats on that FBRX Server, as the server says. */
   'ai.servers.agents': (p: { id: string }) => ChatServerAgents;
   /** FBRX Server's console: the computers whose chats Hermes Agent may answer, and for whom. */
-  'ai.hermes.computers': (p: HermesComputers) => { ok: true };
+  /** FBRX Server's console: which of its agents answers whose chats on the computers (2.8.0). */
+  'ai.server.agents': (p: AgentComputers) => { ok: true };
   /** Attaches a file (its bytes in base64) for the next message; it is read and kept until sent or removed. */
   'ai.attachments.add': (p: { name: string; data: string; mime?: string }) => AttachmentInfo;
   /** Removes an attachment that was not sent. */

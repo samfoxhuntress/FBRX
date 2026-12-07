@@ -221,8 +221,8 @@ export async function buildFabrixWebServer(ctx: VirtualContext, web: FabrixWeb, 
       ...(body.conversationId ? { conversationId: body.conversationId } : { offline: p.access === 'answers' || !body.online }),
       ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       ...(limits ? { limits } : {}),
-      // Hermes Agent answers here too when the server has it and this person may have it on a phone.
-      ...(ctx.hermes.allows(p.username, p.approves ? 'admin' : p.access === 'all' ? 'operator' : 'viewer', 'phones') ? { hermes: true } : {}),
+      // The person's first agent for phones and tablets (AI → Agents).
+      agent: ctx.agents.forChat({}, p.username, p.approves ? 'admin' : p.access === 'all' ? 'operator' : 'viewer', 'phones').agent,
     });
     // A core from before limits would have given this run everything: stopped at once.
     if (limits && !r.limits) {

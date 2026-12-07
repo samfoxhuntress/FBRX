@@ -8,6 +8,7 @@ import {
   modelSeesImages,
   newId,
   type AgentConnection,
+  type AgentRunSpec,
   type AgentEvent,
   type ApprovalRequest,
   type AttachmentInfo,
@@ -76,6 +77,11 @@ export interface ChatParams {
    * groups). Ignored elsewhere.
    */
   hermes?: boolean;
+  /**
+   * On FBRX Server: the agent this chat is with (AI → Agents, 2.8.0), as the console says it runs: Fabrix's own agent on
+   * its model, with its instructions and tools, or Hermes Agent with its profile and model.
+   */
+  agent?: AgentRunSpec;
   /** Narrower limits for this run (help given to another computer through Mesh Assist). */
   limits?: {
     maxSteps?: number;
@@ -93,6 +99,27 @@ export interface ChatParams {
      * chat none that reach the internet (going online would need a yes).
      */
     unattended?: boolean;
+  };
+}
+
+const TOOL_ORDER = ['none', 'read', 'all'] as const;
+
+/**
+ * A chat with a server's agent run by Fabrix's own agent: its model, its instructions after any already given, and its
+ * tools, never wider than the run's own limits. (One run by Hermes Agent goes by its profile and model: chain.)
+ */
+function withAgent(p: ChatParams): ChatParams {
+  const a = p.agent;
+  if (!a || a.hermes) return p;
+  const instructions = [p.instructions, a.instructions].filter((x): x is string => !!x?.trim()).join('\n\n');
+  const was = p.limits?.tools;
+  const tools = a.tools && was ? TOOL_ORDER[Math.min(TOOL_ORDER.indexOf(a.tools), TOOL_ORDER.indexOf(was))] : (a.tools ?? was);
+  return {
+    ...p,
+    ...(a.providerId ? { providerId: a.providerId } : {}),
+    ...(a.model ? { model: a.model } : {}),
+    ...(instructions ? { instructions } : {}),
+    ...(tools && tools !== 'all' ? { limits: { ...p.limits, tools } } : {}),
   };
 }
 
@@ -243,7 +270,8 @@ export class AgentRuntime {
   }
 
   /** Starts a run and returns immediately; progress streams as `agent` events. */
-  start(p: ChatParams): { runId: string; conversationId: string; done: Promise<RunResult> } {
+  start(chat: ChatParams): { runId: string; conversationId: string; done: Promise<RunResult> } {
+    const p = withAgent(chat);
     const text = p.message.trim();
     // What is attached is checked before anything is made, so a missing file stops the message here.
     const attached = (p.attachments ?? []).map((id) => {
@@ -801,13 +829,15 @@ export class AgentRuntime {
    */
   private chain(p: ChatParams): AgentConnection[] {
     const settings = this.d.settings.get();
-    const set = settings.ai.agents ?? [{ kind: 'fbrx' }];
+    // A server's agent run by Hermes: its profile and model, then Fabrix's own agent when Hermes cannot answer.
+    const h = this.d.onServer ? p.agent?.hermes : undefined;
+    const set: AgentConnection[] = h ? [{ kind: 'hermes', ...(h.profile ? { profile: h.profile } : {}), ...(h.model ? { model: h.model } : {}) }, { kind: 'fbrx' }] : (settings.ai.agents ?? [{ kind: 'fbrx' }]);
     const offline = p.conversationId && this.d.store.exists(p.conversationId) ? this.d.store.isOffline(p.conversationId) : (p.offline ?? (p.origin === 'user' && settings.ai.newChatsOffline));
     const free = !!this.d.hermes && !offline && !p.limits && !p.instructions && !this.d.learner?.();
     const hermesOk =
       free &&
       (this.d.onServer
-        ? (p.origin === 'user' || p.origin === 'remote') && p.hermes === true
+        ? (p.origin === 'user' || p.origin === 'remote') && (p.hermes === true || !!h)
         : p.origin === 'user' && atLeast(this.d.license.status().tier, 'ultra'));
     const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
     return chain.length ? chain : [{ kind: 'fbrx' }];

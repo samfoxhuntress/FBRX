@@ -23,6 +23,7 @@ import type { VmMirror } from './ha/vms';
 import type { PairUpdate } from './ha/update';
 import type { FabrixWeb } from './fabrix-web/service';
 import type { HermesAccess } from './hermes';
+import type { ServerAgents } from './agents';
 import { allows } from './auth';
 import { forbidden, unauthorized } from './errors';
 
@@ -65,6 +66,8 @@ export interface VirtualContext {
   fabrixWeb: FabrixWeb;
   /** Hermes Agent on this server: who may have it answer their chats (the agents themselves are the core's settings). */
   hermes: HermesAccess;
+  /** The Agents tab (2.8.0): this server's named agents, who each is given to and where. */
+  agents: ServerAgents;
   /** The command line's token (fbrx-gate, run as root on the server; accepted from this computer only). */
   cliToken: string;
   log: FastifyBaseLogger;

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentEvent, ApprovalRequest, MeshDevice } from '@fbrx/shared';
+import type { AgentEvent, AgentRunSpec, ApprovalRequest, MeshDevice } from '@fbrx/shared';
 import { CoreError } from '../errors';
 
 /**
@@ -22,6 +22,8 @@ const ABANDONED_MS = 90_000;
 const KEEP_DONE_MS = 60_000;
 /** Runs one computer may have going here at once. */
 const PER_PEER = 2;
+/** Said when no agent on the server's Agents tab is given to the person on that computer. */
+const NO_AGENT = 'No agent on this server is given to you. Its administrators can give you one under AI → Agents.';
 
 export type ServerChatStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -47,7 +49,7 @@ export interface ServerChatHostDeps {
   agentName: () => string;
   /** Why the agent here cannot take a chat now (no model, emergency stop), or null. */
   unavailable: () => string | null;
-  start: (p: { message: string; conversationId: string | null; offline: boolean; actor: string; hermes: boolean }) => {
+  start: (p: { message: string; conversationId: string | null; offline: boolean; actor: string; agent?: AgentRunSpec }) => {
     runId: string;
     conversationId: string;
     done: Promise<{ status: 'completed' | 'failed' | 'cancelled'; error?: string }>;
@@ -64,10 +66,11 @@ export interface ServerChatHostDeps {
   /** Whether the computer may answer this server's questions (its Approve permission). */
   mayApprove: (peer: MeshDevice) => boolean;
   /**
-   * Whether Hermes Agent may answer this person's chats from that computer (what the server's console says, by its
-   * people and groups; the person is the computer's account, when the computer is in the server's directory).
+   * The agent that answers this person's chats from that computer (what the server's console says on its Agents tab,
+   * by its people and groups; the person is the computer's account, when the computer is in the server's directory).
+   * null: no agent is given to them; undefined: the console has not said (the server's own agent answers).
    */
-  hermesFor: (peer: MeshDevice, person: string | null) => boolean;
+  agentFor: (peer: MeshDevice, person: string | null) => AgentRunSpec | null | undefined;
   /** The agents behind this server's chats, in order. */
   agents: () => Array<'hermes' | 'fbrx'>;
   audit: (action: string, actor: string, outcome: 'success' | 'failure' | 'denied' | 'info', details?: Record<string, unknown>) => void;
@@ -109,10 +112,17 @@ export class ServerChatHost {
     if (peer.kind !== 'desktop') throw new CoreError('FORBIDDEN', 'Only computers may run their chats on this server');
     switch (method) {
       case 'server.chat.offer': {
-        // Who answers that computer's chats here (for its person): Hermes Agent only where the console lets it.
-        const hermes = this.d.hermesFor(peer, Person.parse(p?.person) ?? null);
-        const answers = this.d.agents().filter((a) => a === 'fbrx' || hermes);
-        return { name: this.d.agentName(), unavailable: this.d.unavailable(), canApprove: this.d.mayApprove(peer), answers: answers.length ? answers : ['fbrx'], hermesThere: this.d.agents().includes('hermes') };
+        // Who answers that computer's chats here (for its person): the agent the console gives them (AI → Agents).
+        const agent = this.d.agentFor(peer, Person.parse(p?.person) ?? null);
+        const answers: Array<'hermes' | 'fbrx'> = agent?.hermes ? ['hermes', 'fbrx'] : ['fbrx'];
+        return {
+          name: agent?.name ?? this.d.agentName(),
+          unavailable: agent === null ? NO_AGENT : this.d.unavailable(),
+          canApprove: this.d.mayApprove(peer),
+          answers,
+          hermesThere: this.d.agents().includes('hermes') || !!agent?.hermes,
+          agent: agent ? { id: agent.id, name: agent.name, purpose: agent.purpose ?? '' } : null,
+        };
       }
       case 'server.chat.start':
         return this.start(peer, StartParams.parse(p ?? {}));
@@ -151,7 +161,9 @@ export class ServerChatHost {
     });
     let h: ReturnType<ServerChatHostDeps['start']>;
     try {
-      h = this.d.start({ message: p.message, conversationId: p.conversationId ?? null, offline: p.offline, actor: `mesh:${peer.name}`, hermes: this.d.hermesFor(peer, p.person ?? null) });
+      const agent = this.d.agentFor(peer, p.person ?? null);
+      if (agent === null) throw new CoreError('FORBIDDEN', NO_AGENT);
+      h = this.d.start({ message: p.message, conversationId: p.conversationId ?? null, offline: p.offline, actor: `mesh:${peer.name}`, ...(agent ? { agent } : {}) });
     } catch (err) {
       off();
       throw err;

@@ -174,46 +174,52 @@ describe("FBRX Endpoint's chat on an FBRX Server", () => {
     kl.settings.update({ ai: { server: null } });
   }, 30_000);
 
-  it('has Hermes Agent answer the people the server’s console allows, on their computers', async () => {
+  it('has the agent the server’s console gives each person answer, on their computers', async () => {
     await ks.call('mesh.setPermissions', { id: laptopOnServer, permissions: { ask: true, approve: true } }, USER);
     script = () => ({ text: 'The server’s own answer.' });
-    const asked: string[] = [];
-    const hermes = vi.spyOn(ks.hermes, 'run').mockImplementation((async (o: { prompt: string }) => {
-      asked.push(o.prompt);
+    const asked: Array<{ prompt: string; profile: string | null }> = [];
+    const hermes = vi.spyOn(ks.hermes, 'run').mockImplementation((async (o: { prompt: string; profile?: string | null }) => {
+      asked.push({ prompt: o.prompt, profile: o.profile ?? null });
       return { ok: true, text: 'Hermes on the server.', sessionId: 'hs-1', model: 'hermes-4', exitCode: 0, error: null, tokens: { input: 0, output: 0 } };
     }) as never);
     const person = vi.spyOn(kl, 'chatPerson').mockReturnValue('robin');
-    ks.settings.update({ ai: { newChatsOffline: false, agents: [{ kind: 'hermes' }, { kind: 'fbrx' }] } });
+    ks.settings.update({ ai: { newChatsOffline: false } });
     const ask = async (message: string) => (await kl.agent.runToCompletion({ message, origin: 'user', actor: 'test', server: serverOnLaptop, offline: false })).answer;
+    const console = { origin: 'user' as const, actor: 'console:agents' };
+    const agents = { hermes: { id: 'hermes', name: 'Hermes Agent', purpose: 'Hermes on the server', hermes: { profile: 'server' } }, fabrix: { id: 'fabrix', name: 'Fabrix' } };
     try {
       // Nobody told the server's core yet: its own agent answers, and the laptop's settings say so.
       expect(await ask('before')).toBe('The server’s own answer.');
-      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toEqual({ name: expect.any(String), unavailable: null, answers: ['fbrx'], hermesThere: true });
+      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toEqual({ name: expect.any(String), unavailable: null, answers: ['fbrx'], hermesThere: false, agent: null });
       // Only the server's console says who: not the API, not the computers.
-      await expect(ks.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'api', actor: 'localapi:full' })).rejects.toThrow(/can only be performed|Only FBRX Server/);
-      await expect(kl.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'user', actor: 'console:sam' })).rejects.toThrow(/Only FBRX Server/);
-      // Robin on this laptop.
-      await ks.call('ai.hermes.computers', { all: false, devices: { [laptopOnServer]: ['robin'] } }, { origin: 'user', actor: 'console:hermes' });
+      const rule = { agents, all: 'fabrix', devices: { [laptopOnServer]: { robin: 'hermes' } } };
+      await expect(ks.call('ai.server.agents', rule, { origin: 'api', actor: 'localapi:full' })).rejects.toThrow(/can only be performed|Only FBRX Server/);
+      await expect(kl.call('ai.server.agents', rule, console)).rejects.toThrow(/Only FBRX Server/);
+      // Robin on this laptop has Hermes, with its profile.
+      await ks.call('ai.server.agents', rule, console);
       expect(await ask('robin asks')).toBe('Hermes on the server.');
-      expect(asked).toEqual(['robin asks']);
-      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toMatchObject({ answers: ['hermes', 'fbrx'] });
+      expect(asked).toEqual([{ prompt: 'robin asks', profile: 'server' }]);
+      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toMatchObject({ name: 'Hermes Agent', answers: ['hermes', 'fbrx'], agent: { id: 'hermes', name: 'Hermes Agent', purpose: 'Hermes on the server' } });
       expect(ks.audit.query({ category: 'mesh' }).find((e) => e.action === 'server.chat.started')).toMatchObject({ details: expect.objectContaining({ reportedPerson: 'robin' }) });
-      // Someone else on the same laptop, or a laptop that says nobody: the server's own agent.
+      // Someone else on the same laptop, or a laptop that says nobody: the agent for everyone.
       person.mockReturnValue('kai');
       expect(await ask('kai asks')).toBe('The server’s own answer.');
       person.mockReturnValue(null);
       expect(await ask('nobody asks')).toBe('The server’s own answer.');
       // Everyone's computers.
-      await ks.call('ai.hermes.computers', { all: true, devices: {} }, { origin: 'user', actor: 'console:hermes' });
+      await ks.call('ai.server.agents', { agents, all: 'hermes', devices: {} }, console);
       expect(await ask('anyone asks')).toBe('Hermes on the server.');
       // An offline chat stays with the server's own agent.
       expect((await kl.agent.runToCompletion({ message: 'offline asks', origin: 'user', actor: 'test', server: serverOnLaptop, offline: true })).answer).toBe('The server’s own answer.');
-      expect(asked).toEqual(['robin asks', 'anyone asks']);
+      expect(asked.map((a) => a.prompt)).toEqual(['robin asks', 'anyone asks']);
+      // No agent given to anyone: the computer is told why, and nothing runs.
+      await ks.call('ai.server.agents', { agents, all: null, devices: {} }, console);
+      expect(await kl.call('ai.servers.agents', { id: serverOnLaptop }, USER)).toMatchObject({ unavailable: expect.stringMatching(/No agent on this server is given to you/), agent: null });
+      expect(await kl.agent.runToCompletion({ message: 'may I', origin: 'user', actor: 'test', server: serverOnLaptop, offline: false })).toMatchObject({ status: 'failed', error: expect.stringMatching(/No agent on this server is given to you/) });
     } finally {
       hermes.mockRestore();
       person.mockRestore();
-      ks.settings.update({ ai: { agents: [{ kind: 'fbrx' }] } });
-      await ks.call('ai.hermes.computers', { all: false, devices: {} }, { origin: 'user', actor: 'console:hermes' });
+      ks.meta.delete('fbrx.server.agents');
     }
   }, 30_000);
 

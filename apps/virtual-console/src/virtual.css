@@ -484,3 +484,14 @@
   padding: 6px;
   image-rendering: pixelated;
 }
+
+/* The Agents tab (AI → Agents): the agents in order, the first a person may have answers them. */
+.agents-list { display: grid; gap: 8px; }
+.agents-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.agents-order { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--text-secondary); border: 1px solid var(--border); }
+@media (max-width: 640px) {
+  .agents-row { flex-wrap: wrap; }
+}
+.agents-no-remove { display: inline-block; width: 32px; }
+.vt-chat-agent { max-width: 220px; }
+.vt-chat-agent select { width: 100%; }

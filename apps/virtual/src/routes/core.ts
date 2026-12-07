@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ASSIST_MODES, ASSIST_PRIORITIES, ASSIST_TOOLS, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, isCidr, MESH_TRAFFIC_CLASSES, type ApprovalRequest, type ConversationSummary, type MeshNetworkStatus, type MeshTrafficClass, type EffectiveSettings, type MeshStatus, type SecretMeta, type SystemStatus, type VirtualRole } from '@fbrx/shared';
+import { ASSIST_MODES, ASSIST_PRIORITIES, ASSIST_TOOLS, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, isCidr, MESH_TRAFFIC_CLASSES, SERVER_AGENT_ID, type ApprovalRequest, type ConversationSummary, type MeshNetworkStatus, type MeshTrafficClass, type EffectiveSettings, type MeshStatus, type SecretMeta, type SystemStatus, type VirtualRole } from '@fbrx/shared';
 import { allows } from '../auth';
 import { audited, need, type VirtualContext } from '../context';
 import { badRequest, forbidden } from '../errors';
@@ -158,7 +158,7 @@ const RULES: Record<string, Rule> = {
   'ai.chat': {
     role: 'operator',
     params: (p) =>
-      z.object({ conversationId: z.string().max(80).optional(), message: z.string().min(1).max(20000), offline: z.boolean().optional(), attachments: z.array(z.string().max(64)).max(ATTACHMENTS_PER_MESSAGE).optional() }).strict().parse(p),
+      z.object({ conversationId: z.string().max(80).optional(), message: z.string().min(1).max(20000), offline: z.boolean().optional(), attachments: z.array(z.string().max(64)).max(ATTACHMENTS_PER_MESSAGE).optional(), agent: z.string().regex(SERVER_AGENT_ID).optional() }).strict().parse(p),
   },
   // Files for a chat (read on the server), and the ones it made, shown and downloaded here.
   'ai.attachments.add': { role: 'operator', params: (p) => z.object({ name: z.string().min(1).max(260), data: z.string().max(ATTACHMENT_BASE64), mime: z.string().max(120).optional() }).strict().parse(p) },
@@ -282,8 +282,8 @@ export async function coreRoutes(app: FastifyInstance, ctx: VirtualContext) {
     need(req, rule.role);
     const run: Runner = (m, p) => ctx.core.call(m, p ?? {}, actor(req));
     let args = rule.params ? await rule.params(params ?? {}, run, user.role) : {};
-    // Hermes Agent answers this person's chats when the server has it and they may have it here (Hermes, on AI).
-    if (method === 'ai.chat' && ctx.hermes.allows(user.username, user.role, 'console')) args = { ...(args as object), hermes: true };
+    // The agent this person chats with (AI → Agents): the one they chose, if they may have it here, else their first.
+    if (method === 'ai.chat') args = ctx.agents.forChat(args as { agent?: string }, user.username, user.role, 'console');
     // A chat started on the Fabrix page is that person's own: the console neither lists nor opens it.
     const chat = (args as { id?: unknown; conversationId?: unknown }).conversationId ?? (method.startsWith('ai.conversations.') ? (args as { id?: unknown }).id : undefined);
     if (typeof chat === 'string' && ctx.fabrixWeb.isPageChat(chat)) throw forbidden('That chat is someone’s own, on the Fabrix page');

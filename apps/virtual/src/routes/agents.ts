@@ -1,0 +1,36 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { SERVER_AGENT_ID, ServerAgentSchema } from '@fbrx/shared';
+import { audited, need, type VirtualContext } from '../context';
+import { badRequest } from '../errors';
+
+/**
+ * The Agents tab (2.8.0, AI → Agents): this server's named agents, who each is given to and where. Operators see
+ * them; administrators make, change, order and remove them.
+ */
+export async function agentRoutes(app: FastifyInstance, ctx: VirtualContext) {
+  app.get('/v1/agents', async (req) => {
+    const user = need(req, 'operator');
+    return ctx.agents.view(user.username, user.role);
+  });
+
+  app.put<{ Params: { id: string } }>('/v1/agents/:id', async (req) => {
+    need(req, 'admin');
+    const agent = ServerAgentSchema.parse(req.body);
+    if (agent.id !== req.params.id) throw badRequest('The agent in the body is not the one in the address');
+    const { instructions, ...shown } = agent;
+    return audited(ctx, req, 'agents.put', agent.id, () => ctx.agents.put(agent), { ...shown, instructions: instructions.length });
+  });
+
+  app.delete<{ Params: { id: string } }>('/v1/agents/:id', async (req) => {
+    need(req, 'admin');
+    const id = z.string().regex(SERVER_AGENT_ID).parse(req.params.id);
+    return audited(ctx, req, 'agents.remove', id, async () => (await ctx.agents.remove(id), { ok: true }));
+  });
+
+  app.post('/v1/agents/order', async (req) => {
+    need(req, 'admin');
+    const { ids } = z.object({ ids: z.array(z.string().regex(SERVER_AGENT_ID)).min(1).max(50) }).strict().parse(req.body);
+    return audited(ctx, req, 'agents.order', null, async () => (await ctx.agents.order(ids), { ok: true }), { ids });
+  });
+}

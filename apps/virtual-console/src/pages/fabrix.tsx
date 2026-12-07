@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ApprovalRequest, AttachmentInfo, ChatMessage, ConversationSummary, OpenConversation, StarterAiStatus, ToolCallRecord } from '@fbrx/shared';
+import type { ApprovalRequest, AttachmentInfo, ChatMessage, ConversationSummary, OpenConversation, ServerAgentsView, StarterAiStatus, ToolCallRecord } from '@fbrx/shared';
 import {
   AttachmentTray,
   Button,
@@ -11,6 +11,7 @@ import {
   Markdown,
   MessageAttachments,
   Page,
+  Select,
   Spinner,
   Status,
   TextArea,
@@ -119,7 +120,7 @@ function Message({ m }: { m: ChatMessage }) {
 }
 
 /** One chat: its messages, the answer being written, and what waits for a yes. */
-function Thread({ id, name, onSent }: { id: string | null; name: string; onSent: (conversationId: string) => void }) {
+function Thread({ id, name, agents, onSent }: { id: string | null; name: string; agents: Array<{ id: string; name: string; purpose: string }>; onSent: (conversationId: string) => void }) {
   const app = useApp();
   const [fast, setFast] = useState(false);
   const conv = useCore<OpenConversation>(id ? 'ai.conversations.get' : null, fast ? 700 : 5000, { id });
@@ -127,6 +128,8 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
   // A new chat opened from an "Ask the AI" button starts with what it is about in the box.
   const [text, setText] = useState(() => (id ? '' : (takeAiDraft() ?? '')));
   const [online, setOnline] = useState(false);
+  // The agent a new chat is with (AI → Agents): the person's first unless they choose another of theirs.
+  const [chosen, setChosen] = useState<string | null>(null);
   const files = useAttachments(ATTACHMENTS);
   const picker = useRef<HTMLInputElement>(null);
   const { run, busy } = useAction();
@@ -143,7 +146,9 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
     const message = text.trim();
     if (!message || busy === 'send' || live || files.reading) return;
     void run('send', async () => {
-      const r = await coreCall<{ runId: string; conversationId: string }>('ai.chat', { message, ...(files.ids.length ? { attachments: files.ids } : {}), ...(id ? { conversationId: id } : { offline: !online }) });
+      // A chat stays with its agent; a new one goes to the agent chosen, or the person's first.
+      const agent = id ? (conv.data?.id === id ? conv.data.agent?.id : undefined) : (chosen ?? agents[0]?.id);
+      const r = await coreCall<{ runId: string; conversationId: string }>('ai.chat', { message, ...(files.ids.length ? { attachments: files.ids } : {}), ...(id ? { conversationId: id } : { offline: !online }), ...(agent ? { agent } : {}) });
       setText('');
       files.clear();
       setFast(true);
@@ -154,6 +159,8 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
   const waiting = (approvals.data ?? []).filter((a) => live && a.runId === live.runId);
   const messages = id && conv.data?.id === id ? conv.data.messages.filter((m) => m.role === 'user' || m.role === 'assistant') : [];
   const step = live?.steps.at(-1);
+  // Whom this chat is with: its own agent, or the one chosen for a new chat.
+  const withName = id ? (conv.data?.id === id ? (conv.data.agent?.name ?? name) : name) : (agents.find((a) => a.id === (chosen ?? agents[0]?.id))?.name ?? name);
   return (
     <div
       className="vt-chat-thread"
@@ -167,7 +174,8 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
       <div className="vt-chat-messages">
         {!id ? (
           <div className="vt-chat-hello">
-            <h3>Ask {name} about this server</h3>
+            <h3>Ask {withName} about this server</h3>
+            {agents.length > 1 && <p className="fx-secondary">{agents.find((a) => a.id === (chosen ?? agents[0]?.id))?.purpose}</p>}
             <p className="fx-muted">It works on this server under its policy: it looks things up freely, and asks an administrator before it changes anything. Attach files or pictures for it to read; what it makes can be downloaded here.</p>
             <div className="vt-chat-ideas">
               {IDEAS.map((i) => (
@@ -221,7 +229,7 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
           rows={3}
           value={text}
           maxLength={20000}
-          placeholder={`Ask ${name}… (Enter sends, Shift+Enter for a new line)`}
+          placeholder={`Ask ${withName}… (Enter sends, Shift+Enter for a new line)`}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             if (!e.clipboardData.files.length) return;
@@ -249,6 +257,11 @@ function Thread({ id, name, onSent }: { id: string | null; name: string; onSent:
           <Button icon="paperclip" variant="ghost" disabled={files.full} onClick={() => picker.current?.click()}>
             Attach
           </Button>
+          {!id && agents.length > 1 && (
+            <span className="vt-chat-agent">
+              <Select aria-label="Agent" title="The agent this chat is with" value={chosen ?? agents[0]!.id} onChange={(e) => setChosen(e.target.value)} options={agents.map((a) => ({ value: a.id, label: a.name }))} />
+            </span>
+          )}
           {!id && <Toggle checked={online} onChange={setOnline} label="May use the internet" />}
           <span className="fx-spacer" />
           {live ? (
@@ -277,6 +290,9 @@ export function FabrixPage({ id }: { id?: string }) {
   const ready = !!core.data?.installed && core.data.running;
   const name = useCore<{ settings: { ai: { agentName: string } } }>(ready ? 'settings.get' : null, 60000).data?.settings.ai.agentName ?? 'Fabrix';
   const chats = useCore<ConversationSummary[]>(ready && app.can('operator') ? 'ai.conversations.list' : null, 5000);
+  // The agents this person may chat with here (AI → Agents), in order.
+  const agentList = usePoll<ServerAgentsView>(ready && app.can('operator') ? '/v1/agents' : null, 60000).data;
+  const agents = (agentList?.mine.console ?? []).map((id) => agentList!.agents.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a).map((a) => ({ id: a.id, name: a.name, purpose: a.purpose }));
   const { run } = useAction();
   const { confirm, dialog } = useConfirm();
   const [phones, setPhones] = useState(false);
@@ -341,6 +357,7 @@ export function FabrixPage({ id }: { id?: string }) {
               key={open ?? 'new'}
               id={open}
               name={name}
+              agents={agents}
               onSent={(conversationId) => {
                 go('fabrix', conversationId);
                 void chats.reload();

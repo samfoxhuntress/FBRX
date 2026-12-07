@@ -51,7 +51,8 @@ import {
   type ViewRequest,
   DIRECTORY_USER_RE,
   type ChatServerAgents,
-  type HermesComputers,
+  type AgentComputers,
+  type AgentRunSpec,
 } from '@fbrx/shared';
 import { AppRegistry, HANDOVER_FILE } from './apps/app-registry';
 import { ComputerLearning } from './ai/learning';
@@ -195,7 +196,8 @@ const MESH_KEY = 'fbrx.mesh.key';
 /** Mesh Assist's queue is paused (kept across restarts). */
 const ASSIST_PAUSED = 'fbrx.assist.paused';
 /** FBRX Server: the computers whose chats Hermes Agent may answer, and for whom (from the server's console). */
-const HERMES_COMPUTERS = 'fbrx.hermes.computers';
+/** FBRX Server: which of its agents answers whose chats on the computers (the console says; 2.8.0). */
+const SERVER_AGENTS = 'fbrx.server.agents';
 
 /** The system user FBRX runs as (null when the system will not say). */
 function systemUser(): string | null {
@@ -1185,7 +1187,11 @@ export class Kernel {
               return errorMessage(err);
             }
           },
-          start: (p) => this.agent.start({ message: p.message, conversationId: p.conversationId ?? undefined, offline: p.offline, origin: 'remote', actor: p.actor, ...(p.hermes ? { hermes: true } : {}) }),
+          start: (p) => {
+            const h = this.agent.start({ message: p.message, conversationId: p.conversationId ?? undefined, offline: p.offline, origin: 'remote', actor: p.actor, ...(p.agent ? { agent: p.agent } : {}) });
+            if (p.agent) this.setChatAgent(h.conversationId, p.agent);
+            return h;
+          },
           exists: (id) => this.conversations.exists(id),
           setOffline: (id, offline) => void this.conversations.setOffline(id, offline),
           owner: (id) => this.meta.get<string>(`serverchat.owner.${id}`),
@@ -1195,9 +1201,12 @@ export class Kernel {
           resolveApproval: (id, decision, by) => this.approvals.resolve(id, decision, by),
           cancel: (runId) => void this.agent.cancel(runId),
           mayApprove: (peer) => this.mesh.may(peer, 'approve'),
-          hermesFor: (peer, person) => {
-            const c = this.meta.get<HermesComputers>(HERMES_COMPUTERS);
-            return !!c && (c.all || (!!person && (c.devices[peer.id] ?? []).includes(person)));
+          agentFor: (peer, person) => {
+            const c = this.meta.get<AgentComputers>(SERVER_AGENTS);
+            // The console has not said yet (a server just updated): the server's own agent, as before.
+            if (!c) return undefined;
+            const id = (person ? c.devices[peer.id]?.[person] : undefined) ?? c.all;
+            return id ? (c.agents[id] ?? null) : null;
           },
           agents: () => this.settings.get().ai.agents.map((a) => a.kind),
           audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
@@ -2190,13 +2199,22 @@ export class Kernel {
     return !!this.serverChat && !!this.meta.get<string>(`serverchat.owner.${conversationId}`);
   }
 
-  /** FBRX Server: what its console says about computers' chats and Hermes Agent (kept until it says otherwise). */
-  setHermesComputers(c: HermesComputers): { ok: true } {
-    const was = this.meta.get<HermesComputers>(HERMES_COMPUTERS);
+  /** FBRX Server: what its console says about computers' chats and its agents (kept until it says otherwise). */
+  setServerAgents(c: AgentComputers): { ok: true } {
+    const was = this.meta.get<AgentComputers>(SERVER_AGENTS);
     if (JSON.stringify(was) === JSON.stringify(c)) return { ok: true };
-    this.meta.set(HERMES_COMPUTERS, c);
-    this.audit.append({ category: 'agent', action: 'hermes.computers', actor: 'console', outcome: 'success', details: { all: c.all, computers: Object.keys(c.devices).length, people: Object.values(c.devices).reduce((n, x) => n + x.length, 0) } });
+    this.meta.set(SERVER_AGENTS, c);
+    this.audit.append({ category: 'agent', action: 'server.agents', actor: 'console', outcome: 'success', details: { agents: Object.keys(c.agents), all: c.all, computers: Object.keys(c.devices).length, people: Object.values(c.devices).reduce((n, x) => n + Object.keys(x).length, 0) } });
     return { ok: true };
+  }
+
+  /** FBRX Server: the agent a chat here was last answered by (AI → Agents), for the chat to show. */
+  setChatAgent(conversationId: string, a: AgentRunSpec): void {
+    this.meta.set(`chat.agent.${conversationId}`, { id: a.id, name: a.name });
+  }
+
+  chatAgent(conversationId: string): { id: string; name: string } | null {
+    return this.meta.get<{ id: string; name: string }>(`chat.agent.${conversationId}`) ?? null;
   }
 
   /** The account chatting here, for an FBRX Server's people and groups: this computer's, when it is in a directory. */
@@ -2210,9 +2228,11 @@ export class Kernel {
   async chatServerAgents(id: string): Promise<ChatServerAgents> {
     if (!this.chatServers().some((x) => x.id === id)) throw new CoreError('NOT_FOUND', 'That FBRX Server is not paired with this computer');
     const person = this.chatPerson();
-    const r = await this.mesh.call<{ name: string; unavailable: string | null; answers?: unknown; hermesThere?: unknown }>(id, 'server.chat.offer', person ? { person } : {}, 15_000);
+    const r = await this.mesh.call<{ name: string; unavailable: string | null; answers?: unknown; hermesThere?: unknown; agent?: { id?: unknown; name?: unknown; purpose?: unknown } | null }>(id, 'server.chat.offer', person ? { person } : {}, 15_000);
     const answers = Array.isArray(r.answers) ? r.answers.filter((a): a is 'hermes' | 'fbrx' => a === 'hermes' || a === 'fbrx') : null;
-    return { name: String(r.name ?? '').slice(0, 80), unavailable: r.unavailable ? String(r.unavailable).slice(0, 300) : null, answers: answers?.length ? answers : null, hermesThere: r.hermesThere === true };
+    // The agent on the server's Agents tab that answers the person here (2.8.0); an older server does not say.
+    const a = r.agent && typeof r.agent.id === 'string' && typeof r.agent.name === 'string' ? { id: r.agent.id.slice(0, 32), name: r.agent.name.slice(0, 40), purpose: typeof r.agent.purpose === 'string' ? r.agent.purpose.slice(0, 160) : '' } : null;
+    return { name: String(r.name ?? '').slice(0, 80), unavailable: r.unavailable ? String(r.unavailable).slice(0, 300) : null, answers: answers?.length ? answers : null, hermesThere: r.hermesThere === true, agent: a };
   }
 
   /** The FBRX Servers paired over FBRX Mesh that this computer's chats can run on (the ones with the AI role). */

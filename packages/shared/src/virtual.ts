@@ -486,36 +486,15 @@ export const HermesPolicySchema = z.object({
 export type HermesPolicy = z.infer<typeof HermesPolicySchema>;
 export const HERMES_POLICY_DEFAULT: HermesPolicy = { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false };
 
-/** Hermes Agent on this server, for the console's AI page. */
+/** Hermes Agent on this server, for the console's AI page: whether its account has it, and the agents it runs. */
 export interface HermesServerView {
   /** Found (and its version), or why not; null while the AI role does not answer. */
   status: { found: boolean; path: string | null; version: string | null; error: string | null } | null;
-  /** Among the agents behind this server's chats, and whether first (FBRX's own agent carries on when it cannot). */
-  on: boolean;
-  first: boolean;
-  profile: string;
-  model: string;
-  policy: HermesPolicy;
-  /** Computers in this server's directory that said which they are on FBRX Mesh (their people's chats can have it). */
-  computersKnown: number;
-  /** In the server's terminal: a shell as the AI role's account, to install Hermes in and set it up. */
+  /** In the server's terminal: a shell as Hermes Agent's own account, to install it in and set it up. */
   install: string;
-  /** Whether it answers the chats of the person looking, in the console and on the Fabrix page. */
-  mine: { console: boolean; phones: boolean };
+  /** The agents on the Agents tab that Hermes Agent runs (2.8.0). */
+  agents: Array<{ id: string; name: string; on: boolean }>;
 }
-
-/**
- * What FBRX Server's console tells its core about computers' chats (FBRX Endpoint's chats on the server's agent):
- * Hermes Agent answers every computer's (all), or on each computer (by its FBRX Mesh id) the chats of these people
- * of the directory.
- */
-export const HermesComputersSchema = z.object({
-  all: z.boolean(),
-  devices: z
-    .record(z.string().regex(/^[0-9a-f]{32}$/), z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,19}$/)).max(1000))
-    .refine((r) => Object.keys(r).length <= 1000, 'At most 1000 computers'),
-});
-export type HermesComputers = z.infer<typeof HermesComputersSchema>;
 
 /** FBRX Endpoint: who answers this computer's chats on an FBRX Server, in order. */
 export interface ChatServerAgents {
@@ -527,4 +506,103 @@ export interface ChatServerAgents {
   answers: Array<'hermes' | 'fbrx'> | null;
   /** Hermes Agent is among the server's agents (for someone, if not for the person here). */
   hermesThere: boolean;
+  /** The agent on the server's Agents tab that answers the person here (2.8.0), or null: none given, or an older server. */
+  agent?: { id: string; name: string; purpose: string } | null;
+}
+
+/**
+ * The agents on FBRX Server's Agents tab (2.8.0): named agents, each run by Fabrix's own agent on one of the server's
+ * AI providers, or by Hermes Agent; each given to people and groups of the directory, for the console, phones and
+ * tablets, and computers. Hermes Agent's settings of 2.7 became one of them.
+ */
+export const SERVER_AGENT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** The server's own agent: always on the list, first until moved (it may be narrowed, never removed). */
+export const FABRIX_AGENT_ID = 'fabrix';
+const HermesProfile = z.string().regex(/^[A-Za-z0-9._-]{0,64}$/, 'A profile name is letters, digits, dots, dashes and underscores');
+
+export const ServerAgentRunsSchema = z.discriminatedUnion('kind', [
+  /** Fabrix's own agent on this provider and model (null and empty: the server's own choice, AI → Models). */
+  z.object({ kind: z.literal('fabrix'), providerId: z.string().min(1).max(64).nullable(), model: z.string().max(200) }),
+  /** Hermes Agent, in its own account and under its own settings; Fabrix's own agent answers when it cannot. */
+  z.object({ kind: z.literal('hermes'), profile: HermesProfile, model: z.string().max(200) }),
+]);
+export type ServerAgentRuns = z.infer<typeof ServerAgentRunsSchema>;
+
+/** What an agent may do with tools: none (answers only), read (looks things up), all (what this server's policy allows). */
+export const AGENT_TOOL_LEVELS = ['none', 'read', 'all'] as const;
+export type AgentToolLevel = (typeof AGENT_TOOL_LEVELS)[number];
+
+export const ServerAgentSchema = z.object({
+  id: z.string().regex(SERVER_AGENT_ID, 'An agent id is lowercase letters, digits and dashes'),
+  name: z.string().trim().min(1, 'An agent needs a name').max(40),
+  /** One line people see beside its name. */
+  purpose: z.string().trim().max(160),
+  runs: ServerAgentRunsSchema,
+  /** Added to its instructions in every chat (Fabrix's own agent; Hermes Agent keeps its own). */
+  instructions: z.string().max(4000),
+  tools: z.enum(AGENT_TOOL_LEVELS),
+  on: z.boolean(),
+  /** Who it is given to, and where (the same rule Hermes Agent had in 2.7). */
+  access: HermesPolicySchema,
+});
+export type ServerAgent = z.infer<typeof ServerAgentSchema>;
+
+export const DEFAULT_SERVER_AGENT: ServerAgent = {
+  id: FABRIX_AGENT_ID,
+  name: 'Fabrix',
+  purpose: "This server's own agent",
+  runs: { kind: 'fabrix', providerId: null, model: '' },
+  instructions: '',
+  tools: 'all',
+  on: true,
+  access: { who: 'everyone', people: [], groups: [], console: true, phones: true, computers: true },
+};
+
+export const ServerAgentListSchema = z
+  .array(ServerAgentSchema)
+  .min(1)
+  .max(50)
+  .refine((l) => new Set(l.map((a) => a.id)).size === l.length, 'Two agents have the same id')
+  .refine((l) => l.some((a) => a.id === FABRIX_AGENT_ID), "The server's own agent stays on the list");
+
+/**
+ * How a chat's agent runs, as the console sends it to the core with each message (the core keeps no list of its own):
+ * the model, instructions and tools of Fabrix's own agent, or Hermes Agent's profile and model.
+ */
+export const AgentRunSpecSchema = z.object({
+  id: z.string().regex(SERVER_AGENT_ID),
+  name: z.string().max(40),
+  purpose: z.string().max(160).optional(),
+  providerId: z.string().min(1).max(64).optional(),
+  model: z.string().max(200).optional(),
+  instructions: z.string().max(4000).optional(),
+  tools: z.enum(AGENT_TOOL_LEVELS).optional(),
+  hermes: z.object({ profile: HermesProfile.optional(), model: z.string().max(200).optional() }).optional(),
+});
+export type AgentRunSpec = z.infer<typeof AgentRunSpecSchema>;
+
+/**
+ * What FBRX Server's console tells its core about computers' chats (2.8.0; Hermes Agent's alone before): the agents, and
+ * which answers whom. `all`: the agent for every computer's chats when none below is; on each computer (by its FBRX
+ * Mesh id), the agent for each of these people of the directory. Nobody matched, and no `all`: no agent is given.
+ */
+export const AgentComputersSchema = z.object({
+  agents: z.record(z.string().regex(SERVER_AGENT_ID), AgentRunSpecSchema).refine((r) => Object.keys(r).length <= 50, 'At most 50 agents'),
+  all: z.string().regex(SERVER_AGENT_ID).nullable(),
+  devices: z
+    .record(z.string().regex(/^[0-9a-f]{32}$/), z.record(z.string().regex(/^[a-z][a-z0-9_-]{0,19}$/), z.string().regex(SERVER_AGENT_ID)))
+    .refine((r) => Object.keys(r).length <= 1000, 'At most 1000 computers'),
+});
+export type AgentComputers = z.infer<typeof AgentComputersSchema>;
+
+/** The Agents tab, for the console. */
+export interface ServerAgentsView {
+  agents: ServerAgent[];
+  /** The server's AI providers to run an agent on (AI → AI providers), and Hermes Agent's state there. */
+  providers: Array<{ id: string; name: string; models: string[] }>;
+  hermes: HermesServerView['status'];
+  /** Computers in this server's directory that said which they are on FBRX Mesh. */
+  computersKnown: number;
+  /** The agents the person looking may chat with, in the console and on phones, in order (the first answers by default). */
+  mine: { console: string[]; phones: string[] };
 }

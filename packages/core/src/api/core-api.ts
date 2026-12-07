@@ -2,7 +2,7 @@ import { SETUP_USES } from '../ai/personas';
 import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast, HermesComputersSchema } from '@fbrx/shared';
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast, AgentComputersSchema, AgentRunSpecSchema } from '@fbrx/shared';
 import { CoreError } from '../errors';
 import type { Kernel } from '../kernel';
 import { validatePassphrase } from '../vault/vault';
@@ -116,7 +116,7 @@ const USER_ONLY = new Set<string>([
   'connectors.create',
   'connectors.update',
   'settings.update',
-  'ai.hermes.computers',
+  'ai.server.agents',
   'approvals.resolve',
   'updates.install',
   'release.skip',
@@ -301,10 +301,10 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.servers': () => k.chatServers(),
     // FBRX Endpoint: who answers this computer's chats on that FBRX Server (its agents, for the person here).
     'ai.servers.agents': (p) => k.chatServerAgents(z.object({ id: z.string().min(1).max(64) }).parse(p).id),
-    // FBRX Server's console: the computers whose chats Hermes Agent may answer, and for which of their people.
-    'ai.hermes.computers': (p, ctx) => {
-      if (!k.server || !ctx.actor.startsWith('console:')) throw new CoreError('FORBIDDEN', 'Only FBRX Server’s console says whose chats Hermes Agent answers');
-      return k.setHermesComputers(HermesComputersSchema.parse(p));
+    // FBRX Server's console: which of its agents (AI → Agents) answers whose chats on the computers (2.8.0).
+    'ai.server.agents': (p, ctx) => {
+      if (!k.server || !ctx.actor.startsWith('console:')) throw new CoreError('FORBIDDEN', 'Only FBRX Server’s console says which agent answers computers’ chats');
+      return k.setServerAgents(AgentComputersSchema.parse(p));
     },
     'ai.chat': (p, ctx) => {
       const q = z
@@ -320,13 +320,16 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
           // Narrower than the policy for this run (they only ever take away): FBRX Server's Fabrix page gives people
           // who do not run the server answers only.
           limits: z.object({ tools: z.enum(['none', 'read', 'all']).optional(), assist: z.boolean().optional(), memory: z.boolean().optional() }).strict().optional(),
-          // FBRX Server's console: this person may have Hermes Agent answer (only the console may say so).
-          hermes: z.boolean().optional(),
+          // FBRX Server's console: the agent this person chats with (AI → Agents), as it runs. Only the console may
+          // say so, after checking the person may have it.
+          agent: AgentRunSpecSchema.optional(),
         })
         .parse(p);
       if (q.conversationId) notPeerChat(q.conversationId);
-      const { hermes, ...rest } = q;
-      const { runId, conversationId } = k.agent.start({ ...rest, ...(hermes && ctx.actor.startsWith('console:') ? { hermes: true } : {}), origin: ctx.origin, actor: ctx.actor });
+      const { agent, ...rest } = q;
+      const mine = agent && k.server && ctx.actor.startsWith('console:') ? agent : null;
+      const { runId, conversationId } = k.agent.start({ ...rest, ...(mine ? { agent: mine } : {}), origin: ctx.origin, actor: ctx.actor });
+      if (mine) k.setChatAgent(conversationId, mine);
       // Said back, so a caller that needs them knows this version applied them.
       return { runId, conversationId, limits: q.limits ?? null };
     },
@@ -398,7 +401,7 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.conversations.get': (p) => {
       const { id } = IdSchema.parse(p);
       notPeerChat(id);
-      return { ...k.conversations.get(id), server: k.agent.serverOf(id), run: k.agent.activityIn(id) };
+      return { ...k.conversations.get(id), server: k.agent.serverOf(id), run: k.agent.activityIn(id), ...(k.server ? { agent: k.chatAgent(id) } : {}) };
     },
     'ai.conversations.rename': (p) => {
       const q = z.object({ id: z.string(), title: z.string() }).parse(p);

@@ -220,12 +220,14 @@ describe('Hermes Agent behind the chat', () => {
       // The console said this person may: Hermes answers. Not said: FBRX's own agent.
       expect(await ask('allowed', { origin: 'user', actor: 'console:sam', hermes: true })).toBe('Hermes answer.');
       expect(await ask('not allowed', { origin: 'user', actor: 'console:robin' })).toBe('FBRX’s own answer.');
-      // Through the API, only the console may say so.
-      await kernel.call('ai.chat', { message: 'from the api', hermes: true }, { origin: 'api', actor: 'localapi:full' });
-      await kernel.call('ai.chat', { message: 'from the console', hermes: true }, { origin: 'user', actor: 'console:sam' });
+      // Through the API, only the console may say which agent (AI → Agents) a chat is with, and how it runs.
+      const hermesAgent = { id: 'hermes', name: 'Hermes Agent', hermes: { profile: 'server' } };
+      await kernel.call('ai.chat', { message: 'from the api', agent: hermesAgent }, { origin: 'api', actor: 'localapi:full' });
+      const r = (await kernel.call('ai.chat', { message: 'from the console', agent: hermesAgent }, { origin: 'user', actor: 'console:sam' })) as { conversationId: string };
       await waitFor(() => h.asked.some((a) => a.prompt === 'from the console'));
       await new Promise((r) => setTimeout(r, 300));
       expect(h.asked.map((a) => a.prompt)).toEqual(['allowed', 'from the console']);
+      expect(kernel.chatAgent(r.conversationId)).toEqual({ id: 'hermes', name: 'Hermes Agent' });
       // A computer's chat (FBRX Endpoint's on this server): only when the server's console lets that person have it.
       expect(await ask('a computer', { origin: 'remote', actor: 'mesh:desk' })).toBe('FBRX’s own answer.');
       expect(await ask('a computer again', { origin: 'remote', actor: 'mesh:desk', hermes: true })).toBe('Hermes answer.');
