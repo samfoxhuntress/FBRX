@@ -1,8 +1,8 @@
 import {
   DEFAULT_SERVER_AGENT,
   FABRIX_AGENT_ID,
-  HERMES_POLICY_DEFAULT,
-  HermesPolicySchema,
+  AGENT_ACCESS_DEFAULT,
+  AgentAccessSchema,
   NODE_PRESET_RULES,
   agentProblem,
   ServerAgentListSchema,
@@ -11,7 +11,7 @@ import {
   type AgentConnection,
   type AgentRunSpec,
   type EffectiveSettings,
-  type HermesPolicy,
+  type AgentAccess,
   type ProviderStatus,
   type ServerAgent,
   type ServerAgentsView,
@@ -84,9 +84,9 @@ export class ServerAgents {
       return false;
     }
     const kept = this.o.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', HERMES_KEY);
-    let policy: HermesPolicy | null = null;
+    let policy: AgentAccess | null = null;
     try {
-      policy = kept ? HermesPolicySchema.parse(JSON.parse(kept.value)) : null;
+      policy = kept ? AgentAccessSchema.parse(JSON.parse(kept.value)) : null;
     } catch {
       policy = null;
     }
@@ -102,7 +102,7 @@ export class ServerAgents {
         instructions: '',
         tools: 'all',
         on: at >= 0,
-        access: policy ?? HERMES_POLICY_DEFAULT,
+        access: policy ?? AGENT_ACCESS_DEFAULT,
         node: null,
       };
       if (at === 0) list.unshift(hermes);
@@ -114,7 +114,7 @@ export class ServerAgents {
   }
 
   /** Whether the agent's rule gives it to this person (where aside). Administrators may have it when anyone may. */
-  private lets(access: HermesPolicy, username: string, role: VirtualRole | null, groups: () => string[]): boolean {
+  private lets(access: AgentAccess, username: string, role: VirtualRole | null, groups: () => string[]): boolean {
     if (access.who === 'everyone' || role === 'admin') return true;
     if (access.who === 'admins') return false;
     if (access.people.includes(username)) return true;
@@ -170,7 +170,7 @@ export class ServerAgents {
     return { ...(rest as Omit<T, 'agent'>), agent: this.spec(a) };
   }
 
-  /** What the core is told about computers' chats: the agent for everyone's, and for these people on these computers. */
+  /** What the core is told of computers' chats: the agent for everyone's, and for these people on these computers. */
   computersRule(): AgentComputers {
     const list = this.list().filter((a) => a.on && a.access.computers);
     const agents: AgentComputers['agents'] = {};

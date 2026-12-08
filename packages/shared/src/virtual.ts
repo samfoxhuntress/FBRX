@@ -465,11 +465,10 @@ export function rolesProblem(roles: string[]): string | null {
 }
 
 /**
- * Hermes Agent on FBRX Server (2.7.0): who may have it answer this server's chats, and from where. It works under its
- * own settings and approvals, as the AI role's own account (it can look around the server but not change it as root),
- * so it is off until turned on, then for the administrators unless more people are chosen.
+ * An agent on FBRX Server: whom it answers, and from where (AI → Agents, 2.8.0; Hermes Agent's own setting in 2.7,
+ * which became its agent's). For the administrators unless more people are chosen.
  */
-export const HermesPolicySchema = z.object({
+export const AgentAccessSchema = z.object({
   /** admins: the console's administrators; chosen: the people and groups below; everyone: whoever may chat here. */
   who: z.enum(['admins', 'chosen', 'everyone']),
   people: z.array(z.string().min(1).max(64)).max(500),
@@ -483,17 +482,15 @@ export const HermesPolicySchema = z.object({
   phones: z.boolean(),
   computers: z.boolean().default(false),
 });
-export type HermesPolicy = z.infer<typeof HermesPolicySchema>;
-export const HERMES_POLICY_DEFAULT: HermesPolicy = { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false };
+export type AgentAccess = z.infer<typeof AgentAccessSchema>;
+export const AGENT_ACCESS_DEFAULT: AgentAccess = { who: 'admins', people: [], groups: [], console: true, phones: false, computers: false };
 
-/** Hermes Agent on this server, for the console's AI page: whether its account has it, and the agents it runs. */
+/** Hermes Agent on this server, for the agent editor (AI → Agents): whether its account has it, how to install it. */
 export interface HermesServerView {
   /** Found (and its version), or why not; null while the AI role does not answer. */
   status: { found: boolean; path: string | null; version: string | null; error: string | null } | null;
   /** In the server's terminal: a shell as Hermes Agent's own account, to install it in and set it up. */
   install: string;
-  /** The agents on the Agents tab that Hermes Agent runs (2.8.0). */
-  agents: Array<{ id: string; name: string; on: boolean }>;
 }
 
 /** FBRX Endpoint: who answers this computer's chats on an FBRX Server, in order. */
@@ -506,7 +503,7 @@ export interface ChatServerAgents {
   answers: Array<'hermes' | 'fbrx'> | null;
   /** Hermes Agent is among the server's agents (for someone, if not for the person here). */
   hermesThere: boolean;
-  /** The agent on the server's Agents tab that answers the person here (2.8.0), or null: none given, or an older server. */
+  /** The agent on the server's Agents tab that answers the person here (2.8.0); null: none given, or an old server. */
   agent?: { id: string; name: string; purpose: string } | null;
 }
 
@@ -520,7 +517,7 @@ export const SERVER_AGENT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const FABRIX_AGENT_ID = 'fabrix';
 const HermesProfile = z.string().regex(/^[A-Za-z0-9._-]{0,64}$/, 'A profile name is letters, digits, dots, dashes and underscores');
 
-/** What an agent may do with tools: none (answers only), read (looks things up), all (what this server's policy allows). */
+/** What an agent's tools may do: none (answers only), read (looks things up), all (what the server's policy allows). */
 export const AGENT_TOOL_LEVELS = ['none', 'read', 'all'] as const;
 export type AgentToolLevel = (typeof AGENT_TOOL_LEVELS)[number];
 
@@ -581,12 +578,12 @@ export const ServerAgentSchema = z.object({
   tools: z.enum(AGENT_TOOL_LEVELS),
   on: z.boolean(),
   /** Who it is given to, and where (the same rule Hermes Agent had in 2.7). */
-  access: HermesPolicySchema,
+  access: AgentAccessSchema,
   /** In an AI Node of its own (2.8.0), or null: on this server. Claude Code, Codex and Gemini CLI run only in one. */
   node: AgentNodeSchema.nullable().default(null),
 });
 export type ServerAgent = z.infer<typeof ServerAgentSchema>;
-/** Whether an agent may be saved as it is: the app it runs in a node has one, and the server's own stays on the host. */
+/** Whether an agent may be saved as it is: the app it runs in a node has one; the server's own stays on the host. */
 export function agentProblem(a: ServerAgent): string | null {
   if ((NODE_AI_APPS as readonly string[]).includes(a.runs.kind) && !a.node) return `${NODE_AI_APP_NAMES[a.runs.kind as NodeAiApp]} runs in an AI Node: give the agent one`;
   if (a.id === FABRIX_AGENT_ID && a.node) return "The server's own agent stays on the server, as its helper";
@@ -634,8 +631,8 @@ export const AgentRunSpecSchema = z.object({
 export type AgentRunSpec = z.infer<typeof AgentRunSpecSchema>;
 
 /**
- * What FBRX Server's console tells its core about computers' chats (2.8.0; Hermes Agent's alone before): the agents, and
- * which answers whom. `all`: the agent for every computer's chats when none below is; on each computer (by its FBRX
+ * What FBRX Server's console tells its core about computers' chats (2.8.0; Hermes Agent's alone before): the agents,
+ * and which answers whom. `all`: the agent for every computer's chats when none below is; on each computer (by its FBRX
  * Mesh id), the agent for each of these people of the directory. Nobody matched, and no `all`: no agent is given.
  */
 export const AgentComputersSchema = z.object({
@@ -655,6 +652,6 @@ export interface ServerAgentsView {
   hermes: HermesServerView['status'];
   /** Computers in this server's directory that said which they are on FBRX Mesh. */
   computersKnown: number;
-  /** The agents the person looking may chat with, in the console and on phones, in order (the first answers by default). */
+  /** The agents the person looking may chat with, in the console and on phones, in order (the first by default). */
   mine: { console: string[]; phones: string[] };
 }

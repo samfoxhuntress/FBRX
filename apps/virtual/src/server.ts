@@ -352,7 +352,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     tls: tls ? { fingerprint: tls.fingerprint, selfSigned: tls.selfSigned, notAfter: tls.notAfter } : null,
   };
   ctx.agents = new ServerAgents({ db, core: ctx.core, directory: ctx.directory, log: (msg) => app.log.debug(msg) });
-  ctx.hermes = new HermesAccess({ core: ctx.core, agents: ctx.agents });
+  ctx.hermes = new HermesAccess({ core: ctx.core });
   ctx.fabrixWeb = new FabrixWeb(ctx, { tls, build: (web) => buildFabrixWebServer(ctx, web, tls) });
 
   try {

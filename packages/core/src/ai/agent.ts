@@ -79,8 +79,8 @@ export interface ChatParams {
    */
   hermes?: boolean;
   /**
-   * On FBRX Server: the agent this chat is with (AI → Agents, 2.8.0), as the console says it runs: Fabrix's own agent on
-   * its model, with its instructions and tools, or Hermes Agent with its profile and model.
+   * On FBRX Server: the agent this chat is with (AI → Agents, 2.8.0), as the console says it runs: Fabrix's own agent
+   * on its model, with its instructions and tools, Hermes Agent with its profile and model, or an app in an AI Node.
    */
   agent?: AgentRunSpec;
   /** Narrower limits for this run (help given to another computer through Mesh Assist). */

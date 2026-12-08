@@ -11,8 +11,6 @@ import {
   type CatalogModel,
   type DirectoryStatus,
   type DownloadProgress,
-  type HermesPolicy,
-  type HermesServerView,
   type InstalledModel,
   isCidr,
   modelFit,
@@ -38,7 +36,7 @@ import { api } from '../api';
 import { coreCall, useCore, type CoreState } from '../core';
 import { useApp, usePoll, useRoute } from '../state';
 import { RequestLog, WorkQueue } from './mesh-queue';
-import { AgentsTab, HermesStatusCard } from './agents';
+import { AgentsTab } from './agents';
 
 interface CoreSettings {
   settings: { general: { deviceName: string }; ai: Pick<Settings['ai'], 'defaultProvider' | 'defaultModel' | 'agentName' | 'providers'>; mesh: Settings['mesh']; runtime?: { contextSize: number } };
@@ -74,8 +72,8 @@ const AI_TABS: readonly Tab[] = ['models', 'provider', 'agents', 'hermes'];
 /**
  * Mesh and AI, two pages (one page, Mesh & AI, before 2.7.1). Mesh: the FBRX core on this server lends its AI to the
  * other computers on FBRX Mesh and borrows theirs (Mesh Assist), hands out work, and marks its own traffic. AI: the
- * models it runs, its AI provider and Hermes Agent. Everything is the server's own setting, changed only by its
- * administrators; operators answer requests for help and hand out work.
+ * models it runs, its AI providers, and its agents (Hermes Agent among them). Everything is the server's own setting,
+ * changed only by its administrators; operators answer requests for help and hand out work.
  */
 export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string }) {
   const [, go] = useRoute();
@@ -88,8 +86,8 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
   }, [tab, kind]);
   const mine = kind === 'mesh' ? MESH_TABS : AI_TABS;
   const fallback: Tab = kind === 'mesh' ? 'assist' : 'models';
-  // Hermes Agent is one of the AI providers (beside Claude, OpenAI and the rest) since 2.7.1: ai/hermes opens them.
-  const asked = tab === 'hermes' ? 'provider' : tab;
+  // Hermes Agent is set up where its agents are, on the Agents tab (2.8.0): ai/hermes opens it.
+  const asked = tab === 'hermes' ? 'agents' : tab;
   const active = (mine.includes(asked as Tab) && (asked !== 'log' || app.can('admin')) && (asked !== 'agents' || app.can('operator')) ? asked : fallback) as Tab;
   const s = state.data;
   return (
@@ -98,7 +96,7 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
       description={
         kind === 'mesh'
           ? 'The computers this server works with on FBRX Mesh, and Mesh Assist: lending AI to each other when one runs out of steps or credits, and handing out work.'
-          : 'The AI behind this server’s Fabrix: the models it runs here, its AI providers and Hermes Agent, and the agents people chat with.'
+          : 'The AI behind this server’s Fabrix: the models it runs here, its AI providers, and the agents people chat with (Hermes Agent among them).'
       }
     >
       {!s ? (
@@ -140,12 +138,7 @@ export function MeshAiPage({ kind, tab }: { kind: 'mesh' | 'ai'; tab?: string })
           {active === 'log' && <RequestLog />}
           {active === 'computers' && <Computers />}
           {active === 'network' && <PreferMesh />}
-          {active === 'provider' && (
-            <>
-              <Provider />
-              {app.can('operator') && <HermesStatusCard />}
-            </>
-          )}
+          {active === 'provider' && <Provider />}
           {active === 'models' && <Models />}
           {active === 'agents' && <AgentsTab />}
         </>

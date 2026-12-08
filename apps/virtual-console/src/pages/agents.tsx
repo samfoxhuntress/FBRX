@@ -1,17 +1,17 @@
 import { useState } from 'react';
-import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, agentProblem, type AgentNode, type AgentToolLevel, type DirectoryStatus, type HermesPolicy, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView } from '@fbrx/shared';
+import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, agentProblem, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView } from '@fbrx/shared';
 import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, Modal, Select, Status, TextArea, Toggle, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
-import { useApp, usePoll, useRoute } from '../state';
+import { useApp, usePoll } from '../state';
 
 /**
- * The Agents tab (AI → Agents, 2.8.0): this server's named agents. Each runs Fabrix's own agent on one of the server's
- * AI providers, Hermes Agent, or a command-line AI app (Claude Code, Codex, Gemini CLI) in an AI Node of its own, and is
- * given to people and groups of the directory for the console, phones and tablets, and their computers. A person's
- * first agent in the list answers their chats unless they choose another.
+ * The Agents tab (AI → Agents, 2.8.0): this server's named agents. Each runs Fabrix's own agent on one of the
+ * server's AI providers, Hermes Agent, or a command-line AI app (Claude Code, Codex, Gemini CLI) in an AI Node of its
+ * own, and is given to people and groups of the directory for the console, phones and tablets, and their computers. A
+ * person's first agent in the list answers their chats unless they choose another.
  */
 
-const WHO: Array<{ value: HermesPolicy['who']; title: string; description: string }> = [
+const WHO: Array<{ value: AgentAccess['who']; title: string; description: string }> = [
   { value: 'admins', title: 'Administrators', description: 'The console’s administrators only.' },
   { value: 'chosen', title: 'People and groups you choose', description: 'The administrators, and the people and directory groups below.' },
   { value: 'everyone', title: 'Everyone who may chat here', description: 'Every person who may chat with this server.' },
@@ -75,7 +75,6 @@ const toolsOf = (a: ServerAgent): AgentToolLevel => (a.node ? NODE_PRESET_RULES[
 export function AgentsTab() {
   const app = useApp();
   const admin = app.can('admin');
-  const [, go] = useRoute();
   const r = usePoll<ServerAgentsView>('/v1/agents', 30000);
   const { run, busy } = useAction();
   const { confirm, dialog } = useConfirm();
@@ -84,6 +83,8 @@ export function AgentsTab() {
   if (r.error && !v) return <Callout tone="critical">{r.error}</Callout>;
   if (!v) return <Empty title="Loading…" />;
   const ids = v.agents.map((a) => a.id);
+  // In a node, Hermes comes with the node; on the server, from its own account here.
+  const hermesAgent = v.agents.find((a) => a.runs.kind === 'hermes' && !a.node);
   const move = (id: string, by: -1 | 1) => {
     const at = ids.indexOf(id);
     const next = [...ids];
@@ -130,9 +131,16 @@ export function AgentsTab() {
             </div>
           ))}
         </div>
-        {v.agents.some((a) => a.runs.kind === 'hermes') && v.hermes && !v.hermes.found && (
+        {hermesAgent && v.hermes && !v.hermes.found && (
           <Callout tone="warning" title="Hermes Agent is not installed for its account">
-            Agents run by Hermes are answered by this server’s own agent until it is. <a onClick={() => go('ai', 'provider')}>AI providers</a> shows how.
+            Agents run by Hermes are answered by this server’s own agent until it is.{' '}
+            {admin ? (
+              <>
+                <a onClick={() => setEditing({ agent: hermesAgent, isNew: false })}>Change {hermesAgent.name}</a> to see how to install it.
+              </>
+            ) : (
+              'An administrator installs it from that agent’s settings.'
+            )}
           </Callout>
         )}
       </Card>
@@ -147,7 +155,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
   const { run, busy } = useAction();
   const own = a.id === FABRIX_AGENT_ID;
   const set = (patch: Partial<ServerAgent>) => setA((x) => ({ ...x, ...patch }));
-  const access = (patch: Partial<HermesPolicy>) => setA((x) => ({ ...x, access: { ...x.access, ...patch } }));
+  const access = (patch: Partial<AgentAccess>) => setA((x) => ({ ...x, access: { ...x.access, ...patch } }));
   const users = (dir.data?.users ?? []).filter((u) => u.enabled);
   const groups = (dir.data?.groups ?? []).filter((g) => !g.builtIn);
   const r = a.runs;
@@ -185,7 +193,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
         <Field label="Purpose" help="One line people see beside its name.">
           <Input value={a.purpose} maxLength={160} onChange={(e) => set({ purpose: e.target.value })} placeholder="What it is for" />
         </Field>
-        <Field label="Runs">
+        <Field label="Runs" help={isApp(r.kind) ? `${NODE_AI_APP_NAMES[r.kind]} runs only in an AI Node of its own: a small virtual machine this server starts, away from the server and the office network.` : undefined}>
           <Select
             value={runsValue}
             onChange={(e) => runsOn(e.target.value)}
@@ -206,14 +214,15 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
           </Field>
         )}
       </Grid>
-      {!own && (
-        <Field label="Where it runs" help={isApp(r.kind) ? `${NODE_AI_APP_NAMES[r.kind]} runs only in an AI Node: a small virtual machine of its own that this server starts, away from the server and the office network.` : undefined}>
+      {r.kind === 'hermes' && !a.node && <HermesSetup />}
+      {!own && !isApp(r.kind) && (
+        <Field label="Where it runs">
           <ChoiceCards<'host' | 'node'>
             label="Where it runs"
             value={a.node ? 'node' : 'host'}
             onChange={(w) => set({ node: w === 'node' ? (a.node ?? DEFAULT_AGENT_NODE) : null })}
             options={[
-              { value: 'host', title: 'On this server', description: isApp(r.kind) ? 'Not for this app.' : 'Beside this server’s own agent.' },
+              { value: 'host', title: 'On this server', description: 'Beside this server’s own agent.' },
               { value: 'node', title: 'In an AI Node of its own', description: 'A small virtual machine this server starts: its tools never touch the server or another agent.' },
             ]}
           />
@@ -254,7 +263,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
       )}
       {problem && <Callout tone="warning">{problem}</Callout>}
       <Field label="Whom it answers">
-        <ChoiceCards<HermesPolicy['who']> label="Whom it answers" value={a.access.who} onChange={(who) => access({ who })} options={WHO} />
+        <ChoiceCards<AgentAccess['who']> label="Whom it answers" value={a.access.who} onChange={(who) => access({ who })} options={WHO} />
       </Field>
       {a.access.who === 'chosen' && (
         <Grid cols={2}>
@@ -303,19 +312,18 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
   );
 }
 
-/** Hermes Agent on the AI providers tab: whether its account has it, how to install it, and the agents it runs. */
-export function HermesStatusCard() {
-  const [, go] = useRoute();
+/** Hermes Agent in the agent editor: whether its own account has it, and how to install it there. */
+function HermesSetup() {
   const h = usePoll<HermesServerView>('/v1/hermes', 30000);
   const { run, busy } = useAction();
   const v = h.data;
   if (h.error && !v) return <Callout tone="critical">{h.error}</Callout>;
-  if (!v) return <Empty title="Loading…" />;
+  if (!v) return null;
   const st = v.status;
   const [tone, words]: [StatusTone, string] = !st ? ['neutral', 'not known (the AI role does not answer)'] : !st.found ? ['warning', 'not installed for its account'] : st.error ? ['critical', 'does not start'] : ['good', st.version ? `found, ${st.version}` : 'found'];
   return (
-    <Card title="Hermes Agent on this server" subtitle="It runs in an account of its own, fbrx-hermes: it can look around this server, but not change it as root or read the AI role’s chats, keys and settings.">
-      <div className="fx-row" style={{ gap: 10, marginBottom: 12 }}>
+    <Field label="Hermes Agent on this server" help="It runs in an account of its own, fbrx-hermes: it can look around this server, but not change it as root or read the AI role’s chats, keys and settings.">
+      <div className="fx-row" style={{ gap: 10 }}>
         <Status tone={tone}>{words}</Status>
         {st?.path && <span className="mono fx-muted">{st.path}</span>}
         <span style={{ flex: 1 }} />
@@ -340,13 +348,6 @@ export function HermesStatusCard() {
           </ol>
         </Callout>
       )}
-      <div className="fx-row" style={{ gap: 10, marginTop: 12 }}>
-        <span className="fx-secondary">{v.agents.length ? `Runs ${v.agents.map((a) => (a.on ? a.name : `${a.name} (off)`)).join(', ')}.` : 'No agent runs on Hermes yet.'}</span>
-        <span style={{ flex: 1 }} />
-        <Button size="sm" icon="users" onClick={() => go('ai', 'agents')}>
-          Agents
-        </Button>
-      </div>
-    </Card>
+    </Field>
   );
 }

@@ -152,7 +152,7 @@ describe("FBRX Server's agents", () => {
     expect((await req('PUT', '/v1/agents/hermes', admin, hermes)).status).toBe(200);
     expect((await req('POST', '/v1/agents/order', admin, { ids: ['hermes', 'fabrix'] })).status).toBe(400);
     expect((await req('POST', '/v1/agents/order', admin, { ids: ['hermes', 'fabrix', 'research'] })).status).toBe(200);
-    expect(((await req('GET', '/v1/hermes', operator)).body as HermesServerView).agents).toEqual([{ id: 'hermes', name: 'Hermes Agent', on: true }]);
+    expect(Object.keys((await req('GET', '/v1/hermes', operator)).body as HermesServerView).sort()).toEqual(['install', 'status']);
 
     expect(await ask(operator, 'olly first')).toBe('Fabrix’s own answer.');
     expect((await req('PUT', '/v1/directory/users/olly', admin, { groups: ['helpdesk'] })).status).toBe(200);
