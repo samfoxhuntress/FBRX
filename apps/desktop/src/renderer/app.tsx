@@ -1088,16 +1088,14 @@ const ESSENTIALS_PAGES = new Set<string>(ESSENTIALS_NAV.map(([id]) => id));
 const ESSENTIALS_LAB: Array<[Route, string, string?]> = [['terminal', 'Lab']];
 
 /**
- * "All tools" in the short menu: the advanced menu, at once. On Essentials it comes with Pro, so Settings → General
- * opens where the Menu offers it (and Pro's free trial, where this computer may still try it).
+ * "All tools" in the short menu: the advanced menu, at once. On Essentials it comes with Pro: the page says so, with
+ * Switch to Pro and Pro's free trial where this computer may still try it, and once Pro is on the menu opens up. (Until
+ * 2.8.0 it went to Settings → General, which read as nothing happening: Sam.)
  */
 function AllTools({ essentials }: { essentials: boolean }) {
   const toast = useToast();
   useEffect(() => {
-    if (essentials) {
-      navigate('settings/general');
-      return;
-    }
+    if (essentials) return;
     void call('settings.update', { patch: { general: { mode: 'advanced' } } })
       .then(() => {
         toast.success('Every tool is in the menu now', 'Settings → General → Menu brings the short menu back.');
@@ -1105,6 +1103,8 @@ function AllTools({ essentials }: { essentials: boolean }) {
       })
       .catch((e: Error) => toast.error('The menu did not change', e.message));
   }, [essentials]);
+  if (essentials)
+    return <StandardOnly title="All tools" what="The advanced menu, with the everyday tools in their sections: calendar, tasks and notes; storage, security and repairs; files and the clipboard; your phone and your other computers. A few, like the virtual lab, come with Ultra." />;
   return <Spinner />;
 }
 
