@@ -250,3 +250,44 @@ describe('Learning your computer, in FBRX', () => {
     }
   }, 60_000);
 });
+
+describe("An agent behind the chat's first go", () => {
+  const codex: LearningAgent = { key: 'agent:codex', providerId: 'codex', model: '', label: 'Codex', where: 'this computer', cloud: true };
+
+  it('finds it, checks it is signed in, gives it what FBRX knows and asks a first question, once', async () => {
+    let agents: LearningAgent[] = [];
+    let signedIn = true;
+    const asked: string[] = [];
+    const { learning, seen } = make({
+      extra: {
+        chatAgents: () => agents,
+        findChatAgent: async (a) => `${a.label}, codex-cli 0.174.0`,
+        chatAgentSignedIn: async () => {
+          if (!signedIn) throw new Error('Sign in to Codex first: run codex in a terminal and sign in (codex login)');
+          return 'Signed in with your ChatGPT account';
+        },
+        askChatAgent: async (a) => (asked.push(a.key), { text: 'A Linux box with 8 GB, and FBRX is the app I answer in.', seconds: 3.21 }),
+      },
+    });
+    await learning.start('setup', true);
+    expect(learning.needed()).toBeNull();
+    // Set behind the chat: its first go, on the screen.
+    agents = [codex];
+    expect(learning.needed()).toMatchObject({ reason: 'chat-agent', screen: true, backup: { key: 'agent:codex' } });
+    seen.length = 0;
+    learning.check();
+    await waitFor(() => learning.status().state === 'ready' && learning.status().reason === 'chat-agent');
+    const st = learning.status();
+    expect(st.steps.map((s) => [s.id, s.state])).toEqual([['agent', 'done'], ['signin', 'done'], ['knows', 'done'], ['test', 'done']]);
+    expect(st.steps.find((s) => s.id === 'test')!.detail).toBe('Answered in 3.2 s, and knows it works in FBRX');
+    expect(st).toMatchObject({ screen: true, summary: 'Codex is ready: it answered in 3.2 s, and knows it works in FBRX.', message: null });
+    expect(learning.chatAgentChecks()['agent:codex']).toMatchObject({ ok: true, seconds: 3.2, knows: true, message: null });
+    // Once is enough; Test again goes again, and says what is wrong in words, without asking it anything.
+    expect(learning.needed()).toBeNull();
+    signedIn = false;
+    await learning.practise('agent:codex');
+    expect(learning.status().steps.map((s) => s.state)).toEqual(['done', 'failed', 'skipped', 'skipped']);
+    expect(learning.chatAgentChecks()['agent:codex']).toMatchObject({ ok: false, message: 'Codex is not ready: Sign in to Codex first: run codex in a terminal and sign in (codex login)' });
+    expect(asked).toEqual(['agent:codex']);
+  });
+});

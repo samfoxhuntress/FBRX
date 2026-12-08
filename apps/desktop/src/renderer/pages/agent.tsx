@@ -4,6 +4,7 @@ import { NATURAL_PREFIX, addressAs, modelSeesImages } from '@fbrx/shared';
 import { Button, Callout, Card, FbrxMark, Icons, Markdown, Modal, Select, Status, TextArea, useAction, useConfirm, type IconName } from '@fbrx/ui';
 import { bridge, call, onEvent } from '../client';
 import { useCore, useStarterAi } from '../hooks';
+import { useFirstOutside } from '../outside-agents';
 import { DIGGER, DiggerMark, POPOUT, VIEW, ViewMark, navigate, routeArg } from '../app';
 import { DiggerSuggestion } from '../apps';
 import { EmergencyStop, ModelPicker } from '../widgets';
@@ -256,10 +257,9 @@ export function AgentPage({ agentName }: { agentName: string }) {
   const convs = useCore('ai.conversations.list', undefined, []);
   const providers = useCore('ai.providers', undefined, ['settings.changed', 'runtime.changed', 'policy.changed']);
   const settings = useCore('settings.get', undefined, ['settings.changed']);
-  // FBRX's own model getting ready is not news while Hermes Agent answers first (Settings → Agent → Agents for the chat).
-  const hermesFirst = settings.data?.settings.ai.agents?.[0]?.kind === 'hermes';
-  const hermesHere = useCore('ai.hermes.status', undefined, ['settings.changed']).data;
-  const hermesReady = hermesFirst && !!hermesHere?.found && !!hermesHere.allowed;
+  // FBRX's own model getting ready is not news while an agent from outside answers first (AI models → Who answers).
+  const outside = useFirstOutside(settings.data?.settings.ai.agents?.[0]);
+  const outsideReady = !!outside?.ready;
   const starterAi = useStarterAi();
   // Student computers: just the conversation (the school picks the model; the helper has no internet tools).
   const learner = useLearner();
@@ -307,7 +307,7 @@ export function AgentPage({ agentName }: { agentName: string }) {
   const onServer = selected ? chatServer : (chatServers.find((x) => x.id === newServer) ?? null);
   // An offline chat stays with FBRX's own agent (Hermes Agent may use the internet); an online one Hermes answers. On
   // a server, the server's AI answers.
-  const starter = onServer || (hermesReady && !offline) ? null : starterAi;
+  const starter = onServer || (outsideReady && !offline) ? null : starterAi;
   const thread = useRef<HTMLDivElement>(null);
   // The chat on screen (or being opened), for the event handler; set as soon as a chat is picked.
   const shown = useRef<string | null>(null);
@@ -848,11 +848,11 @@ export function AgentPage({ agentName }: { agentName: string }) {
                 <span className="fx-muted" style={{ fontSize: 12 }}>
                   {onServer.name}’s {agentName} answers: its AI, tools and memory
                 </span>
-              ) : hermesReady && !offline ? (
-                <span className="fx-muted" style={{ fontSize: 12 }}>Hermes Agent answers in this chat</span>
-              ) : hermesReady ? (
+              ) : outsideReady && !offline ? (
+                <span className="fx-muted" style={{ fontSize: 12 }}>{outside!.name} answers in this chat</span>
+              ) : outsideReady ? (
                 <span className="fx-muted" style={{ fontSize: 12 }}>
-                  Offline: {agentName}’s own agent answers (Hermes Agent answers online chats).{currentProvider && !currentProvider.available ? ` ${currentProvider.message}` : ''}
+                  Offline: {agentName}’s own agent answers ({outside!.name} answers online chats).{currentProvider && !currentProvider.available ? ` ${currentProvider.message}` : ''}
                 </span>
               ) : (
                 currentProvider && !currentProvider.available && <span className="fx-muted" style={{ fontSize: 12 }}>{currentProvider.message}</span>

@@ -8,6 +8,9 @@ import {
   modelSeesImages,
   newId,
   type AgentConnection,
+  CLI_AGENT_NAMES,
+  type CliAgent,
+  type OutsideAgent,
   type AgentRunSpec,
   ESSENTIALS_LOCAL_AI,
   type AgentEvent,
@@ -43,6 +46,7 @@ import type { ProviderManager } from './provider-manager';
 import type { ProviderImage, ProviderMessage, ProviderTool, ProviderToolCall } from './providers/types';
 import type { AttachmentStore } from './attachments';
 import type { HermesRunResult, HermesStreamEvent } from './hermes-runner';
+import type { OutsideEvent, OutsideRunResult } from './cli-agents';
 import type { ServerChatRead, ServerChatStarted } from '../mesh/server-chat';
 import { formatBytes } from '../util/misc';
 import { learnerConcern, learnerPrompt, type LearnerConcern } from './learner';
@@ -225,10 +229,12 @@ export class AgentRuntime {
       /** A message on a student computer sounded like a child may be in danger (the text is never passed on). */
       onConcern?: (category: LearnerConcern['category'], conversationId: string) => void;
       /**
-       * Hermes Agent on this computer, through its command line: an agent behind the chat (Settings → Agent → Agents
-       * for the chat), with its session for each chat kept here to carry on in.
+       * Hermes Agent on this computer, through its command line: an agent behind the chat (AI models → Who answers
+       * your chats), with its session for each chat kept here to carry on in.
        */
-      /** This core is FBRX Server's: Hermes Agent answers whom the server allows (ChatParams.hermes), not by edition. */
+      /**
+       * This core is FBRX Server's: Hermes Agent answers whom the server allows (ChatParams.hermes), not by edition.
+       */
       onServer?: boolean;
       /** FBRX Endpoint Essentials: the AI stays on this computer (no chats on a server, no Mesh Assist). */
       localOnly?: () => boolean;
@@ -237,6 +243,20 @@ export class AgentRuntime {
         session: (conversationId: string) => string | null;
         remember: (conversationId: string, sessionId: string) => void;
       };
+      /**
+       * Claude Code, Codex and Gemini CLI on this computer (2.8.0): agents behind the chat as Hermes Agent is, each in
+       * its session for each chat.
+       */
+      cli?: {
+        run: (app: CliAgent, o: { prompt: string; sessionId?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: OutsideEvent) => void }) => Promise<OutsideRunResult>;
+        session: (app: CliAgent, conversationId: string) => string | null;
+        remember: (app: CliAgent, conversationId: string, sessionId: string) => void;
+      };
+      /**
+       * What an agent from outside (Hermes Agent, an app) is told at the start of a chat: where it answers, FBRX's
+       * tools, and what FBRX learned about the computer (without what identifies it). Empty before FBRX has learned it.
+       */
+      brief?: () => string;
       /**
        * FBRX Servers paired over FBRX Mesh that chats here can run on (the whole agent there, mesh/server-chat.ts), and
        * which chat on which server each chat here is.
@@ -312,7 +332,7 @@ export class AgentRuntime {
         resolved = this.d.providers.resolve(p.providerId, p.model);
         this.checkBudget(resolved.config);
       } catch (err) {
-        if (!chain.some((c) => c.kind === 'hermes')) throw err;
+        if (!chain.some((c) => c.kind !== 'fbrx')) throw err;
         this.d.log.info('FBRX\'s own agent cannot answer now: the next agent behind the chat does', { error: errorMessage(err) });
       }
     }
@@ -742,11 +762,11 @@ export class AgentRuntime {
   }
 
   /**
-   * A backup AI practises taking over (AI models → If the model fails), with the instructions and tools a real handover
-   * sends. First a task the first AI began: the person asked the time, the first AI called the clock, and the clock's
-   * answer (with a code made up for this practice) is there; the backup must finish from it, not start again. Then a
-   * question only a tool can answer: it must call one. Nothing runs (its tool calls are not carried out) and nothing is
-   * kept in a conversation; what a cloud AI reads is counted like any other use.
+   * A backup AI practises taking over (AI models → Who answers your chats, its Change), with the instructions and tools
+   * a real handover sends. First a task the first AI began: the person asked the time, the first AI called the clock,
+   * and the clock's answer (with a code made up for this practice) is there; the backup must finish from it, not start
+   * again. Then a question only a tool can answer: it must call one. Nothing runs (its tool calls are not carried out)
+   * and nothing is kept in a conversation; what a cloud AI reads is counted like any other use.
    */
   async rehearseHandover(o: { providerId: string; model: string; signal: AbortSignal; onStatus?: (text: string) => void }): Promise<{ seconds: number; kept: boolean; tools: boolean }> {
     const { provider, config, model } = this.d.providers.resolve(o.providerId, o.model || undefined);
@@ -827,7 +847,7 @@ export class AgentRuntime {
   }
 
   /**
-   * The agents behind this chat, in order (Settings → Agent → Agents for the chat). Hermes Agent answers only for the
+   * The agents behind this chat, in order (AI models → Who answers your chats). Hermes Agent answers only for the
    * person at this computer, in Ultra and up, when nothing narrows the run (it works under its own settings, so FBRX
    * could not hold it to narrower limits), and only in an online chat: it may use a cloud model, and an offline chat
    * never goes to the cloud. The model picked in the chat is the one FBRX's own agent uses in its turn. On FBRX
@@ -845,7 +865,9 @@ export class AgentRuntime {
       (this.d.onServer
         ? (p.origin === 'user' || p.origin === 'remote') && (p.hermes === true || !!h)
         : p.origin === 'user' && atLeast(this.d.license.status().tier, 'ultra'));
-    const chain = set.filter((c) => c.kind === 'fbrx' || hermesOk);
+    // The command-line apps: the person's own, on their own computer (a server runs them in AI Nodes instead).
+    const appOk = free && !this.d.onServer && !!this.d.cli && p.origin === 'user' && atLeast(this.d.license.status().tier, 'ultra');
+    const chain = set.filter((c) => c.kind === 'fbrx' || (c.kind === 'hermes' ? hermesOk : appOk));
     return chain.length ? chain : [{ kind: 'fbrx' }];
   }
 
@@ -1039,10 +1061,10 @@ export class AgentRuntime {
     for (let i = 0; i < agents.length; i++) {
       const c = agents[i];
       const final = i === agents.length - 1;
-      last = c.kind === 'hermes' ? await this.executeHermes(runId, conversationId, text, files, c, p, controller, final) : await this.execute(runId, conversationId, text, files, resolved!, p, controller, final);
+      last = c.kind === 'fbrx' ? await this.execute(runId, conversationId, text, files, resolved!, p, controller, final) : await this.executeOutside(runId, conversationId, text, files, c, p, controller, final);
       if (!last.passOn || final) return last;
       const next = agents[i + 1];
-      const name = (x: AgentConnection) => (x.kind === 'hermes' ? 'Hermes Agent' : `${this.d.settings.get().ai.agentName}'s own agent`);
+      const name = (x: AgentConnection) => (x.kind === 'fbrx' ? `${this.d.settings.get().ai.agentName}'s own agent` : outsideName(x.kind));
       this.d.audit.append({ category: 'agent', action: 'run.fallback', actor: p.actor, target: conversationId, outcome: 'info', details: { runId, from: c.kind, to: next.kind, error: (last.error ?? '').slice(0, 500) } });
       this.emit({ type: 'run.progress', runId, conversationId, step: 0, maxSteps: 0, phase: 'model', detail: `${name(c)} could not answer (${(last.error ?? 'it stopped').slice(0, 160)}): ${name(next)} carries on`, usage: last.usage });
     }
@@ -1050,22 +1072,26 @@ export class AgentRuntime {
   }
 
   /**
-   * Hermes Agent answers this message: FBRX runs its command line (in its session for this chat, so it remembers the
-   * chat) and shows what it writes and every tool it runs, as it happens, in the same chat. The answer is kept in the
-   * chat like any other; what Hermes does through FBRX OS's own tools went through FBRX's checks.
+   * Hermes Agent, or a command-line app (Claude Code, Codex, Gemini CLI), answers this message: FBRX runs its command
+   * line (in its session for this chat, so it remembers the chat) and shows what it writes and every tool it runs, as
+   * it happens, in the same chat. The answer is kept in the chat like any other; what it does through FBRX OS's own
+   * tools goes through FBRX's checks. A chat it has not been in yet starts with what FBRX knows (brief) and what was
+   * said so far; it keeps its own history after.
    */
-  private async executeHermes(runId: string, conversationId: string, text: string, files: AttachmentInfo[], c: Extract<AgentConnection, { kind: 'hermes' }>, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
+  private async executeOutside(runId: string, conversationId: string, text: string, files: AttachmentInfo[], c: OutsideAgent, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
     const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
-    const label = c.model || 'Hermes Agent';
-    this.emit({ type: 'run.started', runId, conversationId, providerId: 'hermes', model: label });
+    const app = c.kind === 'hermes' ? null : c.kind;
+    const who = outsideName(c.kind);
+    const label = c.model || who;
+    this.emit({ type: 'run.started', runId, conversationId, providerId: c.kind, model: label });
     // The person's message, once (another agent may have tried it already).
     const before = this.d.store.messages(conversationId);
     const lastMsg = before.at(-1);
     if (!(lastMsg?.role === 'user' && lastMsg.content === text && sameFiles(lastMsg.attachments ?? [], files))) {
       this.d.store.append(conversationId, { role: 'user', content: text, ...(files.length ? { attachments: files } : {}) });
     }
-    const sessionId = this.d.hermes!.session(conversationId);
-    // A chat Hermes has not been in yet: what was said so far comes with the message (it keeps its own history after).
+    const sessionId = app ? this.d.cli!.session(app, conversationId) : this.d.hermes!.session(conversationId);
+    // A chat it has not been in yet: what was said so far comes with the message (it keeps its own history after).
     const earlier = sessionId ? [] : before.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim()).filter((m) => !(m === lastMsg && m.role === 'user' && m.content === text));
     let transcript = '';
     for (const m of earlier.slice(-12).reverse()) {
@@ -1073,7 +1099,9 @@ export class AgentRuntime {
       if (transcript.length + line.length > 6000) break;
       transcript = line + transcript;
     }
+    const brief = sessionId ? '' : (this.d.brief?.() ?? '');
     const prompt = [
+      brief,
       transcript && `This chat so far, for context:\n${transcript}`,
       text,
       files.length ? `Files attached to this message (on this computer):\n${files.map((f) => `- ${f.name}: ${f.path}`).join('\n')}` : '',
@@ -1081,59 +1109,58 @@ export class AgentRuntime {
       .filter(Boolean)
       .join('\n\n');
     const messageId = newId('msg');
-    const calls: ToolCallRecord[] = [];
+    const calls: Array<ToolCallRecord & { ref?: string }> = [];
     let step = 0;
     const progress = (phase: AgentPhase, detail: string) => this.emit({ type: 'run.progress', runId, conversationId, step, maxSteps: 0, phase, detail, usage });
-    progress('model', 'Asking Hermes Agent');
-    const r = await this.d.hermes!.run({
-      prompt,
-      sessionId,
-      profile: c.profile || null,
-      model: c.model || null,
-      cwd: this.d.workspace,
-      signal: controller.signal,
-      onEvent: (e) => {
-        if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
-        else if (e.kind === 'tool') {
-          step++;
-          const call: ToolCallRecord = { id: newId('call'), name: `hermes.${e.name}`, input: e.input, status: 'running' };
-          calls.push(call);
-          this.emit({ type: 'tool.updated', runId, conversationId, messageId, call });
-          progress('tool', describeCall({ title: `Hermes: ${e.name}` }, e.input));
-        } else if (e.kind === 'tool-done') {
-          const call = [...calls].reverse().find((x) => x.name === `hermes.${e.name}` && x.status === 'running');
-          if (call) {
-            Object.assign(call, { status: e.failed ? 'failed' : 'succeeded', output: e.output.slice(0, 4000), ...(e.durationMs !== null ? { durationMs: e.durationMs } : {}), ...(e.failed ? { error: e.output.slice(0, 300) } : {}) });
-            this.emit({ type: 'tool.updated', runId, conversationId, messageId, call });
-          }
-          progress('model', 'Hermes Agent is working');
+    progress('model', `Asking ${who}`);
+    const onEvent = (e: OutsideEvent) => {
+      if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
+      else if (e.kind === 'tool') {
+        step++;
+        const call: ToolCallRecord & { ref?: string } = { id: newId('call'), name: `${c.kind}.${e.name}`, input: e.input, status: 'running', ...(e.id ? { ref: e.id } : {}) };
+        calls.push(call);
+        this.emit({ type: 'tool.updated', runId, conversationId, messageId, call: shownCall(call) });
+        progress('tool', describeCall({ title: `${who}: ${e.name}` }, e.input));
+      } else if (e.kind === 'tool-done') {
+        // The call it finishes: by the app's own id, or (Hermes Agent) the last one of that name still running.
+        const call = [...calls].reverse().find((x) => x.status === 'running' && (e.id ? x.ref === e.id : x.name === `${c.kind}.${e.name}`));
+        if (call) {
+          Object.assign(call, { status: e.failed ? 'failed' : 'succeeded', output: e.output.slice(0, 4000), ...(e.durationMs !== null ? { durationMs: e.durationMs } : {}), ...(e.failed ? { error: e.output.slice(0, 300) } : {}) });
+          this.emit({ type: 'tool.updated', runId, conversationId, messageId, call: shownCall(call) });
         }
-      },
-    });
-    if (r.sessionId) this.d.hermes!.remember(conversationId, r.sessionId);
+        progress('model', `${who} is working`);
+      }
+    };
+    const common = { prompt, sessionId, model: c.model || null, cwd: this.d.workspace, signal: controller.signal, onEvent };
+    const r: OutsideRunResult = app ? await this.d.cli!.run(app, common) : await this.d.hermes!.run({ ...common, profile: c.kind === 'hermes' ? c.profile || null : null });
+    if (r.sessionId) {
+      if (app) this.d.cli!.remember(app, conversationId, r.sessionId);
+      else this.d.hermes!.remember(conversationId, r.sessionId);
+    }
     usage.inputTokens = r.tokens.input;
     usage.outputTokens = r.tokens.output;
-    // Under the answer, the chat says who wrote it: Hermes Agent, and the model it used.
-    const model = `Hermes Agent${r.model ?? c.model ? ` · ${r.model ?? c.model}` : ''}`;
+    // Under the answer, the chat says who wrote it, and the model it used.
+    const model = `${who}${r.model ?? c.model ? ` · ${r.model ?? c.model}` : ''}`;
     for (const call of calls) if (call.status === 'running') Object.assign(call, { status: 'failed', error: r.error ?? 'Stopped' });
+    const shown = calls.map(shownCall);
     const cancelled = controller.signal.aborted;
-    // What Hermes wrote is kept, even when it stopped partway.
+    // What it wrote is kept, even when it stopped partway.
     if (r.text || (calls.length && (r.ok || final || cancelled))) {
-      const msg = this.d.store.append(conversationId, { id: messageId, role: 'assistant', content: r.text, providerId: 'hermes', model, ...(calls.length ? { toolCalls: calls } : {}) });
-      const { providerData: _p, ...shown } = msg;
-      this.emit({ type: 'message.completed', runId, conversationId, message: shown });
+      const msg = this.d.store.append(conversationId, { id: messageId, role: 'assistant', content: r.text, providerId: c.kind, model, ...(shown.length ? { toolCalls: shown } : {}) });
+      const { providerData: _p, ...kept } = msg;
+      this.emit({ type: 'message.completed', runId, conversationId, message: kept });
     }
     if (r.ok) {
       this.emit({ type: 'run.completed', runId, conversationId, steps: step, usage });
-      this.d.audit.append({ category: 'agent', action: 'run.completed', actor: p.actor, target: conversationId, outcome: 'success', details: { runId, origin: p.origin, provider: 'hermes', model, steps: step, toolCalls: calls.length, usage, ...(c.profile ? { profile: c.profile } : {}) } });
+      this.d.audit.append({ category: 'agent', action: 'run.completed', actor: p.actor, target: conversationId, outcome: 'success', details: { runId, origin: p.origin, provider: c.kind, model, steps: step, toolCalls: calls.length, usage, ...(c.kind === 'hermes' && c.profile ? { profile: c.profile } : {}) } });
       return { runId, conversationId, answer: r.text, steps: step, usage, status: 'completed' };
     }
-    const error = r.error ?? 'Hermes Agent did not answer';
+    const error = r.error ?? `${who} did not answer`;
     const passOn = !cancelled && !final && !r.text;
     if (cancelled) this.emit({ type: 'run.cancelled', runId, conversationId });
     else if (!passOn) this.emit({ type: 'run.failed', runId, conversationId, error });
-    this.d.audit.append({ category: 'agent', action: cancelled ? 'run.cancelled' : passOn ? 'run.passed-on' : 'run.failed', actor: p.actor, target: conversationId, outcome: cancelled || passOn ? 'info' : 'failure', details: { runId, origin: p.origin, provider: 'hermes', model, steps: step, error: error.slice(0, 500) } });
-    // Hermes wrote part of an answer before it stopped: that stands, and the chat is not answered twice.
+    this.d.audit.append({ category: 'agent', action: cancelled ? 'run.cancelled' : passOn ? 'run.passed-on' : 'run.failed', actor: p.actor, target: conversationId, outcome: cancelled || passOn ? 'info' : 'failure', details: { runId, origin: p.origin, provider: c.kind, model, steps: step, error: error.slice(0, 500) } });
+    // It wrote part of an answer before it stopped: that stands, and the chat is not answered twice.
     return { runId, conversationId, answer: r.text, steps: step, usage, status: cancelled ? 'cancelled' : 'failed', error, ...(passOn ? { passOn: true } : {}) };
   }
 
@@ -1333,7 +1360,7 @@ export class AgentRuntime {
           }
         } catch (err) {
           // The model failed (no answer, an error from its provider, the connection lost mid-answer). The next model
-          // in Settings → AI models → If the model fails takes this step over: what this one began to write goes, and
+          // in AI models (Fabrix's own agent, Change) takes this step over: what this one began to write goes, and
           // the conversation (the request, every reply and every tool result so far) is the same for it.
           if (signal.aborted) throw err;
           const next = this.fallback(tried, conversationId);
@@ -1516,7 +1543,7 @@ export class AgentRuntime {
   }
 
   /**
-   * The next model to carry on with when the one in use fails (Settings → AI models → If the model fails), in order,
+   * The next model to carry on with when the one in use fails (AI models → Who answers your chats → Change), in order,
    * each once. One that cannot be used now is passed over: switched off, blocked by policy, not set up, or a cloud
    * model while the chat is offline (an offline chat stays on this computer and network).
    */
@@ -1551,4 +1578,13 @@ function callKey(name: string, input: unknown): string {
 
 function sameFiles(a: AttachmentInfo[], b: AttachmentInfo[]): boolean {
   return a.length === b.length && a.every((f, i) => f.name === b[i].name && f.kind === b[i].kind && f.size === b[i].size);
+}
+
+/** An agent from outside, by name: Hermes Agent, Claude Code, Codex or Gemini CLI. */
+export const outsideName = (kind: OutsideAgent['kind']): string => (kind === 'hermes' ? 'Hermes Agent' : CLI_AGENT_NAMES[kind]);
+
+/** A tool call as the chat keeps it (without the app's own id for it). */
+function shownCall(c: ToolCallRecord & { ref?: string }): ToolCallRecord {
+  const { ref: _ref, ...call } = c;
+  return call;
 }

@@ -63,14 +63,14 @@ export class StarterAi {
 
   /**
    * Nobody chose an AI on this computer yet: the built-in runtime with no model, still on, and nothing else answering
-   * first (Hermes Agent, or an FBRX Server the chats run on).
+   * first (Hermes Agent or a command-line app, or an FBRX Server the chats run on).
    */
   private unchosen(): boolean {
     const s = this.d.settings();
     const local = s.ai.providers.find((p) => p.type === 'local-runtime');
     if (!local || s.ai.defaultProvider !== local.id || s.runtime.modelId) return false;
     if (!local.enabled) return false;
-    if (s.ai.agents?.[0]?.kind === 'hermes') return false;
+    if (s.ai.agents?.[0] && s.ai.agents[0].kind !== 'fbrx') return false;
     return this.d.server || !s.ai.server;
   }
 

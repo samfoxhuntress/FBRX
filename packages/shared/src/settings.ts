@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CLI_MODEL_RE } from './cli-agents';
 import type { Tier } from './license';
 import { DEFAULT_LOCAL_API_PORT, DEFAULT_RUNTIME_PORT, UPDATE_CHANNELS } from './constants';
 import { ALERT_CHANNELS } from './ext';
@@ -88,8 +89,15 @@ export const AgentConnectionSchema = z.discriminatedUnion('kind', [
     /** A model for Hermes to use (its own setting when empty). */
     model: z.string().max(200).optional(),
   }),
+  // The command-line AI apps on this computer (2.8.0): signed in with the person's own account, their own model unless
+  // set.
+  z.object({ kind: z.literal('claude-code'), model: z.string().regex(CLI_MODEL_RE, 'A model name is letters, digits and . _ : / -').optional() }),
+  z.object({ kind: z.literal('codex'), model: z.string().regex(CLI_MODEL_RE, 'A model name is letters, digits and . _ : / -').optional() }),
+  z.object({ kind: z.literal('gemini'), model: z.string().regex(CLI_MODEL_RE, 'A model name is letters, digits and . _ : / -').optional() }),
 ]);
 export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
+/** The agents behind the chat that are not FBRX's own: Hermes Agent and the command-line apps. */
+export type OutsideAgent = Exclude<AgentConnection, { kind: 'fbrx' }>;
 /** The agents a chat can have behind it: primary, secondary, tertiary. */
 export const AGENT_SLOTS = ['Primary', 'Secondary', 'Tertiary'] as const;
 

@@ -76,7 +76,16 @@ export function LearningScreen({ status, onClose }: { status: LearningStatus; on
   const quip = quips[n % quips.length];
   const who = status.agent ? `${status.agent.label}, on ${status.agent.where}` : agentName;
   const backup = status.reason === 'backup';
-  const title = backup
+  // An agent from outside behind the chat, on its first go (Sam, 2026-12-08).
+  const firstGo = status.reason === 'chat-agent';
+  const label = status.agent?.label ?? agentName;
+  const title = firstGo
+    ? ready
+      ? status.message
+        ? `${label} needs a look`
+        : `${label} is ready`
+      : `Getting ${label} ready`
+    : backup
     ? ready
       ? status.message
         ? 'Your backup AI needs a look'
@@ -104,7 +113,11 @@ export function LearningScreen({ status, onClose }: { status: LearningStatus; on
           {title}
         </h1>
         <p className="learn-who">
-          {backup
+          {firstGo
+            ? ready
+              ? (status.summary ?? label)
+              : `FBRX is checking that ${label} is here and signed in, and giving it what FBRX knows about this computer`
+            : backup
             ? ready
               ? (status.summary ?? who)
               : `${status.agent ? `${status.agent.label}, on ${status.agent.where},` : agentName} is practising taking over from ${status.primary ?? agentName}, in case it ever stops answering`
@@ -129,7 +142,7 @@ export function LearningScreen({ status, onClose }: { status: LearningStatus; on
         <div className="learn-actions">
           {ready ? (
             <Button variant="primary" icon="sparkles" onClick={onClose} autoFocus>
-              {backup ? 'Done' : 'Start chatting'}
+              {backup || (firstGo && status.message) ? 'Done' : 'Start chatting'}
             </Button>
           ) : (
             <Button variant="ghost" onClick={goOn}>
@@ -138,9 +151,13 @@ export function LearningScreen({ status, onClose }: { status: LearningStatus; on
           )}
         </div>
         <p className="learn-note">
-          {backup
+          {firstGo
             ? ready
-              ? 'AI models → If the model fails shows how each backup did, and tests it again.'
+              ? 'AI models → Who answers your chats shows how it did, and tests it again.'
+              : `It answers one question and runs nothing: nothing on the computer is changed. ${label} is not an FBRX product, and counts what it reads like any question to it.`
+            : backup
+            ? ready
+              ? `AI models → Who answers your chats → Change, on ${agentName}’s own agent, shows how each backup did and tests it again.`
               : `It answers two practice questions: nothing on the computer is changed, and the tools it asks for are not run.${status.agent?.cloud ? ' The cloud AI counts what it reads, like any question.' : ''}`
             : ready
             ? `Settings → Agent shows what ${agentName} knows, and learns it again.`

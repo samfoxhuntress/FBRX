@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CLI_AGENTS, CLI_AGENT_NAMES, type CliAgent } from './cli-agents';
 
 /**
  * FBRX Virtual: the hypervisor that FBRX Server runs (FBRX OS for servers). These are the shapes its API returns to
@@ -539,9 +540,9 @@ export type ServerAgentRuns = z.infer<typeof ServerAgentRunsSchema>;
  * The command-line AI apps an agent can run in an AI Node (2.8.0), beside Fabrix's own agent and Hermes Agent: each
  * under its own settings, signed in with a key kept on the server. More join one at a time, each with its tests.
  */
-export const NODE_AI_APPS = ['claude-code', 'codex', 'gemini'] as const;
-export type NodeAiApp = (typeof NODE_AI_APPS)[number];
-export const NODE_AI_APP_NAMES: Record<NodeAiApp, string> = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
+export const NODE_AI_APPS = CLI_AGENTS;
+export type NodeAiApp = CliAgent;
+export const NODE_AI_APP_NAMES = CLI_AGENT_NAMES;
 
 /**
  * An agent's governance in its AI Node (2.8.0): Locked (schools, regulated work), Supervised (the default) or Trusted

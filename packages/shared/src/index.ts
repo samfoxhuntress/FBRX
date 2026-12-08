@@ -3,6 +3,7 @@ export * from './ids';
 export * from './semver';
 export * from './json';
 export * from './settings';
+export * from './cli-agents';
 export * from './thinking';
 export * from './policy';
 export * from './license';

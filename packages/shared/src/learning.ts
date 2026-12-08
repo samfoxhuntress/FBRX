@@ -8,7 +8,7 @@ import { normalText } from './personality';
  * profile, and has the model read its instructions and tools once, so the first answer comes ready.
  */
 
-export type LearningStepId = 'agent' | 'hardware' | 'system' | 'network' | 'fbrx' | 'context' | 'warmup' | 'knows' | 'handover';
+export type LearningStepId = 'agent' | 'hardware' | 'system' | 'network' | 'fbrx' | 'context' | 'warmup' | 'knows' | 'handover' | 'signin' | 'test';
 export type LearningStepState = 'waiting' | 'running' | 'done' | 'skipped' | 'failed';
 
 export interface LearningStep {
@@ -22,7 +22,7 @@ export interface LearningStep {
 /**
  * Why it learns: setup (or the first start of a version that learns), a new AI, an old profile, or the person asked.
  */
-export type LearningReason = 'setup' | 'agent' | 'refresh' | 'manual' | 'backup';
+export type LearningReason = 'setup' | 'agent' | 'refresh' | 'manual' | 'backup' | 'chat-agent';
 
 /** The AI the profile is for. */
 export interface LearningAgent {
@@ -79,6 +79,39 @@ export const BACKUP_STEPS: ReadonlyArray<{ id: LearningStepId; label: string }> 
   { id: 'warmup', label: 'Reading its instructions and tools' },
   { id: 'handover', label: 'Practising a handover' },
 ];
+
+/**
+ * The first go of an agent from outside behind the chat (Hermes Agent, Claude Code, Codex, Gemini CLI; Sam,
+ * 2026-12-08): found on this computer, signed in, given what FBRX knows, and answering a first question.
+ */
+export const CHAT_AGENT_STEPS: ReadonlyArray<{ id: LearningStepId; label: string }> = [
+  { id: 'agent', label: 'Finding it on this computer' },
+  { id: 'signin', label: 'Checking that it is signed in' },
+  { id: 'knows', label: 'Giving it what FBRX knows about this computer' },
+  { id: 'test', label: 'Asking it a first question' },
+];
+
+/** Bumped when the first-go check changes, so each agent behind the chat is checked again. */
+export const CHAT_AGENT_CHECK_VERSION = 1;
+
+/** The key an agent from outside is checked under: which app, and the model it was given. */
+export const chatAgentKey = (c: { kind: string; model?: string }) => `agent:${c.kind}${c.model ? `:${c.model}` : ''}`;
+
+/** How an agent behind the chat did on its first go. */
+export interface ChatAgentCheck {
+  version: number;
+  key: string;
+  label: string;
+  at: string;
+  /** Found, signed in, and it answered. */
+  ok: boolean;
+  /** How long its first answer took. */
+  seconds: number | null;
+  /** Its first answer showed it knows it works in FBRX. */
+  knows: boolean;
+  /** What is wrong, in plain words (null when ready). */
+  message: string | null;
+}
 
 /** Bumped when the handover practice changes, so each backup is practised again. */
 export const BACKUP_CHECK_VERSION = 1;

@@ -22,6 +22,9 @@ import {
   homeBoard,
   notesFor,
   atLeast,
+  chatAgentKey,
+  type CliAgent,
+  type OutsideAgent,
   type AiUsageReport,
   type ConnectionProtocol,
   type DeviceCommand,
@@ -144,6 +147,7 @@ import { Scripture } from './scripture/scripture';
 import { AiCoordination } from './aicoord/aicoord';
 import { hermesHome, previewOf, readHermes, secretName } from './aicoord/agent-import';
 import { HermesConnection } from './ai/hermes-runner';
+import { CliAgentConnection } from './ai/cli-agents';
 import { hermesOverSocket } from './ai/hermes-socket';
 import { ConversationStore } from './ai/conversations';
 import { AttachmentStore } from './ai/attachments';
@@ -157,7 +161,7 @@ import { ModelManager } from './ai/runtime/model-manager';
 import { StarterAi } from './ai/runtime/starter';
 import { LocalRuntime } from './ai/runtime/local-runtime';
 import { ProviderManager } from './ai/provider-manager';
-import { AgentRuntime } from './ai/agent';
+import { AgentRuntime, outsideName } from './ai/agent';
 import { tokensFor } from './ai/context-budget';
 import { UsageLedger, usageReport } from './ai/usage-ledger';
 import type { ProviderMessage } from './ai/providers/types';
@@ -249,6 +253,8 @@ export class Kernel {
   readonly meta: MetaStore;
   /** Hermes Agent on this computer, as an agent behind the chat (Settings → Agent → Agents for the chat). */
   /** Hermes Agent; on FBRX Server in an account of its own, through the socket its service unit names (2.7.1). */
+  /** Claude Code, Codex and Gemini CLI on this computer, behind the chat (2.8.0). */
+  readonly cliAgents = new CliAgentConnection();
   readonly hermes = new HermesConnection(process.env.FBRX_HERMES_SOCKET ? { runner: { spawn: hermesOverSocket(process.env.FBRX_HERMES_SOCKET) } } : {});
   /** AI use on this computer by month (the AI usage page and the monthly cloud AI budget). */
   readonly usage: UsageLedger;
@@ -553,6 +559,13 @@ export class Kernel {
         session: (conversationId) => this.meta.get<string>(`hermes.session.${conversationId}`),
         remember: (conversationId, sessionId) => this.meta.set(`hermes.session.${conversationId}`, sessionId),
       },
+      // Claude Code, Codex and Gemini CLI behind the chat: the same, each app with its own session for each chat.
+      cli: {
+        run: (app, o) => this.cliAgents.run(app, o),
+        session: (app, conversationId) => this.meta.get<string>(`cli.session.${app}.${conversationId}`),
+        remember: (app, conversationId, sessionId) => this.meta.set(`cli.session.${app}.${conversationId}`, sessionId),
+      },
+      brief: () => this.outsideBrief(),
       // Chats on an FBRX Server: FBRX Endpoint only (a server, Digger and View chat here).
       ...(this.server || this.sideApp
         ? {}
@@ -581,7 +594,8 @@ export class Kernel {
       },
       prepare: (agent, report, signal) => this.prepareAgent(agent, report, signal),
       warm: (report, signal) => this.agent.warmUp({ signal, onReading: (read, of) => of > 0 && report(`Reading its instructions and tools (${Math.min(100, Math.round((read / of) * 100))}%)`) }),
-      // The backup AIs (AI models → If the model fails) practise taking over once each, when they are chosen.
+      // The backup AIs (AI models → Who answers your chats → Change) practise taking over once each, when they are
+      // chosen.
       backups: () => this.backupAgents().flatMap((b) => (b.agent ? [b.agent] : [])),
       prepareBackup: async (agent, report, signal) => {
         const { provider, config } = this.providers.resolve(agent.providerId, agent.model || undefined);
@@ -598,6 +612,28 @@ export class Kernel {
       warmBackup: (agent, report, signal) =>
         this.agent.warmUp({ signal, providerId: agent.providerId, model: agent.model, onReading: (read, of) => of > 0 && report(`Reading its instructions and tools (${Math.min(100, Math.round((read / of) * 100))}%)`) }),
       rehearse: (agent, report, signal) => this.agent.rehearseHandover({ providerId: agent.providerId, model: agent.model, signal, onStatus: report }),
+      // The agents from outside behind the chat, each checked on its first go (Sam, 2026-12-08).
+      chatAgents: () => this.outsideAgents().map((c) => ({ key: chatAgentKey(c), providerId: c.kind, model: c.model ?? '', label: outsideName(c.kind), where: 'this computer', cloud: true })),
+      findChatAgent: async (a) => {
+        const s = a.providerId === 'hermes' ? await this.hermes.status(undefined, { fresh: true }) : await this.cliAgents.status(a.providerId as CliAgent, { fresh: true });
+        if (!s.found || (s.error && !('signedIn' in s))) throw new Error(s.error ?? `${a.label} is not on this computer`);
+        // Its version, with its name when the version does not say it ("2.1.337 (Claude Code)" does).
+        return s.version?.toLowerCase().includes(a.label.toLowerCase()) ? s.version : [a.label, s.version].filter(Boolean).join(', ');
+      },
+      chatAgentSignedIn: async (a) => {
+        if (a.providerId === 'hermes') return 'Hermes Agent uses its own setup and keys';
+        const s = await this.cliAgents.status(a.providerId as CliAgent);
+        if (s.signedIn === false) throw new Error(s.error ?? `${a.label} is not signed in`);
+        return s.signedIn ? `Signed in with ${s.account ?? 'its own account'}` : 'It did not say: FBRX asks it a first question to see';
+      },
+      askChatAgent: async (a, signal) => {
+        const prompt = [this.outsideBrief(), 'FBRX is checking that you can answer its chat. Without running anything or changing anything, in one or two sentences: which computer are you on, and what is FBRX?'].filter(Boolean).join('\n\n');
+        const started = Date.now();
+        const o = { prompt, cwd: this.paths.workspace, signal, onEvent: () => undefined };
+        const r = a.providerId === 'hermes' ? await this.hermes.run(o) : await this.cliAgents.run(a.providerId as CliAgent, { ...o, model: a.model || null });
+        if (!r.ok) throw new Error(r.error ?? `${a.label} did not answer`);
+        return { text: r.text, seconds: (Date.now() - started) / 1000 };
+      },
     });
     this.automations = new AutomationService({
       db: this.db,
@@ -1211,7 +1247,7 @@ export class Kernel {
             const id = (person ? c.devices[peer.id]?.[person] : undefined) ?? c.all;
             return id ? (c.agents[id] ?? null) : null;
           },
-          agents: () => this.settings.get().ai.agents.map((a) => a.kind),
+          agents: () => this.settings.get().ai.agents.map((a) => a.kind).filter((k): k is 'hermes' | 'fbrx' => k === 'hermes' || k === 'fbrx'),
           audit: (action, actor, outcome, details) => this.audit.append({ category: 'mesh', action, actor, outcome, details }),
         })
       : null;
@@ -1742,7 +1778,10 @@ export class Kernel {
     return { providerId: config.id, model, label, where, cloud: !!config.cloud };
   }
 
-  /** The backup AIs (AI models → If the model fails), each as the AI it is now (null when it cannot be used now). */
+  /**
+   * The backup AIs (AI models → Who answers your chats → Change), each as the AI it is now (null when it cannot be used
+   * now).
+   */
   backupAgents(): Array<{ providerId: string; model: string; agent: LearningAgent | null }> {
     return (this.settings.get().ai.fallbacks ?? []).map((f) => {
       try {
@@ -2126,8 +2165,33 @@ export class Kernel {
     const s = this.settings.get();
     if (!s.runtime.enabled || !s.runtime.autoStart) return false;
     if (!this.server && s.ai.server) return false;
-    if (s.ai.agents?.[0]?.kind === 'hermes') return false;
+    if (s.ai.agents?.[0] && s.ai.agents[0].kind !== 'fbrx') return false;
     return s.ai.providers.find((p) => p.id === s.ai.defaultProvider)?.type === 'local-runtime';
+  }
+
+  /**
+   * What Hermes Agent or a command-line app is told at the start of a chat (Sam, 2026-12-08): where it answers, FBRX's
+   * tools, and what FBRX learned about this computer, as a cloud AI reads it (without what identifies the computer or
+   * the person). Nothing before FBRX has learned the computer; nothing on FBRX Server, where the console says it all.
+   */
+  /**
+   * The agents from outside behind this computer's chat that may answer it: Hermes Agent and the command-line apps, in
+   * Ultra and up, on FBRX Endpoint (a server runs the apps in AI Nodes).
+   */
+  outsideAgents(): OutsideAgent[] {
+    if (this.server || this.sideApp || !atLeast(this.license.status().tier, 'ultra')) return [];
+    return this.settings.get().ai.agents.filter((c): c is OutsideAgent => c.kind !== 'fbrx');
+  }
+
+  outsideBrief(): string {
+    if (this.server || this.sideApp) return '';
+    const learned = this.learning.profile(true);
+    if (!learned) return '';
+    const name = this.settings.get().ai.agentName;
+    return [
+      `You are answering in the chat of FBRX OS on this person's computer, as one of the agents behind its assistant, ${name}. When FBRX's tools are connected to you (an MCP server named fbrx), use them for anything on this computer: they go through FBRX's approvals.`,
+      `What FBRX knows about this computer:\n${learned.text}`,
+    ].join('\n\n');
   }
 
   async status(): Promise<SystemStatus> {

@@ -9,6 +9,7 @@ import type { ViewRequest } from './view';
 import type { LicenseStatus } from './license';
 import type { AppId, AppStatus } from './apps';
 import type { AgentComputers, ChatServerAgents } from './virtual';
+import type { CliAgentStatus } from './cli-agents';
 import type { AccountDevice, AccountStatus, InvitationPreview, LocalAccountStatus } from './accounts';
 import type { CloudAiUsage, PromoRedeemed } from './cloud-ai';
 import type { AttachmentInfo } from './attachments';
@@ -29,7 +30,7 @@ import type { Settings } from './settings';
 import type { UpdateChannel } from './constants';
 import type { ReleaseCheck } from './release';
 import type { EditionStatus, Vertical } from './editions';
-import type { BackupChoice, LearningStatus } from './learning';
+import type { BackupChoice, ChatAgentCheck, LearningStatus } from './learning';
 
 export type DeepPartial<T> = T extends (infer U)[] ? U[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
@@ -805,6 +806,8 @@ export interface CoreMethods extends ExtMethods {
   /** Hermes Agent on this computer, for the chat (Settings → Agent → Agents for the chat): found, and its version. */
   /** fresh: look now instead of the answer of the last minute (Look again, after an install). */
   'ai.hermes.status': (p?: { fresh?: boolean }) => HermesAgentStatus;
+  /** Claude Code, Codex and Gemini CLI on this computer: installed, signed in, allowed behind the chat (2.8.0). */
+  'ai.cliAgents.status': (p?: { fresh?: boolean }) => CliAgentStatus[];
   /** The FBRX Servers paired over FBRX Mesh that chats can run on. */
   'ai.servers': () => ChatServer[];
   /** Who answers this computer's chats on that FBRX Server, as the server says. */
@@ -912,6 +915,7 @@ export interface CoreMethods extends ExtMethods {
   'learning.background': () => LearningStatus;
   /** The backup AIs (AI models → If the model fails) and how each did when it practised taking over. */
   'learning.backups': () => BackupChoice[];
+  'learning.chatAgents': () => Record<string, ChatAgentCheck>;
   /** Has a backup AI practise taking over again, on the full screen. */
   'learning.practise': (p: { key: string }) => LearningStatus;
   /** What the AI knows about this computer: the profile a model here reads, and the one a cloud AI reads. */

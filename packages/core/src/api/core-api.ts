@@ -2,7 +2,7 @@ import { SETUP_USES } from '../ai/personas';
 import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast, AgentComputersSchema, AgentRunSpecSchema } from '@fbrx/shared';
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, AUDIENCES, FILE_MIME, LOGIN_LIMITS, AUTOMATION_INTERVAL, AUTOMATION_NOTIFY, EXT_USER_ONLY, IMAGE_MIME, MEMORY_CATEGORIES, PICTURE_EXTENSIONS, SCHEDULE_TIME_PATTERN, SECRET_KINDS, SNAPSHOT_MAX_BYTES, PERSONALITY_LIMITS, THINKING_LEVELS, APP_IDS, TOOLKIT_INPUT_KINDS, TOOLKIT_SYSTEMS, VERTICALS, VIEW_REQUEST_FILE, fileExtension, newId, type CoreMethod, type ExtMethods, type InvocationOrigin, type LocalApiInfo, atLeast, AgentComputersSchema, AgentRunSpecSchema, CLI_AGENTS } from '@fbrx/shared';
 import { CoreError } from '../errors';
 import type { Kernel } from '../kernel';
 import { validatePassphrase } from '../vault/vault';
@@ -298,6 +298,12 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.context': (p) => k.agent.context(z.object({ conversationId: z.string().max(80).optional(), providerId: z.string().max(80).optional(), model: z.string().max(200).optional() }).parse(p)),
     'ai.usage': () => k.aiUsage(),
     'ai.hermes.status': async (p) => ({ ...(await k.hermes.status(undefined, z.object({ fresh: z.boolean().optional() }).parse(p ?? {}))), allowed: atLeast(k.license.status().tier, 'ultra') }),
+    // Claude Code, Codex and Gemini CLI: installed, signed in, and whether this edition has them behind the chat.
+    'ai.cliAgents.status': async (p) => {
+      const { fresh } = z.object({ fresh: z.boolean().optional() }).parse(p ?? {});
+      const allowed = !k.server && atLeast(k.license.status().tier, 'ultra');
+      return Promise.all(CLI_AGENTS.map(async (app) => ({ ...(await k.cliAgents.status(app, { fresh })), allowed })));
+    },
     'ai.servers': () => k.chatServers(),
     // FBRX Endpoint: who answers this computer's chats on that FBRX Server (its agents, for the person here).
     'ai.servers.agents': (p) => k.chatServerAgents(z.object({ id: z.string().min(1).max(64) }).parse(p).id),
@@ -496,6 +502,8 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
       return k.learning.status();
     },
     'learning.background': () => k.learning.background(),
+    // How each agent from outside behind the chat did on its first go (AI models shows it, with Test again).
+    'learning.chatAgents': () => k.learning.chatAgentChecks(),
     'learning.backups': () => {
       const checks = k.learning.backupChecks();
       return k.backupAgents().map((b) => ({ providerId: b.providerId, model: b.model, key: b.agent?.key ?? null, label: b.agent?.label ?? null, check: b.agent ? (checks[b.agent.key] ?? null) : null }));

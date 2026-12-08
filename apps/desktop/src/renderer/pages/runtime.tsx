@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { formatTokens, type AgentConnection, type AssistOffer, type DownloadProgress, type HermesAgentStatus, type ProviderConfig, type ProviderStatus, type Settings } from '@fbrx/shared';
+import { CLI_AGENTS, CLI_AGENT_NAMES, chatAgentKey, cliAgentDisclaimer, formatTokens, isCliAgent, type AgentConnection, type AssistOffer, type ChatAgentCheck, type CliAgent, type CliAgentStatus, type DownloadProgress, type HermesAgentStatus, type OutsideAgent, type ProviderConfig, type ProviderStatus, type Settings } from '@fbrx/shared';
 import { Button, Callout, Card, Empty, Field, Input, KeyValue, Meter, Modal, Page, Select, Status, Toggle, formatBytes, formatDay, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { call, onEvent, pickFile } from '../client';
 import { isLocked, useCore } from '../hooks';
@@ -8,9 +8,10 @@ import { ModelPicker, useModels } from '../widgets';
 import { PromoCode, useAccount, useCloudAi } from '../account';
 
 /**
- * AI models (FBRX Endpoint): who answers the chats, in order; the AI providers there are to use, Hermes Agent and the
- * FBRX Servers among them; and the models on this computer. Rows of small cards since 2.8.0 (Sam), as on FBRX Server's
- * Agents tab, in place of the tables and the separate cards for fallbacks, Ollama, other computers and FBRX Cloud AI.
+ * AI models (FBRX Endpoint): who answers the chats, in order; the AI providers there are to use, Hermes Agent, the
+ * command-line apps (Claude Code, Codex, Gemini CLI) and the FBRX Servers among them; and the models on this computer.
+ * Rows of small cards since 2.8.0 (Sam), as on FBRX Server's Agents tab, in place of the tables and the separate cards
+ * for fallbacks, Ollama, other computers and FBRX Cloud AI.
  */
 
 type Ai = Settings['ai'];
@@ -36,6 +37,21 @@ function hermesState(h: HermesAgentStatus | null | undefined): [StatusTone, stri
   if (!h.found) return ['warning', 'not on this computer'];
   return h.error ? ['critical', 'does not start'] : ['good', h.version ?? 'found'];
 }
+
+/** A command-line app on this computer, in a word or two: not there, not signed in, or its version. */
+function appState(s: CliAgentStatus | undefined): [StatusTone, string] {
+  if (!s) return ['neutral', 'looking…'];
+  if (!s.allowed) return ['neutral', 'comes with Ultra'];
+  if (!s.found) return ['neutral', 'not installed'];
+  if (s.signedIn === false) return ['warning', 'not signed in'];
+  return s.error && s.signedIn === null ? ['warning', 'needs a look'] : ['good', s.version ?? 'ready'];
+}
+
+/** An agent behind the chat, by name: FBRX's own, Hermes Agent, or a command-line app. */
+const agentLabel = (kind: AgentConnection['kind'], own: string) => (kind === 'fbrx' ? `${own}’s own agent` : kind === 'hermes' ? 'Hermes Agent' : CLI_AGENT_NAMES[kind]);
+
+/** How an agent from outside did on its first go, in a few words; null before it had one. */
+const checkWords = (c: ChatAgentCheck | undefined) => (!c ? null : c.ok ? `Checked ${formatDay(c.at)}: answered in ${c.seconds} s${c.knows ? ', and knows it works in FBRX' : ''}` : c.message);
 
 /** Where a provider is and what it is, in a few words. */
 function providerWhere(p: ProviderStatus): string {
@@ -93,8 +109,11 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
   const hermes = useCore('ai.hermes.status', undefined, [], 60_000).data;
   const servers = useCore('ai.servers', undefined, ['mesh.changed'], 30_000).data ?? [];
   const { run, busy } = useAction();
+  const apps = useCore('ai.cliAgents.status', undefined, ['settings.changed'], 60_000).data ?? [];
+  const checks = useCore('learning.chatAgents', undefined, ['learning.changed']).data ?? {};
   const [editing, setEditing] = useState<AgentConnection['kind'] | null>(null);
   const agents = ai.agents;
+  const practise = (c: OutsideAgent) => run(`test:${c.kind}`, () => call('learning.practise', { key: chatAgentKey(c) }));
   const L = isLocked(locked, 'ai.agents');
   const setAgents = (next: AgentConnection[], done?: string) =>
     run(
@@ -115,17 +134,24 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
   const own = providers.find((p) => p.id === ai.defaultProvider);
   const ownModel = ai.defaultModel || own?.defaultModel || '';
   const hermesConn = agents.find((a): a is Extract<AgentConnection, { kind: 'hermes' }> => a.kind === 'hermes');
+  const appConn = agents.find((a): a is Extract<OutsideAgent, { kind: CliAgent }> => isCliAgent(a.kind) && a.kind === editing);
+  const addable = CLI_AGENTS.map((k) => apps.find((x) => x.app === k)).filter((x): x is CliAgentStatus => !!x && x.found && x.allowed && !has(x.app));
   return (
     <Card title="Who answers your chats" subtitle={`You chat with ${ai.agentName} whichever answers. The first answers; when it cannot (not there, or it fails), the next carries on with the same message.`}>
       <div className="fx-form">
         {(servers.length > 0 || ai.server) && <ChatsRunOn ai={ai} servers={servers} locked={isLocked(locked, 'ai.server')} />}
         <div className="fx-rowcards">
           {agents.map((a, i) => {
-            const [tone, words] = a.kind === 'hermes' ? hermesState(hermes) : providerState(own);
+            const app = isCliAgent(a.kind) ? apps.find((x) => x.app === a.kind) : undefined;
+            const [tone, words] = a.kind === 'hermes' ? hermesState(hermes) : a.kind === 'fbrx' ? providerState(own) : appState(app);
             const sub =
               a.kind === 'hermes'
                 ? `On this computer, under its own settings${a.profile ? ` · profile ${a.profile}` : ''}${a.model ? ` · ${a.model}` : ''}`
-                : `On ${name(ai.defaultProvider)}${ownModel ? ` · ${ownModel}` : ''}${ai.fallbacks.length ? ` · if it fails: ${ai.fallbacks.map((f) => `${name(f.providerId)}${f.model ? ` (${f.model})` : ''}`).join(', then ')}` : ''}`;
+                : a.kind === 'fbrx'
+                  ? `On ${name(ai.defaultProvider)}${ownModel ? ` · ${ownModel}` : ''}${ai.fallbacks.length ? ` · if it fails: ${ai.fallbacks.map((f) => `${name(f.providerId)}${f.model ? ` (${f.model})` : ''}`).join(', then ')}` : ''}`
+                  : `On this computer, signed in with ${app?.account ?? 'your own account'} · ${a.model || 'its own model'} · not an FBRX product`;
+            const check = a.kind === 'fbrx' ? undefined : checks[chatAgentKey(a)];
+            const note = a.kind === 'fbrx' ? providerNote(own) : app?.signedIn === false ? (app.error ?? undefined) : (checkWords(check) ?? undefined);
             return (
               <div key={a.kind} className="fx-rowcard">
                 <div className="fx-rowcard-order" title={['Primary', 'Secondary', 'Tertiary'][i]}>
@@ -133,24 +159,30 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
                 </div>
                 <div className="fx-rowcard-body">
                   <div className="fx-row" style={{ gap: 8 }}>
-                    <b>{a.kind === 'hermes' ? 'Hermes Agent' : `${ai.agentName}’s own agent`}</b>
+                    <b>{agentLabel(a.kind, ai.agentName)}</b>
                     <Status tone={tone}>{words}</Status>
+                    {check && !check.ok && <Status tone="warning">needs a look</Status>}
                   </div>
                   <div className="fx-rowcard-sub">{sub}</div>
-                  {a.kind === 'fbrx' && providerNote(own) && <div className="fx-rowcard-note">{providerNote(own)}</div>}
+                  {note && <div className="fx-rowcard-note">{note}</div>}
                 </div>
                 <div className="fx-rowcard-actions">
                   {agents.length > 1 && (
                     <>
-                      <Button size="sm" variant="ghost" icon="chevronUp" aria-label={`Move ${a.kind === 'hermes' ? 'Hermes Agent' : ai.agentName} up`} title="Up" disabled={L || i === 0 || !!busy} onClick={() => move(i, -1)} />
-                      <Button size="sm" variant="ghost" icon="chevronDown" aria-label={`Move ${a.kind === 'hermes' ? 'Hermes Agent' : ai.agentName} down`} title="Down" disabled={L || i === agents.length - 1 || !!busy} onClick={() => move(i, 1)} />
+                      <Button size="sm" variant="ghost" icon="chevronUp" aria-label={`Move ${agentLabel(a.kind, ai.agentName)} up`} title="Up" disabled={L || i === 0 || !!busy} onClick={() => move(i, -1)} />
+                      <Button size="sm" variant="ghost" icon="chevronDown" aria-label={`Move ${agentLabel(a.kind, ai.agentName)} down`} title="Down" disabled={L || i === agents.length - 1 || !!busy} onClick={() => move(i, 1)} />
                     </>
+                  )}
+                  {a.kind !== 'fbrx' && (
+                    <Button size="sm" variant="ghost" icon="refresh" loading={busy === `test:${a.kind}`} title="Have it take its first go again: found, signed in, and answering" onClick={() => void practise(a)}>
+                      Test
+                    </Button>
                   )}
                   <Button size="sm" onClick={() => setEditing(a.kind)}>
                     Change
                   </Button>
                   {agents.length > 1 ? (
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${a.kind === 'hermes' ? 'Hermes Agent' : `${ai.agentName}’s own agent`}`} title="Remove" disabled={L || !!busy} onClick={() => void setAgents(agents.filter((_, j) => j !== i))} />
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${agentLabel(a.kind, ai.agentName)}`} title="Remove" disabled={L || !!busy} onClick={() => void setAgents(agents.filter((_, j) => j !== i))} />
                   ) : (
                     <span className="fx-rowcard-gap" aria-hidden />
                   )}
@@ -159,13 +191,18 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
             );
           })}
         </div>
-        {!L && (!has('fbrx') || (!has('hermes') && hermes?.allowed)) && (
+        {!L && agents.length < 3 && (!has('fbrx') || (!has('hermes') && hermes?.allowed) || addable.length > 0) && (
           <div className="fx-actions">
             {!has('hermes') && hermes?.allowed && (
               <Button size="sm" icon="plus" loading={busy === 'agents'} onClick={() => void setAgents([...agents, { kind: 'hermes' }], 'Hermes Agent added')}>
                 Add Hermes Agent
               </Button>
             )}
+            {addable.map((x) => (
+              <Button key={x.app} size="sm" icon="plus" loading={busy === 'agents'} onClick={() => void setAgents([...agents, { kind: x.app }], `${x.name} added`)}>
+                Add {x.name}
+              </Button>
+            ))}
             {!has('fbrx') && (
               <Button size="sm" icon="plus" loading={busy === 'agents'} onClick={() => void setAgents([...agents, { kind: 'fbrx' }])}>
                 Add {ai.agentName}’s own agent
@@ -174,7 +211,7 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
           </div>
         )}
         {hermes && !hermes.allowed && !has('hermes') && <p className="fx-muted" style={{ margin: 0, fontSize: 12.5 }}>Hermes Agent behind the chat comes with Ultra.</p>}
-        {has('hermes') && ai.newChatsOffline && (
+        {agents.some((a) => a.kind !== 'fbrx') && ai.newChatsOffline && (
           <Callout
             tone="info"
             title="New chats start offline"
@@ -186,12 +223,13 @@ function WhoAnswers({ ai, locked, providers }: { ai: Ai; locked: string[]; provi
               )
             }
           >
-            An offline chat stays with {ai.agentName}’s own agent: Hermes Agent may use the internet, and an offline chat never does.
+            An offline chat stays with {ai.agentName}’s own agent: {agentLabel(agents.find((a) => a.kind !== 'fbrx')!.kind, ai.agentName)} may use the internet, and an offline chat never does.
           </Callout>
         )}
       </div>
       {editing === 'hermes' && hermesConn && <HermesEditor conn={hermesConn} status={hermes ?? null} agentName={ai.agentName} locked={L} onSave={(c) => setAgents(agents.map((a) => (a.kind === 'hermes' ? c : a)), 'Saved')} onClose={() => setEditing(null)} />}
       {editing === 'fbrx' && <FabrixEditor ai={ai} locked={locked} providers={providers} onClose={() => setEditing(null)} />}
+      {appConn && <AppEditor conn={appConn} status={apps.find((x) => x.app === appConn.kind)} check={checks[chatAgentKey(appConn)]} locked={L} onTest={() => void practise(appConn)} onSave={(c) => setAgents(agents.map((a) => (a.kind === c.kind ? c : a)), 'Saved')} onClose={() => setEditing(null)} />}
     </Card>
   );
 }
@@ -273,6 +311,48 @@ function HermesEditor({ conn, status, agentName, locked, onSave, onClose }: { co
           Hermes Agent works under its own settings: its model, its tools and when it asks before running a command (in ~/.hermes). What it does with FBRX OS's tools goes through {agentName}'s checks and approvals, as always. It answers your chats here;
           automations, other computers and anything narrowed to answers only stay with {agentName}'s own agent.
         </p>
+      </div>
+    </Modal>
+  );
+}
+
+/** A command-line app behind the chat: its state, the model it is given, and that it is not FBRX's (Sam). */
+function AppEditor({ conn, status, check, locked, onTest, onSave, onClose }: { conn: Extract<OutsideAgent, { kind: CliAgent }>; status: CliAgentStatus | undefined; check: ChatAgentCheck | undefined; locked: boolean; onTest: () => void; onSave: (c: AgentConnection) => Promise<boolean | undefined>; onClose: () => void }) {
+  const [model, setModel] = useState(conn.model ?? '');
+  const [tone, words] = appState(status);
+  const name = CLI_AGENT_NAMES[conn.kind];
+  const okModel = /^[A-Za-z0-9._:/-]{0,200}$/.test(model.trim());
+  return (
+    <Modal
+      title={name}
+      description="It answers your chats on this computer, signed in with your own account."
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" style={{ marginRight: 'auto' }} icon="refresh" onClick={onTest}>
+            Test again
+          </Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={locked || !okModel} onClick={() => void onSave({ kind: conn.kind, ...(model.trim() ? { model: model.trim() } : {}) }).then((ok) => ok && onClose())}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="fx-form">
+        <div className="fx-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <Status tone={tone}>{words}</Status>
+          {status?.account && <span className="fx-muted">Signed in with {status.account}</span>}
+          {status?.path && <span className="mono fx-muted" style={{ fontSize: 12 }}>{status.path}</span>}
+        </div>
+        {status?.error && <Callout tone="warning">{status.error}</Callout>}
+        {check && <div className="fx-help">{checkWords(check)}</div>}
+        <Field label="Model" help={okModel ? 'Empty: the model it is set up with.' : 'A model name is letters, digits and . _ : / -'}>
+          <Input value={model} disabled={locked} placeholder="Its own" maxLength={200} onChange={(e) => setModel(e.target.value)} />
+        </Field>
+        <Callout tone="info">{cliAgentDisclaimer(conn.kind)}</Callout>
       </div>
     </Modal>
   );
@@ -409,6 +489,8 @@ function Providers({ ai, locked, providers, onEdit }: { ai: Ai; locked: string[]
   const turn = (id: string, on: boolean) => run(`on:${id}`, () => save({ providers: ai.providers.map((x) => (x.id === id ? { ...x, enabled: on } : x)) }));
   const roles = (id: string) => [ai.defaultProvider === id ? `${ai.agentName}’s model` : null, ...ai.fallbacks.map((f, i) => (f.providerId === id ? (i === 0 ? 'if it fails' : 'then') : null))].filter((x): x is string => !!x);
   const hermesAt = ai.agents.findIndex((a) => a.kind === 'hermes');
+  const apps = useCore('ai.cliAgents.status', undefined, ['settings.changed'], 60_000).data ?? [];
+  const answers = (at: number) => (at < 0 ? [] : [at === 0 ? 'answers first' : at === 1 ? 'answers second' : 'answers third']);
   const lenders = helpers.filter((h) => h.ai.ready && h.ai.local && h.accepts !== 'off' && !ai.providers.some((p) => p.type === 'mesh' && p.peer === h.deviceId));
   const cloudOffered = !!usage && license?.ceilingReason !== 'learner';
   const cloudMissing = cloudOffered && !ai.providers.some((p) => p.type === 'fbrx-cloud');
@@ -432,7 +514,7 @@ function Providers({ ai, locked, providers, onEdit }: { ai: Ai; locked: string[]
           name="Hermes Agent"
           where="On this computer · an agent of its own, with its own model and tools"
           state={[ht, hw]}
-          badges={hermesAt >= 0 ? [hermesAt === 0 ? 'answers first' : hermesAt === 1 ? 'answers second' : 'answers third'] : []}
+          badges={answers(hermesAt)}
           dim={!hermes?.allowed || !hermes.found}
         >
           {hermesAt < 0 && hermes?.allowed && hermes.found && (
@@ -446,6 +528,19 @@ function Providers({ ai, locked, providers, onEdit }: { ai: Ai; locked: string[]
             </Button>
           )}
         </Row>
+        {CLI_AGENTS.map((k) => {
+          const s = apps.find((x) => x.app === k);
+          const at = ai.agents.findIndex((a) => a.kind === k);
+          return (
+            <Row key={k} name={CLI_AGENT_NAMES[k]} where={`On this computer · a command-line AI app${s?.signedIn && s.account ? `, signed in with ${s.account}` : ''}`} state={appState(s)} note={[s?.signedIn === false && s.error ? `${s.error}.` : null, cliAgentDisclaimer(k)].filter(Boolean).join(' ')} badges={answers(at)} dim={!s?.found || !s.allowed}>
+              {at < 0 && s?.found && s.allowed && (
+                <Button size="sm" disabled={lockedAgents || ai.agents.length >= 3} loading={busy === k} onClick={() => void run(k, () => save({ agents: [...ai.agents, { kind: k }] }), `${CLI_AGENT_NAMES[k]} answers your chats too`)}>
+                  Add to who answers
+                </Button>
+              )}
+            </Row>
+          );
+        })}
         {servers.map((x) => (
           <Row key={x.id} name={x.name} where="FBRX Server · your chats run there, with its agents, tools and memory" state={x.online ? ['good', 'online'] : ['neutral', 'offline now']} badges={ai.server === x.id ? ['new chats run here'] : []}>
             {ai.server === x.id ? (

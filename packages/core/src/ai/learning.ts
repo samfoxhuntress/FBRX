@@ -1,4 +1,4 @@
-import { BACKUP_CHECK_VERSION, BACKUP_STEPS, LEARNING_STEPS, PROFILE_MAX_AGE_DAYS, PROFILE_VERSION, computerProfile, computerSummary, type BackupCheck, type ComputerFacts, type LearningAgent, type LearningReason, type LearningStatus, type LearningStep, type LearningStepId, type SystemInventory } from '@fbrx/shared';
+import { BACKUP_CHECK_VERSION, BACKUP_STEPS, CHAT_AGENT_CHECK_VERSION, CHAT_AGENT_STEPS, type ChatAgentCheck, LEARNING_STEPS, PROFILE_MAX_AGE_DAYS, PROFILE_VERSION, computerProfile, computerSummary, type BackupCheck, type ComputerFacts, type LearningAgent, type LearningReason, type LearningStatus, type LearningStep, type LearningStepId, type SystemInventory } from '@fbrx/shared';
 import type { EventBus } from '../events';
 import type { Logger } from '../logger';
 import type { MetaStore } from '../storage/meta';
@@ -19,6 +19,7 @@ import type { MetaStore } from '../storage/meta';
 
 const KEY = 'learning.profile';
 const BACKUPS_KEY = 'learning.backups';
+const CHAT_AGENTS_KEY = 'learning.chatAgents';
 
 /** How a backup did when it practised taking over (from the AI's side). */
 export interface Rehearsal {
@@ -59,7 +60,7 @@ export interface LearningDeps {
   prepare: (agent: LearningAgent, report: (detail: string) => void, signal: AbortSignal) => Promise<LearningAgent | null>;
   /** Has the model read its instructions and tools once (a model elsewhere is not asked: it would cost the person). */
   warm: (report: (detail: string) => void, signal: AbortSignal) => Promise<'warmed' | 'skipped'>;
-  /** The backup AIs (AI models → If the model fails), as they can be used now. */
+  /** The backup AIs (AI models → Who answers your chats → Change), as they can be used now. */
   backups?: () => LearningAgent[];
   /** Gets a backup ready to answer (it answers, or the model on this computer is started). */
   prepareBackup?: (agent: LearningAgent, report: (detail: string) => void, signal: AbortSignal) => Promise<void>;
@@ -67,6 +68,14 @@ export interface LearningDeps {
   warmBackup?: (agent: LearningAgent, report: (detail: string) => void, signal: AbortSignal) => Promise<'warmed' | 'skipped'>;
   /** Has a backup take over a task the first AI began, and finish it. */
   rehearse?: (agent: LearningAgent, report: (detail: string) => void, signal: AbortSignal) => Promise<Rehearsal>;
+  /** The agents from outside behind the chat (Hermes Agent, the command-line apps) that may answer it here. */
+  chatAgents?: () => LearningAgent[];
+  /** Finds one on this computer: its version, or why not (thrown). */
+  findChatAgent?: (agent: LearningAgent) => Promise<string>;
+  /** Whether it is signed in, in a few words, or why not (thrown). */
+  chatAgentSignedIn?: (agent: LearningAgent) => Promise<string>;
+  /** Asks it a first question, starting with what FBRX knows; its answer and how long it took. */
+  askChatAgent?: (agent: LearningAgent, signal: AbortSignal) => Promise<{ text: string; seconds: number }>;
 }
 
 const fresh = (steps: ReadonlyArray<{ id: LearningStepId; label: string }> = LEARNING_STEPS): LearningStep[] => steps.map((s) => ({ ...s, state: 'waiting', detail: null }));
@@ -120,7 +129,16 @@ export class ComputerLearning {
     const checks = this.backupChecks();
     const backup = (this.d.backups?.() ?? []).find((b) => checks[b.key]?.version !== BACKUP_CHECK_VERSION);
     if (backup) return { reason: 'backup', screen: true, backup };
+    // An agent from outside set behind the chat, on its first go (Sam, 2026-12-08).
+    const first = this.chatAgentChecks();
+    const outside = (this.d.chatAgents?.() ?? []).find((a) => first[a.key]?.version !== CHAT_AGENT_CHECK_VERSION);
+    if (outside) return { reason: 'chat-agent', screen: true, backup: outside };
     return null;
+  }
+
+  /** How each agent from outside behind the chat did on its first go, by its key. */
+  chatAgentChecks(): Record<string, ChatAgentCheck> {
+    return this.d.meta.get<Record<string, ChatAgentCheck>>(CHAT_AGENTS_KEY) ?? {};
   }
 
   /** Learns when something calls for it (a start, a settings change); does nothing while it already learns. */
@@ -135,10 +153,12 @@ export class ComputerLearning {
     return this.d.meta.get<Record<string, BackupCheck>>(BACKUPS_KEY) ?? {};
   }
 
-  /** Has a backup practise taking over again (Test again), on the full screen. */
+  /** Has a backup practise taking over again, or an agent behind the chat take its first go again (Test again). */
   practise(key: string): Promise<void> | null {
     const backup = (this.d.backups?.() ?? []).find((b) => b.key === key);
-    return backup ? this.start('backup', true, backup) : null;
+    if (backup) return this.start('backup', true, backup);
+    const outside = (this.d.chatAgents?.() ?? []).find((a) => a.key === key);
+    return outside ? this.start('chat-agent', true, outside) : null;
   }
 
   /** Goes on without the full screen. */
@@ -159,7 +179,7 @@ export class ComputerLearning {
       return this.run_.done;
     }
     const controller = new AbortController();
-    const work = reason === 'backup' && backup ? this.prepareBackup(backup, screen, controller.signal) : this.learn(reason, screen, controller.signal);
+    const work = reason === 'backup' && backup ? this.prepareBackup(backup, screen, controller.signal) : reason === 'chat-agent' && backup ? this.firstGo(backup, screen, controller.signal) : this.learn(reason, screen, controller.signal);
     const done = work.finally(() => {
       this.run_ = null;
       // What changed while it learned (another AI picked) is learned next.
@@ -290,6 +310,55 @@ export class ComputerLearning {
     const summary = ok ? `${agent.label} is ready to take over${primary ? ` from ${primary.label}` : ''}: it picked up a task in ${check.seconds} s and kept what was done.` : null;
     this.set({ state: 'ready', finishedAt: check.at, summary, message });
     this.d.log.info('Backup AI checked', { agent: agent.key, ok, seconds: check.seconds });
+  }
+
+  /**
+   * An agent from outside behind the chat, on its first go: FBRX finds it, checks that it is signed in, gives it what
+   * FBRX knows about the computer, and asks it a first question (it runs nothing, and nothing is changed). How it did
+   * is kept, and AI models shows it with Test again.
+   */
+  private async firstGo(agent: LearningAgent, screen: boolean, signal: AbortSignal): Promise<void> {
+    this.set({ state: 'learning', reason: 'chat-agent', screen, agent, primary: null, steps: fresh(CHAT_AGENT_STEPS), startedAt: new Date().toISOString(), finishedAt: null, message: null, summary: null });
+    this.d.log.info('Getting an agent behind the chat ready', { agent: agent.key });
+    let problem: string | null = null;
+    const attempt = async <T>(id: LearningStepId, fn: () => Promise<T>, done?: (v: T) => string | null): Promise<T | null> => {
+      if (signal.aborted || problem) {
+        if (!signal.aborted) this.step(id, 'skipped');
+        return null;
+      }
+      this.step(id, 'running');
+      try {
+        const v = await fn();
+        this.step(id, 'done', done?.(v) ?? null);
+        return v;
+      } catch (err) {
+        problem = (err as Error).message;
+        this.d.log.warn('A first-go step did not work', { step: id, error: problem });
+        this.step(id, 'failed', problem);
+        return null;
+      }
+    };
+    await attempt('agent', async () => (this.d.findChatAgent ? this.d.findChatAgent(agent) : agent.label), (v) => v);
+    await attempt('signin', async () => (this.d.chatAgentSignedIn ? this.d.chatAgentSignedIn(agent) : 'Its own setup'), (v) => v);
+    const learned = this.stored();
+    await attempt('knows', async () => learned, (s) => (s ? `What FBRX learned on ${new Date(s.at).toLocaleDateString()}, without what identifies the computer` : 'FBRX learns the computer first, and tells it with each new chat'));
+    const r = await attempt(
+      'test',
+      async () => {
+        if (!this.d.askChatAgent) throw new Error('This app cannot ask it a question');
+        const a = await this.d.askChatAgent(agent, signal);
+        if (!a.text.trim()) throw new Error(`${agent.label} gave no answer`);
+        return a;
+      },
+      (a) => `Answered in ${a.seconds.toFixed(1)} s${/fbrx/i.test(a.text) ? ', and knows it works in FBRX' : ''}`,
+    );
+    if (signal.aborted) return this.aborted();
+    const ok = !!r;
+    const check: ChatAgentCheck = { version: CHAT_AGENT_CHECK_VERSION, key: agent.key, label: agent.label, at: new Date().toISOString(), ok, seconds: r ? Math.round(r.seconds * 10) / 10 : null, knows: !!r && /fbrx/i.test(r.text), message: ok ? null : `${agent.label} is not ready: ${problem ?? 'it did not answer'}` };
+    this.d.meta.set(CHAT_AGENTS_KEY, { ...this.chatAgentChecks(), [agent.key]: check });
+    const summary = ok ? `${agent.label} is ready: it answered in ${check.seconds} s${check.knows ? ', and knows it works in FBRX' : ''}.` : null;
+    this.set({ state: 'ready', finishedAt: check.at, summary, message: check.message });
+    this.d.log.info('Agent behind the chat checked', { agent: agent.key, ok, seconds: check.seconds });
   }
 
   private aborted() {
