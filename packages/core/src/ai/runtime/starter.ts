@@ -15,9 +15,11 @@ import type { LocalRuntime } from './local-runtime';
  * way it becomes the model the agent uses, and the runtime starts so the first answer comes quickly.
  *
  * Only once, automatically, on a new computer (first-run setup not finished) where nobody chose an AI yet (the
- * built-in runtime is the default and no model is set): someone who removes the model, or picks another AI, is not
- * overruled, and a computer that was already set up before this existed is not sent a gigabyte unasked. "Get it ready"
- * on the chat starts it by hand.
+ * built-in runtime is the default and no model is set): someone who removes the model, picks another AI, switches the
+ * built-in runtime off, puts Hermes Agent first or has chats run on an FBRX Server is not overruled, and a computer
+ * that was already set up before this existed is not sent a gigabyte unasked. A model already on the computer is picked
+ * up by itself only then too (2.8.0: it switched the runtime back on at every start, Sam). "Get it ready" on the chat
+ * starts it by hand.
  *
  * FBRX Server gets the best model its hardware runs well instead (bestModelFor), once, on the first start of its AI
  * role where nobody chose one yet (a server has no first-run setup to wait for).
@@ -59,11 +61,17 @@ export class StarterAi {
     return bestModelFor(this.d.models.catalog(), await this.d.runtime.hardware(), await this.d.diskFree()) ?? starter;
   }
 
-  /** Nobody chose an AI on this computer yet: the built-in runtime with no model. */
+  /**
+   * Nobody chose an AI on this computer yet: the built-in runtime with no model, still on, and nothing else answering
+   * first (Hermes Agent, or an FBRX Server the chats run on).
+   */
   private unchosen(): boolean {
     const s = this.d.settings();
     const local = s.ai.providers.find((p) => p.type === 'local-runtime');
-    return !!local && s.ai.defaultProvider === local.id && !s.runtime.modelId;
+    if (!local || s.ai.defaultProvider !== local.id || s.runtime.modelId) return false;
+    if (!local.enabled) return false;
+    if (s.ai.agents?.[0]?.kind === 'hermes') return false;
+    return this.d.server || !s.ai.server;
   }
 
   status(): StarterAiStatus {
@@ -101,14 +109,15 @@ export class StarterAi {
       // A model "Install FBRX OS" downloaded into the models folder.
       for (const m of await this.d.models.adopt()) this.d.log.info('Model from the installer picked up', { model: m.id });
       if (!this.unchosen()) return this.status();
+      // By itself only once, on a new computer (or a server's first start): never again after someone chose.
+      if (auto && (this.d.meta.get<boolean>(AUTO_DONE) || (!this.d.server && this.d.settings().general.onboardingComplete))) return this.status();
+      this.d.meta.set(AUTO_DONE, true);
       const installed = this.d.models.installed();
       const pick = installed.find((m) => m.id === STARTER_MODEL_ID) ?? installed[0];
       if (pick) {
         await this.useIt(pick.id);
         return this.status();
       }
-      if (auto && (this.d.meta.get<boolean>(AUTO_DONE) || (!this.d.server && this.d.settings().general.onboardingComplete))) return this.status();
-      this.d.meta.set(AUTO_DONE, true);
       this.target = await this.choose();
       this.set({ modelId: this.target.id, modelName: this.target.name, totalBytes: this.target.sizeBytes });
       this.d.log.info('Getting the AI ready', { model: this.target.id });

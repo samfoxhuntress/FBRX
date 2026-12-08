@@ -110,6 +110,34 @@ describe('The AI ready before the first question', () => {
     }
   });
 
+  it('leaves the built-in runtime off once someone chose: switched off, Hermes Agent first, or set up already', async () => {
+    const { kernel, cleanup } = await makeKernel();
+    try {
+      // A model on the computer, none chosen for the runtime: what switched it back on at every start (Sam, 2.8.0).
+      placeModel(kernel.paths.models);
+      await kernel.models.adopt();
+      const local = () => kernel.settings.get().ai.providers.find((p) => p.type === 'local-runtime')!;
+      const off = kernel.settings.get().ai.providers.map((p) => (p.id === local().id ? { ...p, enabled: false } : p));
+      kernel.settings.update({ ai: { providers: off, agents: [{ kind: 'hermes' }] } });
+      expect((await kernel.starter.prepare({ auto: true })).state).toBe('not-needed');
+      expect(local().enabled).toBe(false);
+      expect(kernel.settings.get().runtime.modelId).toBe('');
+      // Hermes Agent first is a choice too, with the runtime still on.
+      kernel.settings.update({ ai: { providers: off.map((p) => (p.id === local().id ? { ...p, enabled: true } : p)) } });
+      expect((await kernel.starter.prepare({ auto: true })).state).toBe('not-needed');
+      expect(kernel.settings.get().runtime.modelId).toBe('');
+      // Fabrix's own agent again, but on a computer set up already: the model waits to be chosen.
+      kernel.settings.update({ ai: { agents: [{ kind: 'fbrx' }] }, general: { onboardingComplete: true } });
+      await kernel.starter.prepare({ auto: true });
+      expect(kernel.settings.get().runtime.modelId).toBe('');
+      // Asked for ("Get it ready"), it is used.
+      expect((await kernel.starter.prepare({ auto: false })).state).toBe('ready');
+      expect(kernel.settings.get().runtime.modelId).toBe(STARTER_MODEL_ID);
+    } finally {
+      await cleanup();
+    }
+  }, 30_000);
+
   it('says what went wrong, and tries again when asked', async () => {
     const { kernel, cleanup } = await makeKernel();
     try {
