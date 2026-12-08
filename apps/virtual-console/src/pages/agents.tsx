@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, agentProblem, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView } from '@fbrx/shared';
+import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, NODE_PRESET_WORDS, agentProblem, nodeFit, nodePresetLines, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, Modal, Select, Status, TextArea, Toggle, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
@@ -20,11 +20,6 @@ const TOOLS: Record<AgentToolLevel, { title: string; description: string }> = {
   none: { title: 'Answers only', description: 'No tools: it answers from what it knows and what it is told.' },
   read: { title: 'Looks things up', description: 'Tools that only read or look; nothing on the server changes.' },
   all: { title: 'What this server’s policy allows', description: 'Every tool, asking first where the policy says so.' },
-};
-const PRESETS: Record<NodePreset, { title: string; description: string }> = {
-  locked: { title: 'Locked', description: 'Answers only, no internet; an administrator approves each start. For schools and regulated work.' },
-  supervised: { title: 'Supervised', description: 'Looks things up, and a change asks first; reaches its AI provider only. For most offices.' },
-  trusted: { title: 'Trusted', description: 'What its policy allows; any site, with what leaves asking first. For IT teams and labs.' },
 };
 const isApp = (kind: string): kind is NodeAiApp => (NODE_AI_APPS as readonly string[]).includes(kind);
 const WHERE: Array<{ key: 'console' | 'phones' | 'computers'; label: string }> = [
@@ -62,7 +57,7 @@ function whoWords(a: ServerAgent): string {
 function runsWords(a: ServerAgent, v: ServerAgentsView): string {
   const r = a.runs;
   const model = r.model ? `, ${r.model}` : '';
-  const node = a.node ? ` in an AI Node (${a.node.cores} cores, ${a.node.memoryGb} GB, ${PRESETS[a.node.preset].title})` : '';
+  const node = a.node ? ` in an AI Node (${a.node.cores} cores, ${a.node.memoryGb} GB, ${NODE_PRESET_WORDS[a.node.preset].title})` : '';
   if (r.kind === 'hermes') return `Hermes Agent${r.profile ? `, profile ${r.profile}` : ''}${model}${node}`;
   if (r.kind !== 'fabrix') return `${NODE_AI_APP_NAMES[r.kind]}${model}${node}`;
   const p = r.providerId ? (v.providers.find((x) => x.id === r.providerId)?.name ?? r.providerId) : 'this server’s AI';
@@ -152,6 +147,7 @@ export function AgentsTab() {
 function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: ServerAgent; isNew: boolean; view: ServerAgentsView; taken: string[]; onClose: () => void; onSaved: () => void }) {
   const [a, setA] = useState<ServerAgent>(start);
   const dir = usePoll<DirectoryStatus>('/v1/directory', 60000);
+  const res = usePoll<ServerResources>('/v1/resources', 30000).data;
   const { run, busy } = useAction();
   const own = a.id === FABRIX_AGENT_ID;
   const set = (patch: Partial<ServerAgent>) => setA((x) => ({ ...x, ...patch }));
@@ -161,7 +157,9 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
   const r = a.runs;
   const runsValue = r.kind === 'fabrix' ? `fabrix:${r.providerId ?? ''}` : r.kind;
   const node = (patch: Partial<AgentNode>) => setA((x) => ({ ...x, node: { ...(x.node ?? DEFAULT_AGENT_NODE), ...patch } }));
-  const problem = agentProblem(a);
+  // What the server has: a node bigger than it could ever give is refused, one that would not start now is said so.
+  const fit = a.node && res ? nodeFit(a.node, res) : null;
+  const problem = agentProblem(a) ?? fit?.never ?? null;
   // The apps run only in a node: choosing one gives the agent its node.
   const runsOn = (v: string) => {
     const runs: ServerAgent['runs'] = v === 'hermes' ? { kind: 'hermes', profile: '', model: '' } : isApp(v) ? { kind: v, model: '' } : { kind: 'fabrix', providerId: v.slice('fabrix:'.length) || null, model: '' };
@@ -241,9 +239,21 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
               <Input type="number" min={10} max={2000} value={a.node.diskGb} onChange={(e) => node({ diskGb: Math.max(10, Math.min(2000, Math.round(Number(e.target.value) || 10))) })} />
             </Field>
           </Grid>
+          {res && (
+            <div className="fx-help" style={{ marginTop: -6 }}>
+              This server has {res.host.threads} threads and {Math.round(res.host.memoryMb / 1024)} GB of memory, and keeps {Math.round(res.reserveMb / 1024)} GB for itself. Free now: {res.free.cores} threads and{' '}
+              {Math.round((res.free.memoryMb / 1024) * 10) / 10} GB of memory{res.host.diskFreeGb !== null ? `, ${Math.floor(res.host.diskFreeGb)} GB of disk` : ''}.
+            </div>
+          )}
+          {fit?.now && <Callout tone="warning">{fit.now}.</Callout>}
           <Field label="Governance" help="Whatever the preset, a node never reaches the office network or the server, and everything it does is in the audit log.">
-            <ChoiceCards<NodePreset> label="Governance" value={a.node.preset} onChange={(preset) => node({ preset })} options={NODE_PRESETS.map((p) => ({ value: p, ...PRESETS[p] }))} />
+            <ChoiceCards<NodePreset> label="Governance" value={a.node.preset} onChange={(preset) => node({ preset })} options={NODE_PRESETS.map((p) => ({ value: p, ...NODE_PRESET_WORDS[p] }))} />
           </Field>
+          <ul className="fx-help agents-preset-lines">
+            {nodePresetLines(a.node.preset).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
         </>
       )}
       {r.kind === 'fabrix' && (

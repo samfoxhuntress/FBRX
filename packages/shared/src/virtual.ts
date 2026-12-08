@@ -545,16 +545,52 @@ export const NODE_AI_APP_NAMES: Record<NodeAiApp, string> = { 'claude-code': 'Cl
 
 /**
  * An agent's governance in its AI Node (2.8.0): Locked (schools, regulated work), Supervised (the default) or Trusted
- * (IT teams and labs). Each sets what its agent may do, its internet, and how its node is kept; what never changes
- * (no way into the office network or the host, the cap, the audit log) is the same in all three.
+ * (IT teams and labs). Each sets who approves a start, what its agent may do, who answers its questions, its internet,
+ * its keys and how its node is kept; what never changes (no way into the office network or the host, the cap, the
+ * audit log) is the same in all three. The rules and their words are here alone, so what the console says is what the
+ * server does.
  */
 export const NODE_PRESETS = ['locked', 'supervised', 'trusted'] as const;
 export type NodePreset = (typeof NODE_PRESETS)[number];
-export const NODE_PRESET_RULES: Record<NodePreset, { tools: AgentToolLevel; internet: 'none' | 'provider' | 'any'; idleStopMinutes: number; wipeAfterTask: boolean }> = {
-  locked: { tools: 'none', internet: 'none', idleStopMinutes: 10, wipeAfterTask: true },
-  supervised: { tools: 'read', internet: 'provider', idleStopMinutes: 30, wipeAfterTask: true },
-  trusted: { tools: 'all', internet: 'any', idleStopMinutes: 120, wipeAfterTask: false },
+export interface NodePresetRules {
+  /** A node starting: an administrator approves each start, or none inside the cap, with an alert or in the summary. */
+  start: 'approve' | 'alert' | 'summary';
+  /** What its agent may do with tools. */
+  tools: AgentToolLevel;
+  /** Who answers what its agent asks (an approval): administrators, the person who asked if allowed, or operators. */
+  questions: 'admins' | 'asker' | 'operators';
+  /** None (models only through the server), its AI provider only (through the server), or any site. */
+  internet: 'none' | 'provider' | 'any';
+  /** An app that cannot reach its provider through the server may have its key sealed into the node. */
+  sealedKeys: boolean;
+  /** A worker's files are wiped after each task (or kept until the node stops). */
+  wipeAfterTask: boolean;
+  /** A node left idle stops after this long. */
+  idleStopMinutes: number;
+}
+export const NODE_PRESET_RULES: Record<NodePreset, NodePresetRules> = {
+  locked: { start: 'approve', tools: 'none', questions: 'admins', internet: 'none', sealedKeys: false, wipeAfterTask: true, idleStopMinutes: 10 },
+  supervised: { start: 'alert', tools: 'read', questions: 'asker', internet: 'provider', sealedKeys: true, wipeAfterTask: true, idleStopMinutes: 30 },
+  trusted: { start: 'summary', tools: 'all', questions: 'operators', internet: 'any', sealedKeys: true, wipeAfterTask: false, idleStopMinutes: 120 },
 };
+/** Each preset in a few words, for the console's choice. */
+export const NODE_PRESET_WORDS: Record<NodePreset, { title: string; description: string }> = {
+  locked: { title: 'Locked', description: 'Answers only, no internet; an administrator approves each start. For schools and regulated work.' },
+  supervised: { title: 'Supervised', description: 'Looks things up, and a change asks first; reaches its AI provider only. For most offices.' },
+  trusted: { title: 'Trusted', description: 'What its policy allows; any site, with what leaves asking first. For IT teams and labs.' },
+};
+/** What a preset sets, line by line (the console shows it under the choice). */
+export function nodePresetLines(p: NodePreset): string[] {
+  const r = NODE_PRESET_RULES[p];
+  return [
+    r.start === 'approve' ? 'An administrator approves each start' : r.start === 'alert' ? 'Starts without asking, inside the cap, with an alert each time' : 'Starts without asking, inside the cap; starts are in the day’s summary',
+    r.tools === 'none' ? 'Its agent answers only: no tools' : r.tools === 'read' ? 'Its agent looks things up; a change asks first' : 'Its agent does what its policy allows',
+    r.questions === 'admins' ? 'Administrators answer what it asks' : r.questions === 'asker' ? 'The person who asked answers what it asks, if allowed; else an operator' : 'Operators answer what it asks',
+    r.internet === 'none' ? 'No internet: models only through this server' : r.internet === 'provider' ? 'Internet to its AI provider only, through this server' : 'Any site, with what leaves asking first',
+    r.sealedKeys ? 'Keys stay on this server; an app that needs its own has it sealed into the node' : 'Keys stay on this server; no app that needs its own',
+    `${r.wipeAfterTask ? 'A worker’s files are wiped after each task' : 'A worker’s files are kept until the node stops'}; idle, it stops after ${r.idleStopMinutes < 60 ? `${r.idleStopMinutes} minutes` : `${r.idleStopMinutes / 60} hours`}`,
+  ];
+}
 
 /** An agent in an AI Node of its own: the node's size (2 cores, 4 GB and 20 GB unless set) and its preset. */
 export const AgentNodeSchema = z.object({
@@ -565,6 +601,58 @@ export const AgentNodeSchema = z.object({
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 export const DEFAULT_AGENT_NODE: AgentNode = { cores: 2, memoryGb: 4, diskGb: 20, preset: 'supervised' };
+
+/** A virtual machine or an AI Node, and what it is given of the server. */
+export interface ResourceHolder {
+  id: string;
+  name: string;
+  kind: 'vm' | 'node';
+  /** Running (or paused, or shutting down): it holds its cores and memory. Stopped, it holds nothing. */
+  running: boolean;
+  cores: number;
+  memoryMb: number;
+  diskGb: number;
+}
+
+/**
+ * What FBRX Server has, and what its machines hold (2.8.0): running virtual machines and AI Nodes hold their cores and
+ * memory, stopped ones hold nothing (Sam). Cores can be shared, memory cannot: the server keeps some for itself, and a
+ * machine fits only in what is left. Disk is the images pool's.
+ */
+export interface ServerResources {
+  host: { threads: number; memoryMb: number; diskGb: number | null; diskFreeGb: number | null };
+  /** Memory the server keeps for itself (serverReserveMb). */
+  reserveMb: number;
+  held: { cores: number; memoryMb: number };
+  /** Cores not held (they can still be shared), and memory free for another machine. */
+  free: { cores: number; memoryMb: number };
+  holders: ResourceHolder[];
+}
+
+/** Memory FBRX Server keeps for itself (its services, FBRX Gate, the AI role's model): a tenth of it, 2 to 8 GB. */
+export const serverReserveMb = (totalMb: number) => Math.min(8192, Math.max(2048, Math.round(totalMb / 10)));
+
+const gbWords = (mb: number) => `${Math.round((mb / 1024) * 10) / 10} GB`;
+
+/**
+ * Whether an AI Node of this size fits the server: `never`, why it could not run here at all (more cores or memory
+ * than the server has for machines, or more disk than the images pool); `now`, why it would not start at the moment
+ * (the memory is held by running machines). Null when it fits.
+ */
+export function nodeFit(node: AgentNode, r: ServerResources): { never: string | null; now: string | null } {
+  const memoryMb = node.memoryGb * 1024;
+  const room = r.host.memoryMb - r.reserveMb;
+  const never =
+    node.cores > r.host.threads
+      ? `This server has ${r.host.threads} threads: a node of ${node.cores} cores cannot run here`
+      : memoryMb > room
+        ? `This server has ${gbWords(room)} of memory for machines (it keeps ${gbWords(r.reserveMb)} for itself): a node of ${node.memoryGb} GB cannot run here`
+        : r.host.diskGb !== null && node.diskGb > r.host.diskGb
+          ? `The server's disk for machines holds ${Math.floor(r.host.diskGb)} GB: a node of ${node.diskGb} GB cannot run here`
+          : null;
+  const now = !never && memoryMb > r.free.memoryMb ? `${gbWords(r.free.memoryMb)} of memory is free now: it would not start until running machines stop, or with less memory` : null;
+  return { never, now };
+}
 
 
 export const ServerAgentSchema = z.object({

@@ -8,7 +8,7 @@ import { buildServer, type BuiltVirtual } from '../src/server';
 import { SimulatedHypervisor } from '../src/drivers/simulated';
 import { makeKernel, waitFor } from '../../../packages/core/test/helpers';
 import { mockOpenAI } from '../../../packages/core/test/mock-llm';
-import { DEFAULT_PROVIDERS, DEFAULT_SERVER_AGENT, type AgentComputers, type HermesServerView, type OpenConversation, type ProviderConfig, type ServerAgent, type ServerAgentsView } from '@fbrx/shared';
+import { DEFAULT_PROVIDERS, DEFAULT_SERVER_AGENT, nodeFit, serverReserveMb, type AgentComputers, type HermesServerView, type OpenConversation, type ProviderConfig, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import type { Db } from '@fbrx/shared/node';
 import { ServerAgents } from '../src/agents';
 import type { Kernel } from '../../../packages/core/src/kernel';
@@ -235,6 +235,32 @@ describe("FBRX Server's agents", () => {
     const fabrix = (await view(admin)).agents.find((a) => a.id === 'fabrix')!;
     expect((await req('PUT', '/v1/agents/fabrix', admin, { ...fabrix, node })).body.error.message).toMatch(/stays on the server/);
     for (const id of ['coder', 'locked']) expect((await req('DELETE', `/v1/agents/${id}`, admin)).status).toBe(200);
+  });
+
+  it('counts what running machines hold, and refuses a node bigger than the server could give', async () => {
+    const res = async () => (await req('GET', '/v1/resources', viewer)).body as ServerResources;
+    const before = await res();
+    expect(before.held).toEqual({ cores: 0, memoryMb: 0 });
+    expect(before.reserveMb).toBe(serverReserveMb(before.host.memoryMb));
+    const vm = await req('POST', '/v1/vms', admin, { name: 'web-01', os: 'linux', cpus: 2, memoryMb: 2048, diskGb: 20, network: { kind: 'network', source: 'default' }, firmware: 'bios', description: '' });
+    expect(vm.status).toBe(200);
+    // Stopped, a machine holds nothing; running, its cores and memory (Sam).
+    expect((await res()).held).toEqual({ cores: 0, memoryMb: 0 });
+    expect((await req('POST', `/v1/vms/${vm.body.id}/power`, admin, { action: 'start' })).status).toBe(200);
+    const after = await res();
+    expect(after.held).toEqual({ cores: 2, memoryMb: 2048 });
+    expect(after.free.memoryMb).toBe(Math.max(0, after.host.memoryMb - after.reserveMb - 2048));
+    // More cores than the server has: refused, whatever else fits. An agent's node is counted, holding nothing yet.
+    const node = { cores: 1, memoryGb: 4, diskGb: 20, preset: 'supervised' as const };
+    const coder = agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, node });
+    if (after.host.threads < 32) expect((await req('PUT', '/v1/agents/coder', admin, { ...coder, node: { ...node, cores: after.host.threads + 1 } })).body.error.message).toMatch(/threads: a node of \d+ cores cannot run here/);
+    expect((await req('PUT', '/v1/agents/coder', admin, coder)).status).toBe(200);
+    expect((await res()).holders.find((h) => h.kind === 'node')).toEqual({ id: 'agent:coder', name: 'Coder', kind: 'node', running: false, cores: 1, memoryMb: 4096, diskGb: 20 });
+    // What the console says about the fit comes from the same rule.
+    expect(nodeFit({ ...node, memoryGb: 256 }, { ...after, host: { ...after.host, memoryMb: 16384 }, reserveMb: 2048 }).never).toMatch(/14 GB of memory for machines/);
+    expect(nodeFit(node, { ...after, free: { cores: 0, memoryMb: 2048 } })).toEqual({ never: null, now: expect.stringMatching(/^2 GB of memory is free now/) });
+    expect((await req('DELETE', '/v1/agents/coder', admin)).status).toBe(200);
+    expect((await req('POST', `/v1/vms/${vm.body.id}/power`, admin, { action: 'stop' })).status).toBe(200);
   });
 });
 

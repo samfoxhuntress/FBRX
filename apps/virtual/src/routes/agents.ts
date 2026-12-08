@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { SERVER_AGENT_ID, ServerAgentSchema } from '@fbrx/shared';
+import { SERVER_AGENT_ID, ServerAgentSchema, nodeFit } from '@fbrx/shared';
 import { audited, need, type VirtualContext } from '../context';
 import { badRequest } from '../errors';
+import { serverResources } from '../resources';
 
 /**
  * The Agents tab (2.8.0, AI → Agents): this server's named agents, who each is given to and where. Operators see
@@ -18,6 +19,11 @@ export async function agentRoutes(app: FastifyInstance, ctx: VirtualContext) {
     need(req, 'admin');
     const agent = ServerAgentSchema.parse(req.body);
     if (agent.id !== req.params.id) throw badRequest('The agent in the body is not the one in the address');
+    // A node bigger than this server could ever give is refused; one that only would not start now is saved.
+    if (agent.node) {
+      const never = nodeFit(agent.node, await serverResources(ctx)).never;
+      if (never) throw badRequest(never);
+    }
     const { instructions, ...shown } = agent;
     return audited(ctx, req, 'agents.put', agent.id, () => ctx.agents.put(agent), { ...shown, instructions: instructions.length });
   });
