@@ -104,11 +104,11 @@ export function AgentsTab() {
         actions={admin && <Button size="sm" icon="plus" variant="primary" onClick={() => setEditing({ agent: blank(v.agents.length + 1), isNew: true })}>Add an agent</Button>}
       >
         {!admin && <Callout tone="info">Only administrators change these.</Callout>}
-        <div className="agents-list">
+        <div className="fx-rowcards">
           {v.agents.map((a, i) => (
-            <div key={a.id} className="agents-row">
-              <div className="agents-order">{i + 1}</div>
-              <div style={{ minWidth: 0, flex: 1 }}>
+            <div key={a.id} className="fx-rowcard">
+              <div className="fx-rowcard-order">{i + 1}</div>
+              <div className="fx-rowcard-body">
                 <div className="fx-row" style={{ gap: 8 }}>
                   <b>{a.name}</b>
                   {a.id === FABRIX_AGENT_ID && <span className="fx-badge">this server’s own</span>}
@@ -116,16 +116,16 @@ export function AgentsTab() {
                   {v.mine.console.includes(a.id) && <Status tone="good">yours here</Status>}
                 </div>
                 {a.purpose && <div className="fx-secondary">{a.purpose}</div>}
-                <div className="fx-muted" style={{ fontSize: 13 }}>
+                <div className="fx-rowcard-sub">
                   {runsWords(a, v)} · {TOOLS[toolsOf(a)].title.toLowerCase()} · {whoWords(a)}
                 </div>
               </div>
               {admin && (
-                <div className="fx-row" style={{ gap: 4 }}>
+                <div className="fx-rowcard-actions">
                   <Button size="sm" variant="ghost" icon="chevronUp" aria-label={`Move ${a.name} up`} title="Up" disabled={i === 0 || !!busy} onClick={() => move(a.id, -1)} />
                   <Button size="sm" variant="ghost" icon="chevronDown" aria-label={`Move ${a.name} down`} title="Down" disabled={i === v.agents.length - 1 || !!busy} onClick={() => move(a.id, 1)} />
                   <Button size="sm" onClick={() => setEditing({ agent: a, isNew: false })}>Change</Button>
-                  {a.id !== FABRIX_AGENT_ID ? <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${a.name}`} title="Remove" disabled={!!busy} onClick={() => void remove(a)} /> : <span className="agents-no-remove" aria-hidden />}
+                  {a.id !== FABRIX_AGENT_ID ? <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${a.name}`} title="Remove" disabled={!!busy} onClick={() => void remove(a)} /> : <span className="fx-rowcard-gap" aria-hidden />}
                 </div>
               )}
             </div>

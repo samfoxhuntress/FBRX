@@ -1209,6 +1209,69 @@ pre,
   border-bottom: 0;
 }
 
+/* Rows of small cards, numbered when their order matters (FBRX Server's agents, FBRX Endpoint's AI models). */
+.fx-rowcards {
+  display: grid;
+  gap: 8px;
+}
+.fx-rowcard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.fx-rowcard.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.fx-rowcard.dim {
+  opacity: 0.72;
+}
+.fx-rowcard-order {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+.fx-rowcard-body {
+  flex: 1;
+  min-width: 0;
+}
+.fx-rowcard-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.fx-rowcard-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.fx-rowcard-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* Keeps the rows' buttons lined up when one row has a button fewer. */
+.fx-rowcard-gap {
+  display: inline-block;
+  width: 32px;
+}
+@media (max-width: 640px) {
+  .fx-rowcard {
+    flex-wrap: wrap;
+  }
+}
+
 /* ---------------------------------------------------------- modal/toast */
 .fx-overlay {
   position: fixed;
