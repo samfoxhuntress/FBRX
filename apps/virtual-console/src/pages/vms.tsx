@@ -1,54 +1,72 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { HostInfo, IsoImage, VirtualNetwork, VmCreateSpec, VmDetail, VmSummary } from '@fbrx/shared';
-import { Button, Callout, Card, ChoiceCards, Empty, Field, formatDuration, Grid, Input, Modal, Page, Select, Table, TextArea, Toggle, useAction, useToast } from '@fbrx/ui';
+import { Button, Callout, Card, ChoiceCards, Empty, Field, formatDuration, Grid, Input, Modal, Page, Select, Table, Tabs, TextArea, Toggle, useAction, useToast } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll, useRoute } from '../state';
+import { AiNodesTab } from './ai-nodes';
 import { gb, mb, networkOptions, osName, Pct, PowerButtons, VmStateBadge } from './common';
 
+/** FBRX Virtual's own machines, and (2.8.0, for operators) the AI Nodes this server makes for its agents. */
 export function VmsPage() {
   const app = useApp();
   const [route, go] = useRoute();
   const vms = usePoll<{ vms: VmSummary[] }>('/v1/vms', 4000);
   const [filter, setFilter] = useState('');
+  const nodes = app.can('operator') && route.id === 'nodes';
   const creating = route.id === 'new';
-  const list = (vms.data?.vms ?? []).filter((v) => !filter || `${v.name} ${v.description} ${v.ip ?? ''}`.toLowerCase().includes(filter.toLowerCase()));
+  // The AI Nodes' machines are on their own tab.
+  const list = (vms.data?.vms ?? []).filter((v) => !v.aiNode && (!filter || `${v.name} ${v.description} ${v.ip ?? ''}`.toLowerCase().includes(filter.toLowerCase())));
+  const vmList = (
+    <Card flush>
+      <div style={{ padding: 12 }}>
+        <Input placeholder="Find by name, description or address" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Find" />
+      </div>
+      <Table
+        rows={list}
+        rowKey={(v) => v.id}
+        onRowClick={(v) => go('vm', v.id)}
+        empty={
+          <Empty title={vms.data ? 'No virtual machines yet' : 'Loading…'}>
+            {vms.data && 'Make one from an ISO in the library (Storage & ISOs).'}
+          </Empty>
+        }
+        columns={[
+          { key: 'name', header: 'Name', render: (v) => <div><div className="fx-cell-title">{v.name}{v.autostart && <span className="fx-badge" style={{ marginLeft: 6 }} title="Starts with the server">auto</span>}</div><div className="fx-cell-sub">{v.description || osName(v.os)}</div></div> },
+          { key: 'state', header: 'State', render: (v) => <VmStateBadge state={v.state} /> },
+          { key: 'size', header: 'Size', render: (v) => <span>{v.cpus} CPU · {mb(v.memoryMb)} · {gb(v.diskGb)}</span> },
+          { key: 'cpu', header: 'Processor', render: (v) => <Pct value={v.cpuPct} /> },
+          { key: 'mem', header: 'Memory used', render: (v) => (v.memoryUsedMb == null ? '—' : mb(v.memoryUsedMb)) },
+          { key: 'ip', header: 'Address', render: (v) => <span className="mono">{v.ip ?? '—'}</span> },
+          { key: 'up', header: 'Up for', render: (v) => (v.uptimeSeconds == null ? '—' : formatDuration(v.uptimeSeconds)) },
+          { key: 'power', header: '', render: (v) => <PowerButtons vm={v} size="sm" onDone={() => void vms.reload()} /> },
+        ]}
+      />
+    </Card>
+  );
   return (
     <Page
       title="Virtual machines"
-      description="Every machine on this server. Click one for its screen, snapshots and settings."
+      description={nodes ? 'The machines this server makes for agents that run in a node of their own.' : 'Every machine on this server. Click one for its screen, snapshots and settings.'}
       actions={
-        app.can('operator') && (
+        app.can('operator') &&
+        !nodes && (
           <Button variant="primary" icon="plus" onClick={() => go('vms', 'new')}>
             New virtual machine
           </Button>
         )
       }
     >
-      <Card flush>
-        <div style={{ padding: 12 }}>
-          <Input placeholder="Find by name, description or address" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Find" />
-        </div>
-        <Table
-          rows={list}
-          rowKey={(v) => v.id}
-          onRowClick={(v) => go('vm', v.id)}
-          empty={
-            <Empty title={vms.data ? 'No virtual machines yet' : 'Loading…'}>
-              {vms.data && 'Make one from an ISO in the library (Storage & ISOs).'}
-            </Empty>
-          }
-          columns={[
-            { key: 'name', header: 'Name', render: (v) => <div><div className="fx-cell-title">{v.name}{v.autostart && <span className="fx-badge" style={{ marginLeft: 6 }} title="Starts with the server">auto</span>}</div><div className="fx-cell-sub">{v.description || osName(v.os)}</div></div> },
-            { key: 'state', header: 'State', render: (v) => <VmStateBadge state={v.state} /> },
-            { key: 'size', header: 'Size', render: (v) => <span>{v.cpus} CPU · {mb(v.memoryMb)} · {gb(v.diskGb)}</span> },
-            { key: 'cpu', header: 'Processor', render: (v) => <Pct value={v.cpuPct} /> },
-            { key: 'mem', header: 'Memory used', render: (v) => (v.memoryUsedMb == null ? '—' : mb(v.memoryUsedMb)) },
-            { key: 'ip', header: 'Address', render: (v) => <span className="mono">{v.ip ?? '—'}</span> },
-            { key: 'up', header: 'Up for', render: (v) => (v.uptimeSeconds == null ? '—' : formatDuration(v.uptimeSeconds)) },
-            { key: 'power', header: '', render: (v) => <PowerButtons vm={v} size="sm" onDone={() => void vms.reload()} /> },
+      {app.can('operator') && (
+        <Tabs
+          active={nodes ? 'nodes' : 'virtual'}
+          onChange={(t) => go('vms', t === 'nodes' ? 'nodes' : undefined)}
+          tabs={[
+            { id: 'virtual', label: 'FBRX Virtual' },
+            { id: 'nodes', label: 'FBRX AI Nodes' },
           ]}
         />
-      </Card>
+      )}
+      {nodes ? <AiNodesTab onAgents={() => go('ai', 'agents')} /> : vmList}
       {creating && (
         <NewVmModal
           onClose={() => go('vms')}

@@ -64,6 +64,11 @@ import { haRoutes } from './routes/ha';
 import { fabrixWebRoutes } from './routes/fabrix-web';
 import { hermesRoutes } from './routes/hermes';
 import { agentRoutes } from './routes/agents';
+import { aiNodeRoutes } from './routes/ai-nodes';
+import { AiNodes } from './ai-nodes';
+import { AiNodeImage } from './ai-node-image';
+import { NodeSetupServer } from './ai-node-setup';
+import { serverResources } from './resources';
 import { HermesAccess } from './hermes';
 import { ServerAgents } from './agents';
 import { FabrixWeb } from './fabrix-web/service';
@@ -346,6 +351,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     fabrixWeb: undefined as unknown as FabrixWeb,
     hermes: undefined as unknown as HermesAccess,
     agents: undefined as unknown as ServerAgents,
+    aiNodes: undefined as unknown as AiNodes,
     alerts,
     cliToken: randomBytes(32).toString('base64url'),
     log: app.log,
@@ -353,6 +359,18 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   };
   ctx.agents = new ServerAgents({ db, core: ctx.core, directory: ctx.directory, log: (msg) => app.log.debug(msg) });
   ctx.hermes = new HermesAccess({ core: ctx.core });
+  // AI Nodes (2.8.0): their first-start setup is served on their network's gateway, on a real hypervisor only.
+  const nodeSetup = config.driver === 'libvirt' ? new NodeSetupServer({ setup: (id) => ctx.aiNodes.setup(id), log: (msg) => app.log.info(msg) }) : null;
+  ctx.aiNodes = new AiNodes({
+    db,
+    hv,
+    agents: ctx.agents,
+    image: new AiNodeImage({ dir: join(config.dataDir, 'ai-nodes'), local: process.env.FBRX_V_AI_NODE_IMAGE || null }),
+    resources: () => serverResources(ctx),
+    ...(nodeSetup ? { setupServer: () => nodeSetup.listen().then(() => undefined) } : {}),
+    alert: (a) => void ctx.alerts.event({ ...a, role: 'ai' }).catch(() => undefined),
+    audit: (action, target, details) => ctx.audit.record('fbrx', action, target, 'success', details),
+  });
   ctx.fabrixWeb = new FabrixWeb(ctx, { tls, build: (web) => buildFabrixWebServer(ctx, web, tls) });
 
   try {
@@ -706,6 +724,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   await fabrixWebRoutes(app, ctx);
   await hermesRoutes(app, ctx);
   await agentRoutes(app, ctx);
+  await aiNodeRoutes(app, ctx);
 
   if (config.consoleDir && existsSync(join(config.consoleDir, 'index.html'))) {
     await app.register(fastifyStatic, { root: config.consoleDir, index: 'index.html' });
@@ -734,6 +753,10 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ctx.audit.prune();
   }, 10 * 60_000);
   timer.unref();
+  // Idle AI Nodes stop after their preset's time; nodes whose agent went are removed.
+  const nodeTimer = setInterval(() => void ctx.aiNodes.tick().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`)), 60_000);
+  nodeTimer.unref();
+  void ctx.aiNodes.reconcile().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`));
   // Fabrix on your network listens on its own port, when it is on.
   await ctx.fabrixWeb.start();
   // The core learns which computers' people may have Hermes Agent (and again after each change).
@@ -744,6 +767,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     ctx,
     async close() {
       clearInterval(timer);
+      clearInterval(nodeTimer);
+      await nodeSetup?.close();
       await ctx.fabrixWeb.close();
       clearInterval(pushTimer);
       clearTimeout(pushFirst);

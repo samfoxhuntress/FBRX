@@ -25,13 +25,14 @@ export async function agentRoutes(app: FastifyInstance, ctx: VirtualContext) {
       if (never) throw badRequest(never);
     }
     const { instructions, ...shown } = agent;
-    return audited(ctx, req, 'agents.put', agent.id, () => ctx.agents.put(agent), { ...shown, instructions: instructions.length });
+    // A node it no longer has goes, with its disk (its size or preset changed: the next start uses the new one).
+    return audited(ctx, req, 'agents.put', agent.id, async () => { const r = await ctx.agents.put(agent); await ctx.aiNodes.reconcile(); return r; }, { ...shown, instructions: instructions.length });
   });
 
   app.delete<{ Params: { id: string } }>('/v1/agents/:id', async (req) => {
     need(req, 'admin');
     const id = z.string().regex(SERVER_AGENT_ID).parse(req.params.id);
-    return audited(ctx, req, 'agents.remove', id, async () => (await ctx.agents.remove(id), { ok: true }));
+    return audited(ctx, req, 'agents.remove', id, async () => (await ctx.agents.remove(id), await ctx.aiNodes.reconcile(), { ok: true }));
   });
 
   app.post('/v1/agents/order', async (req) => {

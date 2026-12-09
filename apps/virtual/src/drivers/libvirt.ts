@@ -192,6 +192,7 @@ export class LibvirtHypervisor implements Hypervisor {
       uptimeSeconds: live ? this.uptime(p.name) : null,
       cpuset: p.cpuset,
       networks: [...new Set(p.nics.map((n) => n.source))],
+      ...(p.aiNode ? { aiNode: p.aiNode } : {}),
     };
   }
 
@@ -297,7 +298,9 @@ export class LibvirtHypervisor implements Hypervisor {
       const free = (await this.pools()).find((p) => p.name === pool)?.availableGb;
       if (free !== undefined && free < spec.diskGb) throw badRequest(`A thick-provisioned ${spec.diskGb} GB disk takes all of it now, and ${pool} has ${Math.floor(free)} GB free. Make it smaller, or thin provisioned.`);
     }
-    await this.run(['vol-create-as', pool, volume, `${spec.diskGb}G`, '--format', 'qcow2', ...(thick ? ['--allocation', `${spec.diskGb}G`, '--prealloc-metadata'] : [])]).catch((e) => {
+    // An AI Node's disk is a new layer over the node image (copy-on-write): the image itself is never written to.
+    const layer = spec.baseImage ? ['--backing-vol', spec.baseImage, '--backing-vol-format', 'qcow2'] : [];
+    await this.run(['vol-create-as', pool, volume, `${spec.diskGb}G`, '--format', 'qcow2', ...(thick && !spec.baseImage ? ['--allocation', `${spec.diskGb}G`, '--prealloc-metadata'] : []), ...layer]).catch((e) => {
       throw e instanceof VirtualError && e.status === 409 ? conflict(`A disk called ${volume} already exists in ${pool}`) : e;
     });
     const diskPath = (await this.run(['vol-path', '--pool', pool, volume])).trim();

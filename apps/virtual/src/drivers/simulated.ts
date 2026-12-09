@@ -30,6 +30,10 @@ interface SimVm {
   createdAt: string;
   startOrder?: number | null;
   startDelaySec?: number;
+  /** An AI Node's: the agent, the image its disk is a layer over, and its serial number (2.8.0). */
+  aiNode?: string;
+  baseImage?: string;
+  smbiosSerial?: string;
   snapshots: Array<{ name: string; description: string; createdAt: string; state: VmState; copy: Omit<SimVm, 'snapshots'> }>;
   currentSnapshot: string | null;
 }
@@ -116,10 +120,11 @@ export class SimulatedHypervisor implements Hypervisor {
       description: v.description,
       cpuPct: running ? Math.round((4 + wobble(n) * 30) * 10) / 10 : this.live(v) ? 0 : null,
       memoryUsedMb: this.live(v) ? Math.round(v.memoryMb * (0.35 + wobble(n + 1) * 0.3)) : null,
-      ip: this.live(v) ? (v.network.kind === 'network' ? `192.168.122.${10 + (n % 200)}` : v.network.source === 'br-lan' ? `192.168.1.${100 + (n % 99)}` : null) : null,
+      ip: this.live(v) ? (v.network.kind === 'network' ? (v.network.source === 'fbrx-ai-nodes' ? `10.88.0.${10 + (n % 200)}` : `192.168.122.${10 + (n % 200)}`) : v.network.source === 'br-lan' ? `192.168.1.${100 + (n % 99)}` : null) : null,
       uptimeSeconds: this.live(v) && v.startedAt ? Math.round((Date.now() - v.startedAt) / 1000) : null,
       cpuset: v.cpuset,
       networks: [v.network.source],
+      ...(v.aiNode ? { aiNode: v.aiNode } : {}),
     };
   }
 
@@ -180,6 +185,7 @@ export class SimulatedHypervisor implements Hypervisor {
       cpuset: null,
       hostdevs: [],
       createdAt: new Date().toISOString(),
+      ...(spec.aiNode ? { aiNode: spec.aiNode, baseImage: spec.baseImage, smbiosSerial: spec.smbiosSerial } : {}),
       snapshots: [],
       currentSnapshot: null,
     };

@@ -95,6 +95,8 @@ export interface VmSummary {
   cpuset: string | null;
   /** The networks and switches its network cards are plugged into (libvirt network names, or bridges). */
   networks: string[];
+  /** The agent whose AI Node this is (2.8.0); absent for an ordinary virtual machine. */
+  aiNode?: string | null;
 }
 
 export interface VmDetail extends VmSummary {
@@ -138,6 +140,14 @@ export interface VmCreateSpec {
   autostart?: boolean;
   description?: string;
   startNow?: boolean;
+  /**
+   * An AI Node (2.8.0, set by FBRX Virtual itself, never by a request): its disk is a new layer over this base image
+   * (copy-on-write), not an empty disk; the address its first-start setup reads (cloud-init's NoCloud seed) is its
+   * serial number; and the agent it is for is noted on the machine.
+   */
+  baseImage?: string;
+  smbiosSerial?: string;
+  aiNode?: string;
 }
 
 export interface VmChanges {
@@ -602,6 +612,54 @@ export const AgentNodeSchema = z.object({
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 export const DEFAULT_AGENT_NODE: AgentNode = { cores: 2, memoryGb: 4, diskGb: 20, preset: 'supervised' };
+
+/**
+ * The AI Nodes' own network (2.8.0): isolated, with no way into the office network or out to the internet on its own;
+ * a node reaches only this server, at the gateway, where its first-start setup is served and (with the presets) what it
+ * may reach outside goes through.
+ */
+export const AI_NODE_NETWORK = { name: 'fbrx-ai-nodes', subnet: '10.88.0.0/24', gateway: '10.88.0.1' } as const;
+/** Where a node's first-start setup is served on that network (plain HTTP, the gateway only). */
+export const AI_NODE_SETUP_PORT = 9445;
+
+/** An AI Node's state: not made yet, its image being got, stopped, starting, running, stopping, or failed. */
+export type AiNodeState = 'not-made' | 'getting-image' | 'stopped' | 'starting' | 'running' | 'stopping' | 'failed';
+
+/** An agent's AI Node, as the console shows it. */
+export interface AiNodeView {
+  agentId: string;
+  agentName: string;
+  /** Its virtual machine, once made. */
+  vmId: string | null;
+  vmName: string;
+  state: AiNodeState;
+  preset: NodePreset;
+  size: { cores: number; memoryGb: number; diskGb: number };
+  ip: string | null;
+  startedAt: string | null;
+  /** When a chat last used it (idle nodes stop after their preset's time). */
+  lastUsedAt: string | null;
+  /** What went wrong, or what it waits for, in plain words. */
+  message: string | null;
+  /** Locked: an administrator starts it (the console's Start); nothing starts it by itself. */
+  adminStarts: boolean;
+}
+
+/** The AI Node image the nodes start from: released with FBRX Server, checked by its SHA-256. */
+export interface AiNodeImageView {
+  state: 'missing' | 'downloading' | 'ready' | 'failed';
+  version: string | null;
+  /** Downloaded so far, 0 to 1, while it downloads. */
+  progress: number | null;
+  message: string | null;
+}
+
+export interface AiNodesView {
+  nodes: AiNodeView[];
+  image: AiNodeImageView;
+  /** The nodes' network on this server, made the first time a node starts. */
+  network: { name: string; ready: boolean };
+}
 
 /** A virtual machine or an AI Node, and what it is given of the server. */
 export interface ResourceHolder {

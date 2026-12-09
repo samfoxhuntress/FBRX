@@ -6,18 +6,20 @@ import type { VirtualContext } from './context';
 const HOLDING: VmState[] = ['running', 'paused', 'shutting-down'];
 
 /**
- * What this server has and what its machines hold (2.8.0): the virtual machines, and the agents set to run in an AI
- * Node (none runs yet: nodes come later in 2.8.0, so they hold nothing until then). One count for the Overview, the
- * agent editor and, with the hives, the caps.
+ * What this server has and what its machines hold (2.8.0): the virtual machines and the AI Nodes, and the agents set
+ * to run in a node not made yet (holding nothing until it starts). One count for the Overview, the agent editor, the
+ * nodes' starts and, with the hives, the caps.
  */
 export async function serverResources(ctx: VirtualContext): Promise<ServerResources> {
   const [host, vms, pools] = await Promise.all([hostInfo(ctx.hv, ctx.version, ctx.config.sysRoot), ctx.hv.listVms(), ctx.hv.pools().catch(() => [])]);
   const images = pools.find((p) => p.role === 'images');
+  // A node's machine counts as the node; an agent whose node is not made yet counts too, holding nothing.
+  const agents = ctx.agents.list();
+  const made = new Set(vms.map((v) => v.aiNode).filter(Boolean));
   const holders: ResourceHolder[] = [
-    ...vms.map((v): ResourceHolder => ({ id: v.id, name: v.name, kind: 'vm', running: HOLDING.includes(v.state), cores: v.cpus, memoryMb: v.memoryMb, diskGb: v.diskGb })),
-    ...ctx.agents
-      .list()
-      .filter((a) => a.node)
+    ...vms.map((v): ResourceHolder => ({ id: v.id, name: v.aiNode ? (agents.find((a) => a.id === v.aiNode)?.name ?? v.name) : v.name, kind: v.aiNode ? 'node' : 'vm', running: HOLDING.includes(v.state), cores: v.cpus, memoryMb: v.memoryMb, diskGb: v.diskGb })),
+    ...agents
+      .filter((a) => a.node && !made.has(a.id))
       .map((a): ResourceHolder => ({ id: `agent:${a.id}`, name: a.name, kind: 'node', running: false, cores: a.node!.cores, memoryMb: a.node!.memoryGb * 1024, diskGb: a.node!.diskGb })),
   ];
   const holding = holders.filter((h) => h.running);

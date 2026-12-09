@@ -50,13 +50,17 @@ export function buildDomainXml(b: DomainBuild): string {
     `    <fbrx:vm xmlns:fbrx='${FBRX_NS}'>`,
     `      <fbrx:os>${spec.os}</fbrx:os>`,
     `      <fbrx:created>${esc(b.createdAt)}</fbrx:created>`,
+    spec.aiNode ? `      <fbrx:aiNode>${esc(spec.aiNode)}</fbrx:aiNode>` : '',
     `    </fbrx:vm>`,
     `  </metadata>`,
     `  <memory unit='MiB'>${spec.memoryMb}</memory>`,
     `  <currentMemory unit='MiB'>${spec.memoryMb}</currentMemory>`,
     `  <vcpu placement='static'>${spec.cpus}</vcpu>`,
+    // An AI Node's first-start setup reads where to fetch it from its serial number (cloud-init, NoCloud).
+    spec.smbiosSerial ? `  <sysinfo type='smbios'><system><entry name='serial'>${esc(spec.smbiosSerial)}</entry></system></sysinfo>` : '',
     `  <os${uefi ? " firmware='efi'" : ''}>`,
     `    <type arch='x86_64' machine='q35'>hvm</type>${firmware}`,
+    spec.smbiosSerial ? `    <smbios mode='sysinfo'/>` : '',
     `    <boot dev='hd'/>`,
     `    <boot dev='cdrom'/>`,
     `  </os>`,
@@ -121,6 +125,8 @@ export interface ParsedDomain {
   vncPort: number | null;
   hostdevs: string[];
   createdAt: string | null;
+  /** The agent whose AI Node this is (FBRX's own note), or null. */
+  aiNode: string | null;
 }
 
 const parser = new XMLParser({
@@ -188,6 +194,7 @@ export function parseDomainXml(xml: string): ParsedDomain {
       .filter((h: any) => h['@type'] === 'pci' && h.source?.address)
       .map((h: any) => pciAddress(h.source.address)),
     createdAt: text(meta.created) || null,
+    aiNode: text(meta.aiNode) || null,
     ...(() => {
       const o = startOrderOf(xml);
       return { startOrder: o.order, startDelaySec: o.delaySec };

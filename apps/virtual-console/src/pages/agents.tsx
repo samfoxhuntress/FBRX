@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, NODE_PRESET_WORDS, agentProblem, nodeFit, nodePresetLines, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
+import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, type AiNodesView, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, NODE_PRESET_WORDS, agentProblem, nodeFit, nodePresetLines, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, Modal, Select, Status, TextArea, Toggle, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
+import { NODE_STATE } from './ai-nodes';
 
 /**
  * The Agents tab (AI → Agents, 2.8.0): this server's named agents. Each runs Fabrix's own agent on one of the
@@ -57,7 +58,7 @@ function whoWords(a: ServerAgent): string {
 function runsWords(a: ServerAgent, v: ServerAgentsView): string {
   const r = a.runs;
   const model = r.model ? `, ${r.model}` : '';
-  const node = a.node ? ` in an AI Node (${a.node.cores} cores, ${a.node.memoryGb} GB, ${NODE_PRESET_WORDS[a.node.preset].title})` : '';
+  const node = a.node ? ` in an AI Node (${a.node.cores} ${a.node.cores === 1 ? 'core' : 'cores'}, ${a.node.memoryGb} GB, ${NODE_PRESET_WORDS[a.node.preset].title})` : '';
   if (r.kind === 'hermes') return `Hermes Agent${r.profile ? `, profile ${r.profile}` : ''}${model}${node}`;
   if (r.kind !== 'fabrix') return `${NODE_AI_APP_NAMES[r.kind]}${model}${node}`;
   const p = r.providerId ? (v.providers.find((x) => x.id === r.providerId)?.name ?? r.providerId) : 'this server’s AI';
@@ -71,6 +72,7 @@ export function AgentsTab() {
   const app = useApp();
   const admin = app.can('admin');
   const r = usePoll<ServerAgentsView>('/v1/agents', 30000);
+  const nodes = usePoll<AiNodesView>(r.data?.agents.some((a) => a.node) ? '/v1/ai-nodes' : null, 10000);
   const { run, busy } = useAction();
   const { confirm, dialog } = useConfirm();
   const [editing, setEditing] = useState<{ agent: ServerAgent; isNew: boolean } | null>(null);
@@ -109,6 +111,10 @@ export function AgentsTab() {
                   {a.id === FABRIX_AGENT_ID && <span className="fx-badge">this server’s own</span>}
                   {!a.on && <Status tone="neutral">off</Status>}
                   {v.mine.console.includes(a.id) && <Status tone="good">yours here</Status>}
+                  {a.node && (() => {
+                    const n = nodes.data?.nodes.find((x) => x.agentId === a.id);
+                    return n && <Status tone={NODE_STATE[n.state].tone}>AI Node {NODE_STATE[n.state].words}</Status>;
+                  })()}
                 </div>
                 {a.purpose && <div className="fx-secondary">{a.purpose}</div>}
                 <div className="fx-rowcard-sub">

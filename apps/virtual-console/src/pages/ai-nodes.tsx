@@ -1,0 +1,143 @@
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, type AiNodeState, type AiNodeView, type AiNodesView, type ServerResources } from '@fbrx/shared';
+import { Button, Callout, Card, Empty, Meter, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
+import { api } from '../api';
+import { useApp, usePoll } from '../state';
+
+/**
+ * Virtual machines → FBRX AI Nodes (2.8.0): the machines this server makes for the agents that run in a node of their
+ * own. Each is made from the FBRX AI Node image at its first start, on a network of the nodes' own, and keeps to its
+ * agent's preset. Agents are given a node, and its size and preset, under AI → Agents.
+ */
+
+export const NODE_STATE: Record<AiNodeState, { tone: StatusTone; words: string }> = {
+  'not-made': { tone: 'neutral', words: 'not made yet' },
+  'getting-image': { tone: 'busy', words: 'getting the image' },
+  stopped: { tone: 'neutral', words: 'stopped' },
+  starting: { tone: 'busy', words: 'starting' },
+  running: { tone: 'good', words: 'running' },
+  stopping: { tone: 'busy', words: 'stopping' },
+  failed: { tone: 'critical', words: 'failed' },
+};
+
+/** How it starts and stops, from its preset. */
+function startWords(n: AiNodeView): string {
+  const rules = NODE_PRESET_RULES[n.preset];
+  const m = rules.idleStopMinutes;
+  const idle = m >= 60 && m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'}` : `${m} minutes`;
+  const starts = n.adminStarts ? 'Starts only from here, by an administrator' : rules.start === 'alert' ? 'Starts when a chat needs it, with an alert each time' : 'Starts when a chat needs it';
+  return `${starts}; stops after ${idle} without one.`;
+}
+
+function whenWords(n: AiNodeView): string | null {
+  if (n.state === 'running') return [n.startedAt && `Started ${timeAgo(n.startedAt)}`, n.lastUsedAt && `last used ${timeAgo(n.lastUsedAt)}`].filter(Boolean).join(', ') || null;
+  return n.lastUsedAt ? `Last used ${timeAgo(n.lastUsedAt)}` : null;
+}
+
+export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
+  const app = useApp();
+  const admin = app.can('admin');
+  const r = usePoll<AiNodesView>('/v1/ai-nodes', 4000);
+  const res = usePoll<ServerResources>('/v1/resources', 15000);
+  const { run, busy } = useAction();
+  const { confirm, dialog } = useConfirm();
+  const v = r.data;
+  if (r.error && !v) return <Callout tone="critical">{r.error}</Callout>;
+  if (!v) return <Empty title="Loading…" />;
+  const act = (n: AiNodeView, what: 'start' | 'stop' | 'rebuild', done: string) =>
+    void run(`${what}-${n.agentId}`, () => api('POST', `/v1/ai-nodes/${n.agentId}/${what}`), done).then(() => void r.reload());
+  const rebuild = async (n: AiNodeView) => {
+    const ok = await confirm({
+      title: `Rebuild ${n.agentName}'s AI Node?`,
+      body: 'Its machine and disk are deleted, with anything the agent kept on it. The next start makes it again from the FBRX AI Node image.',
+      confirmLabel: 'Rebuild',
+      danger: true,
+    });
+    if (ok) act(n, 'rebuild', `${n.agentName}'s AI Node will be made again at its next start`);
+  };
+  const img = v.image;
+  const free = res.data?.free;
+  return (
+    <>
+      {dialog}
+      <Card
+        title="AI Nodes"
+        subtitle="A machine of its own for each agent that runs in one, made from the FBRX AI Node image at its first start. Nodes share a network of their own and keep to their agent's preset."
+        actions={admin && <Button size="sm" icon="plus" onClick={onAgents}>Add an AI Node</Button>}
+      >
+        {img.state === 'downloading' && (
+          <Callout tone="info" title={`Getting the FBRX AI Node image${img.version ? ` ${img.version}` : ''}`}>
+            <Meter value={Math.round((img.progress ?? 0) * 100)} label="Downloaded" />
+            <div className="fx-help">{Math.round((img.progress ?? 0) * 100)}%. The nodes start once it is here and checked.</div>
+          </Callout>
+        )}
+        {img.state === 'failed' && (
+          <Callout tone="critical" title="The FBRX AI Node image could not be got">
+            {img.message ?? 'Try starting a node again.'}
+          </Callout>
+        )}
+        {!v.nodes.length ? (
+          <Empty title="No AI Nodes yet">
+            {admin ? (
+              <>
+                Give an agent its own machine under <a onClick={onAgents}>AI → Agents</a>: change the agent, then choose Its own AI Node under Where it runs.
+              </>
+            ) : (
+              'An administrator gives an agent its own machine under AI → Agents.'
+            )}
+          </Empty>
+        ) : (
+          <div className="fx-rowcards">
+            {v.nodes.map((n) => {
+              const s = NODE_STATE[n.state];
+              const up = n.state === 'running';
+              const moving = s.tone === 'busy';
+              const when = whenWords(n);
+              return (
+                <div key={n.agentId} className={`fx-rowcard${n.state === 'not-made' || n.state === 'stopped' ? ' dim' : ''}`}>
+                  <div className="fx-rowcard-body">
+                    <div className="fx-row" style={{ gap: 8 }}>
+                      <b>{n.agentName}</b>
+                      <Status tone={s.tone}>{s.words}</Status>
+                      <span className="fx-badge">{NODE_PRESET_WORDS[n.preset].title}</span>
+                    </div>
+                    <div className="fx-rowcard-sub">
+                      {n.size.cores} {n.size.cores === 1 ? 'core' : 'cores'} · {n.size.memoryGb} GB of memory · {n.size.diskGb} GB disk
+                      {n.ip && (
+                        <>
+                          {' · '}
+                          <span className="mono">{n.ip}</span>
+                        </>
+                      )}
+                      {when && ` · ${when}`}
+                    </div>
+                    {n.message ? <div className="fx-rowcard-note" style={{ color: 'var(--critical)' }}>{n.message}</div> : <div className="fx-rowcard-note">{startWords(n)}</div>}
+                  </div>
+                  {admin && (
+                    <div className="fx-rowcard-actions">
+                      {up || n.state === 'stopping' ? (
+                        <Button size="sm" icon="power" loading={busy === `stop-${n.agentId}`} disabled={moving || !!busy} onClick={() => act(n, 'stop', `${n.agentName}'s AI Node is stopping`)}>
+                          Stop
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="primary" icon="play" loading={busy === `start-${n.agentId}`} disabled={moving || !!busy} onClick={() => act(n, 'start', `${n.agentName}'s AI Node is starting`)}>
+                          Start
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" icon="refresh" aria-label={`Rebuild ${n.agentName}'s AI Node`} title="Rebuild" disabled={moving || !!busy || n.state === 'not-made'} onClick={() => void rebuild(n)} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="fx-help" style={{ marginTop: 12 }}>
+          Network {AI_NODE_NETWORK.name} ({AI_NODE_NETWORK.subnet}){v.network.ready ? '' : ', made at the first start'}: the nodes reach this server and nothing else unless their preset allows it.
+          {img.state === 'ready' && (img.version ? ` Image: FBRX AI Node ${img.version}.` : ' Image: the one set for this server.')}
+          {img.state === 'missing' && ' The FBRX AI Node image downloads the first time a node starts.'}
+          {free && ` Free on this server now: ${free.cores} ${free.cores === 1 ? 'core' : 'cores'}, ${Math.round((free.memoryMb / 1024) * 10) / 10} GB of memory.`}
+        </div>
+      </Card>
+    </>
+  );
+}
