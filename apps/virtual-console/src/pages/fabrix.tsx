@@ -190,6 +190,12 @@ function Thread({ id, name, agents, onSent }: { id: string | null; name: string;
         ) : (
           messages.map((m) => <Message key={m.id} m={m} />)
         )}
+        {/* The last answer failed (an AI Node's provider out of credit, say): said here until the next message. */}
+        {!live && id && conv.data?.id === id && conv.data.failed && (
+          <Callout tone="warning" title="No answer">
+            {conv.data.failed.error}
+          </Callout>
+        )}
         {live && (
           <div className="vt-chat-msg">
             {step && (

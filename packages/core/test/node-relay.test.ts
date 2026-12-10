@@ -101,6 +101,7 @@ describe('The chat relay to AI Nodes, the core’s side', () => {
       await waitFor(() => kernel.call('ai.chat', { conversationId: first.conversationId, message: 'and the tests', agent }, console_).then(() => true, (e: Error) => (/already has a response/.test(e.message) ? null : Promise.reject(e))));
       await waitFor(async () => (await conv()).messages.filter((m) => m.role === 'assistant').length === 2);
       expect(asked[1]).toMatchObject({ prompt: 'and the tests', sessionId: 'node-chat-1' });
+      expect((await conv()).failed).toBeNull();
     } finally {
       await cleanup();
       server.close();
@@ -127,6 +128,33 @@ describe('The chat relay to AI Nodes, the core’s side', () => {
       expect(conv.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Done on the node', providerId: 'claude-code' });
     } finally {
       await cleanup();
+    }
+  });
+
+  it('keeps a failed answer on its chat, for a console that reads the chat, until the next message', async () => {
+    const path = join(dir, 'fails.sock');
+    let fail = true;
+    const { server } = await pretendVirtual(path, (_req, send, sock) => {
+      send(fail ? { result: { ok: false, text: '', sessionId: null, model: null, error: "Writer's AI provider has run out of credit. Your administrator has been told.", tokens: { input: 0, output: 0 } } } : { result: { ok: true, text: 'Here it is.', sessionId: 'w1', model: null, error: null, tokens: { input: 1, output: 1 } } });
+      sock.end();
+    });
+    process.env.FBRX_NODE_RELAY_SOCKET = path;
+    const { kernel, cleanup } = await makeKernel({ server: true });
+    delete process.env.FBRX_NODE_RELAY_SOCKET;
+    try {
+      const console_ = { origin: 'user' as const, actor: 'console:sam' };
+      const agent = { id: 'writer', name: 'Writer', node: { app: 'claude-code' as const, preset: 'trusted' as const } };
+      const { conversationId } = (await kernel.call('ai.chat', { message: 'draft the newsletter', agent }, console_)) as { conversationId: string };
+      const conv = () => kernel.call('ai.conversations.get', { id: conversationId }, console_) as Promise<OpenConversation>;
+      await waitFor(async () => (await conv()).failed);
+      expect((await conv()).failed).toEqual({ error: "Writer's AI provider has run out of credit. Your administrator has been told.", at: expect.any(String) });
+      fail = false;
+      await waitFor(() => kernel.call('ai.chat', { conversationId, message: 'try again', agent }, console_).then(() => true, (e: Error) => (/already has a response/.test(e.message) ? null : Promise.reject(e))));
+      await waitFor(async () => (await conv()).messages.some((m) => m.role === 'assistant'));
+      expect((await conv()).failed).toBeNull();
+    } finally {
+      await cleanup();
+      server.close();
     }
   });
 });

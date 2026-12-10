@@ -67,8 +67,8 @@ describe('An AI Node answering its server (the FBRX Server Node)', () => {
     expect(first.statusCode).toBe(200);
     const got = lines(first.body);
     expect(got.slice(0, -1)).toEqual([
-      { event: { kind: 'tool', id: expect.any(String), name: 'claude-code.Bash', input: { command: 'npm test' } } },
-      { event: { kind: 'tool-done', id: expect.any(String), name: 'claude-code.Bash', output: '12 passed', failed: false, durationMs: 900 } },
+      { event: { kind: 'tool', id: expect.any(String), name: 'Bash', input: { command: 'npm test' } } },
+      { event: { kind: 'tool-done', id: expect.any(String), name: 'Bash', output: '12 passed', failed: false, durationMs: 900 } },
       { event: { kind: 'text', text: 'All green.' } },
     ]);
     const result = got.at(-1)! as Extract<NodeRelayLine, { result: unknown }>;

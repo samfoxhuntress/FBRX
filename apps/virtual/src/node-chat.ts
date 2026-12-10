@@ -17,6 +17,8 @@ export async function nodeChat(o: { core: CoreLink; ask: NodeChatRequest; send: 
   let text = '';
   let answer: string | null = null;
   const sent = new Map<string, 'running' | 'done'>();
+  // The node's agent is the only one in its chat: its tools go by their own names (Bash, not claude-code.Bash).
+  const named = (name: string) => name.replace(/^(?:claude-code|codex|gemini|hermes)\./, '');
   let finish!: () => void;
   const finished = new Promise<void>((r) => (finish = r));
   let over = false;
@@ -37,11 +39,11 @@ export async function nodeChat(o: { core: CoreLink; ask: NodeChatRequest; send: 
     } else if (e.type === 'tool.updated') {
       const c = e.call;
       if (!sent.has(c.id)) {
-        o.send({ event: { kind: 'tool', id: c.id, name: c.name, input: c.input } });
+        o.send({ event: { kind: 'tool', id: c.id, name: named(c.name), input: c.input } });
         sent.set(c.id, 'running');
       }
       if ((c.status === 'succeeded' || c.status === 'failed' || c.status === 'denied') && sent.get(c.id) !== 'done') {
-        o.send({ event: { kind: 'tool-done', id: c.id, name: c.name, output: (c.output ?? c.error ?? '').slice(0, 4000), failed: c.status !== 'succeeded', durationMs: c.durationMs ?? null } });
+        o.send({ event: { kind: 'tool-done', id: c.id, name: named(c.name), output: (c.output ?? c.error ?? '').slice(0, 4000), failed: c.status !== 'succeeded', durationMs: c.durationMs ?? null } });
         sent.set(c.id, 'done');
       }
     } else if (e.type === 'message.completed' && e.message.role === 'assistant') {

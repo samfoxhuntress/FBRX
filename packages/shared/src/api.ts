@@ -249,6 +249,11 @@ export interface OpenConversation extends Conversation {
   /** FBRX Server: the agent on its Agents tab that this chat is with (2.8.0). */
   agent?: { id: string; name: string } | null;
   run: RunActivity | null;
+  /**
+   * The last answer in this chat failed, and why (until the next message): for a chat that is read rather than
+   * followed live (FBRX Server's console, phones), so the person is told.
+   */
+  failed?: { error: string; at: string } | null;
 }
 
 export interface TokenUsage {

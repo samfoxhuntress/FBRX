@@ -407,7 +407,7 @@ export function buildCoreApi(k: Kernel): Record<string, Handler> {
     'ai.conversations.get': (p) => {
       const { id } = IdSchema.parse(p);
       notPeerChat(id);
-      return { ...k.conversations.get(id), server: k.agent.serverOf(id), run: k.agent.activityIn(id), ...(k.server ? { agent: k.chatAgent(id) } : {}) };
+      return { ...k.conversations.get(id), server: k.agent.serverOf(id), run: k.agent.activityIn(id), failed: k.agent.failureIn(id), ...(k.server ? { agent: k.chatAgent(id) } : {}) };
     },
     'ai.conversations.rename': (p) => {
       const q = z.object({ id: z.string(), title: z.string() }).parse(p);

@@ -200,6 +200,8 @@ const UNTRUSTED_PREFIX =
  */
 export class AgentRuntime {
   private readonly runs = new Map<string, ActiveRun>();
+  /** Why each chat's last answer failed, until its next message. */
+  private readonly failures = new Map<string, { error: string; at: string }>();
   /** What each run is doing right now, by run id (kept from its first event to its last). */
   private readonly activity = new Map<string, RunActivity>();
 
@@ -432,7 +434,14 @@ export class AgentRuntime {
   }
 
   private emit(e: AgentEvent) {
+    if (e.type === 'run.started') this.failures.delete(e.conversationId);
+    else if (e.type === 'run.failed') this.failures.set(e.conversationId, { error: e.error, at: new Date().toISOString() });
     this.d.events.emit('agent', e.runId === null ? e : this.track(e, e.runId));
+  }
+
+  /** Why the last answer in this chat failed, until the next message (null: it did not). */
+  failureIn(conversationId: string): { error: string; at: string } | null {
+    return this.failures.get(conversationId) ?? null;
   }
 
   /** Gives a run's event the run's next sequence number and folds it into what the run is doing. */
