@@ -69,24 +69,28 @@ growpart:
   devices: [ "/" ]
 EOF
 
-# The image's /etc/resolv.conf points at systemd-resolved, which does not run while the image is built: this machine's
-# own name servers for the build, and Debian's setting put back at the end.
+# The install, run once inside the image. Its /etc/resolv.conf points at systemd-resolved, which does not run while
+# the image is built: this machine's own name servers stand in for the install, and Debian's link comes back after it
+# (virt-customize puts the link back after each command, so all of this is one command).
 DNS="$(awk '/^nameserver/ && $2 !~ /^127\./ { print "nameserver " $2 }' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null | sort -u)"
-printf '%s\n' "${DNS:-nameserver 10.0.2.3}" >"$WORK/resolv.conf"
+{
+  printf '%s\n' '#!/bin/sh' 'set -e'
+  printf '%s\n' 'if [ -e /etc/resolv.conf ] || [ -L /etc/resolv.conf ]; then mv /etc/resolv.conf /etc/resolv.conf.fbrx-build; fi'
+  printf 'printf "%%s\\n" %s >/etc/resolv.conf\n' "$(printf '%s\n' "${DNS:-nameserver 10.0.2.3}" | sed "s/.*/'&'/" | tr '\n' ' ')"
+  printf '%s\n' "trap 'rm -f /etc/resolv.conf; if [ -e /etc/resolv.conf.fbrx-build ] || [ -L /etc/resolv.conf.fbrx-build ]; then mv /etc/resolv.conf.fbrx-build /etc/resolv.conf; fi' EXIT"
+  printf '%s\n' "cd /root/$(basename "$BUNDLE")" './install.sh --roles node --yes --no-start' 'apt-get clean'
+} >"$WORK/install-node.sh"
 
 echo "Installing FBRX Server $VERSION in the node role"
 virt-customize -a "$WORK/node.qcow2" --network \
-  --run-command 'if [ -e /etc/resolv.conf ] || [ -L /etc/resolv.conf ]; then mv /etc/resolv.conf /etc/resolv.conf.fbrx-build; fi' \
-  --upload "$WORK/resolv.conf:/etc/resolv.conf" \
   --copy-in "$BUNDLE:/root" \
-  --run-command "cd /root/$(basename "$BUNDLE") && ./install.sh --roles node --yes --no-start" \
-  --run-command "rm -rf /root/$(basename "$BUNDLE")" \
+  --upload "$WORK/install-node.sh:/root/install-node.sh" \
+  --run-command 'sh /root/install-node.sh' \
+  --run-command "rm -rf /root/$(basename "$BUNDLE") /root/install-node.sh" \
   --uninstall openssh-server \
   --upload "$WORK/90-fbrx-server-node.cfg:/etc/cloud/cloud.cfg.d/90-fbrx-server-node.cfg" \
   --hostname fbrx-server-node \
   --run-command 'passwd -l root' \
-  --run-command 'apt-get clean' \
-  --run-command 'rm -f /etc/resolv.conf; if [ -e /etc/resolv.conf.fbrx-build ] || [ -L /etc/resolv.conf.fbrx-build ]; then mv /etc/resolv.conf.fbrx-build /etc/resolv.conf; fi' \
   --run-command 'cloud-init clean --logs --machine-id' \
   --run-command 'truncate -s 0 /etc/machine-id'
 
