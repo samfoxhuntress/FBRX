@@ -17,6 +17,11 @@ export interface LocalApiDeps {
   settings: SettingsService;
   log: Logger;
   appVersion: string;
+  /**
+   * FBRX Server (2.8.0): an AI Node's app reaching its AI provider, through FBRX Virtual (the console's token only).
+   * The provider's key is added there; the answer streams back.
+   */
+  forward?: (o: { providerId: string; path: string; req: IncomingMessage; res: ServerResponse; signal: AbortSignal }) => Promise<void>;
 }
 
 /**
@@ -205,6 +210,11 @@ export class LocalApiServer {
           this.sseClients.delete(res);
         });
         return;
+      }
+      const fwd = /^\/v1\/forward\/([a-z0-9][a-z0-9-_]{0,63})(\/.*)$/.exec(url.pathname);
+      if (fwd) {
+        if (scope !== 'console' || !this.d.forward) throw new CoreError('FORBIDDEN', 'Only FBRX Server’s console forwards to AI providers');
+        return await this.d.forward({ providerId: fwd[1]!, path: `${fwd[2]}${url.search}`, req, res, signal: hangUp.signal });
       }
       if (req.method !== 'POST') return this.json(res, 405, { error: { code: 'INVALID_ARGUMENT', message: 'Method not allowed' } });
       const body = await this.body(req);

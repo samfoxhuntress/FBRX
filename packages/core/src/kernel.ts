@@ -151,6 +151,8 @@ import { HermesConnection } from './ai/hermes-runner';
 import { CliAgentConnection } from './ai/cli-agents';
 import { hermesOverSocket } from './ai/hermes-socket';
 import { NodeRelayConnection, type NodeRelayEvent } from './ai/node-relay';
+import { forwardToProvider } from './ai/provider-forward';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ConversationStore } from './ai/conversations';
 import { AttachmentStore } from './ai/attachments';
 import { OutputFolder } from './docs/output-folder';
@@ -829,6 +831,20 @@ export class Kernel {
       settings: this.settings,
       log: L('localapi'),
       appVersion: this.platform.appVersion,
+      // FBRX Server (2.8.0): AI Nodes' apps reach their AI provider through FBRX Virtual, with the key added here.
+      ...(this.server
+        ? {
+            forward: async (o: { providerId: string; path: string; req: IncomingMessage; res: ServerResponse; signal: AbortSignal }) => {
+              const provider = this.providers.configs().find((x) => x.id === o.providerId);
+              if (!provider) {
+                o.res.writeHead(404, { 'content-type': 'application/json' });
+                return void o.res.end(JSON.stringify({ error: { type: 'fbrx_forward', message: `This server has no AI provider ${o.providerId}` } }));
+              }
+              const key = provider.apiKeySecret && this.vault.isUnlocked ? (this.vault.get(provider.apiKeySecret) ?? null) : null;
+              await forwardToProvider({ provider, key, block: this.providers.blockReason(provider), path: o.path, req: o.req, res: o.res, signal: o.signal });
+            },
+          }
+        : {}),
     });
     this.services = new ServiceManager(L('services'), this.events, () => this.audit);
 
