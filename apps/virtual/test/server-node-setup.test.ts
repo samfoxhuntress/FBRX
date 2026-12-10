@@ -45,14 +45,15 @@ describe('The FBRX Server Node’s first-start setup', () => {
     const root = mkdtempSync(join(tmpdir(), 'fbrx-node-setup-'));
     dirs.push(root);
     const at = (p: string) => join(root, p);
-    for (const d of ['etc/fbrx-server-node', 'etc/fbrx-virtual', 'dev', 'var/lib/fbrx-core', 'var/lib/fbrx-hermes']) mkdirSync(at(d), { recursive: true });
+    for (const d of ['etc/fbrx-server-node', 'etc/fbrx-virtual', 'etc/fbrx-core', 'dev', 'var/lib/fbrx-core', 'var/lib/fbrx-hermes']) mkdirSync(at(d), { recursive: true });
+    writeFileSync(at('etc/fbrx-core/fbrx-core.env'), 'FBRX_SERVER_ROLES=node,ai\n');
     writeFileSync(at('etc/fbrx-server-node/node.json'), JSON.stringify(good));
     writeFileSync(at('etc/fbrx-virtual/fbrx-virtual.env'), 'FBRX_V_PORT=9443\nFBRX_V_ROLES=node,ai\n');
     writeFileSync(at('etc/fstab'), 'UUID=root / ext4 errors=remount-ro 0 1\n');
     writeFileSync(at('etc/fbrx-server-release'), 'NAME="FBRX Server"\nVERSION="2.8.0"\n');
     writeFileSync(at('dev/data'), '');
     writeFileSync(at('var/lib/fbrx-core/settings.json'), '{"first":true}');
-    const paths = { settings: at('etc/fbrx-server-node/node.json'), dataDisk: at('dev/data'), data: at('var/lib/fbrx-node'), fstab: at('etc/fstab'), virtualEnv: at('etc/fbrx-virtual/fbrx-virtual.env'), release: at('etc/fbrx-server-release') };
+    const paths = { settings: at('etc/fbrx-server-node/node.json'), dataDisk: at('dev/data'), data: at('var/lib/fbrx-node'), fstab: at('etc/fstab'), virtualEnv: at('etc/fbrx-virtual/fbrx-virtual.env'), coreEnv: at('etc/fbrx-core/fbrx-core.env'), release: at('etc/fbrx-server-release') };
     const onData = [
       { dir: at('var/lib/fbrx-core'), sub: 'core', owner: 'fbrx-core', mode: '0700' },
       { dir: at('var/lib/fbrx-hermes'), sub: 'hermes', owner: 'fbrx-hermes', mode: '0700' },
@@ -93,6 +94,7 @@ describe('The FBRX Server Node’s first-start setup', () => {
     expect(readFileSync(at('etc/fstab'), 'utf8')).toContain(`UUID=data-uuid ${at('var/lib/fbrx-node')} ext4 defaults,nofail 0 2`);
     expect(readFileSync(at('var/lib/fbrx-node/core/settings.json'), 'utf8')).toBe('{"first":true}');
     expect(readFileSync(at('etc/fbrx-virtual/fbrx-virtual.env'), 'utf8')).toBe(`FBRX_V_PORT=9443\nFBRX_V_ROLES=node,ai\nFBRX_V_NODE_SETTINGS=${at('etc/fbrx-server-node/node.json')}\n`);
+    expect(readFileSync(at('etc/fbrx-core/fbrx-core.env'), 'utf8')).toBe('FBRX_SERVER_ROLES=node,ai\nFBRX_NODE=1\n');
     expect(JSON.parse(readFileSync(at('var/lib/fbrx-node/setup.json'), 'utf8'))).toMatchObject({ agent: 'coder', freshData: true });
 
     // Rebuilt: a new system with the image's first settings, the agent's data disk as it was. Nothing is formatted or

@@ -791,6 +791,49 @@ export const AgentRunSpecSchema = z.object({
 export type AgentRunSpec = z.infer<typeof AgentRunSpecSchema>;
 
 /**
+ * The chat relay to AI Nodes (2.8.0). The server's core asks FBRX Virtual, through a socket only the core may open, to
+ * have an agent's node answer: one request line, then lines back as the answer is written. FBRX Virtual passes the
+ * message on to the node (whose own FBRX runs the agent) in the same lines, and adds the node's state while it starts
+ * or waits.
+ */
+export interface NodeRelayRequest {
+  /** The agent: how it runs is the server's own settings for it, never the asker's. */
+  agent: string;
+  /** The chat on the server, for the logs. */
+  conversationId: string;
+  prompt: string;
+  /** The node's own chat for this one, from its last answer (null: a new one). */
+  sessionId: string | null;
+  /** Who asks, for the audit. */
+  actor: string;
+}
+
+/** What the agent did, as it happened: text it wrote, and tools it used. */
+export type NodeRunEvent =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; id?: string; name: string; input: unknown }
+  | { kind: 'tool-done'; id?: string; name?: string; output: string; failed: boolean; durationMs: number | null };
+
+export interface NodeRunResult {
+  ok: boolean;
+  text: string;
+  sessionId: string | null;
+  model: string | null;
+  error: string | null;
+  tokens: { input: number; output: number };
+}
+
+/** One line back: what the agent did, the node's state in words (starting, waiting), then how it ended. */
+export type NodeRelayLine = { event: NodeRunEvent } | { status: string } | { result: NodeRunResult };
+
+/** What the server asks a node (POST /v1/node/chat): the message, with the agent as the server runs it. */
+export interface NodeChatRequest {
+  agent: AgentRunSpec;
+  prompt: string;
+  sessionId: string | null;
+}
+
+/**
  * What FBRX Server's console tells its core about computers' chats (2.8.0; Hermes Agent's alone before): the agents,
  * and which answers whom. `all`: the agent for every computer's chats when none below is; on each computer (by its FBRX
  * Mesh id), the agent for each of these people of the directory. Nobody matched, and no `all`: no agent is given.

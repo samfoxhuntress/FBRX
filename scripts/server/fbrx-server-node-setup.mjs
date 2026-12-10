@@ -19,6 +19,7 @@ export const PATHS = {
   data: '/var/lib/fbrx-node',
   fstab: '/etc/fstab',
   virtualEnv: '/etc/fbrx-virtual/fbrx-virtual.env',
+  coreEnv: '/etc/fbrx-core/fbrx-core.env',
   release: '/etc/fbrx-server-release',
 };
 
@@ -126,6 +127,8 @@ export function setup({ run, ok = (cmd, args) => { try { return run(cmd, args); 
 
   // The console runs as a node: no hypervisor, its people's sign-ins checked by the server.
   if (existsSync(paths.virtualEnv)) writeFileSync(paths.virtualEnv, withEnv(readFileSync(paths.virtualEnv, 'utf8'), { FBRX_V_ROLES: 'node,ai', FBRX_V_NODE_SETTINGS: paths.settings }));
+  // The core runs the agent its server's chats name, right here.
+  if (existsSync(paths.coreEnv)) writeFileSync(paths.coreEnv, withEnv(readFileSync(paths.coreEnv, 'utf8'), { FBRX_NODE: '1' }));
 
   // Nobody signs in with a local password or SSH.
   ok('systemctl', ['mask', '--now', 'ssh.service', 'ssh.socket']);

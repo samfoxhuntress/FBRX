@@ -29,6 +29,8 @@ import {
   CORE_PRINCIPLES,
   PERSONA_END,
   type EffectiveInstructions,
+  type NodeRelayRequest,
+  type NodeRunResult,
 } from '@fbrx/shared';
 import { CoreError, errorMessage } from '../errors';
 import type { AuditLog } from '../audit/audit-log';
@@ -47,6 +49,7 @@ import type { ProviderImage, ProviderMessage, ProviderTool, ProviderToolCall } f
 import type { AttachmentStore } from './attachments';
 import type { HermesRunResult, HermesStreamEvent } from './hermes-runner';
 import type { OutsideEvent, OutsideRunResult } from './cli-agents';
+import type { NodeRelayEvent } from './node-relay';
 import type { ServerChatRead, ServerChatStarted } from '../mesh/server-chat';
 import { formatBytes } from '../util/misc';
 import { learnerConcern, learnerPrompt, type LearnerConcern } from './learner';
@@ -126,6 +129,21 @@ function withAgent(p: ChatParams): ChatParams {
     ...(instructions ? { instructions } : {}),
     ...(tools && tools !== 'all' ? { limits: { ...p.limits, tools } } : {}),
   };
+}
+
+/** Who answers when it is not this core's own agent: how to run it, and its session for this chat. */
+interface OutsideRunner {
+  /** What the chat's messages, tools and audit say answered: hermes, an app, or node. */
+  kind: string;
+  who: string;
+  model: string | null;
+  sessionId: string | null;
+  /** A chat it has not been in yet starts with what FBRX knows about this computer (not for AI Nodes). */
+  brief: boolean;
+  run: (o: { prompt: string; sessionId: string | null; signal: AbortSignal; onEvent: (e: OutsideEvent | { kind: 'status'; text: string }) => void }) => Promise<Pick<OutsideRunResult, 'ok' | 'text' | 'sessionId' | 'model' | 'error' | 'tokens'>>;
+  remember: (sessionId: string) => void;
+  /** More for the audit (Hermes Agent's profile, the node's agent). */
+  audit: Record<string, unknown>;
 }
 
 export interface RunResult {
@@ -236,6 +254,11 @@ export class AgentRuntime {
        * This core is FBRX Server's: Hermes Agent answers whom the server allows (ChatParams.hermes), not by edition.
        */
       onServer?: boolean;
+      /**
+       * This core is an AI Node's (the FBRX Server Node, 2.8.0): the agent its server's chats name runs right here, as
+       * the server's settings for it say (FBRX's own agent, Hermes Agent or an app), under the node's preset.
+       */
+      onNode?: boolean;
       /** FBRX Endpoint Essentials: the AI stays on this computer (no chats on a server, no Mesh Assist). */
       localOnly?: () => boolean;
       hermes?: {
@@ -251,6 +274,15 @@ export class AgentRuntime {
         run: (app: CliAgent, o: { prompt: string; sessionId?: string | null; model?: string | null; cwd: string; signal: AbortSignal; onEvent: (e: OutsideEvent) => void }) => Promise<OutsideRunResult>;
         session: (app: CliAgent, conversationId: string) => string | null;
         remember: (app: CliAgent, conversationId: string, sessionId: string) => void;
+      };
+      /**
+       * FBRX Server (2.8.0): agents in AI Nodes of their own. Their chats go to FBRX Virtual, which has the node answer
+       * (node-relay.ts); the node's own chat for each chat here is kept to carry on in.
+       */
+      nodes?: {
+        run: (r: NodeRelayRequest, o: { signal: AbortSignal; onEvent: (e: NodeRelayEvent) => void }) => Promise<NodeRunResult>;
+        session: (agentId: string, conversationId: string) => string | null;
+        remember: (agentId: string, conversationId: string, sessionId: string) => void;
       };
       /**
        * What an agent from outside (Hermes Agent, an app) is told at the start of a chat: where it answers, FBRX's
@@ -294,8 +326,12 @@ export class AgentRuntime {
 
   /** Starts a run and returns immediately; progress streams as `agent` events. */
   start(chat: ChatParams): { runId: string; conversationId: string; done: Promise<RunResult> } {
-    // An agent in an AI Node of its own runs there, never on the host: nothing answers in its place.
-    if (chat.agent?.node) throw new CoreError('UNAVAILABLE', `${chat.agent.name} runs in an AI Node of its own, and that node is not running`);
+    // An agent in an AI Node of its own runs there, never on the host: its node answers, or nothing does. On the node
+    // itself, it runs here: an app or Hermes Agent as its server says, or FBRX's own agent as any chat here.
+    const here = this.d.onNode && chat.agent?.node ? chat.agent.node : null;
+    const local: OutsideAgent | null = !here || here.app === 'fabrix' ? null : here.app === 'hermes' ? { kind: 'hermes', ...(chat.agent!.hermes?.profile ? { profile: chat.agent!.hermes.profile } : {}), ...(chat.agent!.hermes?.model ? { model: chat.agent!.hermes.model } : {}) } : { kind: here.app, ...(chat.agent!.model ? { model: chat.agent!.model } : {}) };
+    const inNode = chat.agent?.node && !this.d.onNode ? chat.agent : null;
+    if (inNode && !this.d.nodes) throw new CoreError('UNAVAILABLE', `${inNode.name} runs in an AI Node of its own, and that node is not running`);
     const p = withAgent(chat);
     const text = p.message.trim();
     // What is attached is checked before anything is made, so a missing file stops the message here.
@@ -325,7 +361,8 @@ export class AgentRuntime {
     }
     // The agents behind this chat, in order (FBRX's own, Hermes Agent). FBRX's own model is resolved first so a
     // configuration error reaches the caller at once, unless another agent can answer instead.
-    const chain = server ? [] : this.chain(p);
+    if (inNode && attached.length) throw new CoreError('INVALID_ARGUMENT', `${inNode.name} runs in an AI Node of its own: it takes text only for now`);
+    const chain = server || inNode ? [] : local ? [local] : this.chain(p);
     let resolved: ReturnType<ProviderManager['resolve']> | null = null;
     if (chain.some((c) => c.kind === 'fbrx')) {
       try {
@@ -352,7 +389,7 @@ export class AgentRuntime {
     const runId = newId('run');
     const controller = new AbortController();
     if (server && !this.d.server!.link(conversationId)) this.d.server!.setLink(conversationId, { server, chat: null });
-    const done = (server ? this.executeServer(runId, conversationId, text, server, p, controller) : this.runChain(runId, conversationId, text, files, agents, resolved, p, controller)).finally(() => this.runs.delete(runId));
+    const done = (server ? this.executeServer(runId, conversationId, text, server, p, controller) : inNode ? this.executeNode(runId, conversationId, text, inNode, p, controller) : this.runChain(runId, conversationId, text, files, agents, resolved, p, controller)).finally(() => this.runs.delete(runId));
     this.runs.set(runId, { runId, conversationId, controller, done });
     return { runId, conversationId, done };
   }
@@ -1073,16 +1110,57 @@ export class AgentRuntime {
 
   /**
    * Hermes Agent, or a command-line app (Claude Code, Codex, Gemini CLI), answers this message: FBRX runs its command
-   * line (in its session for this chat, so it remembers the chat) and shows what it writes and every tool it runs, as
-   * it happens, in the same chat. The answer is kept in the chat like any other; what it does through FBRX OS's own
-   * tools goes through FBRX's checks. A chat it has not been in yet starts with what FBRX knows (brief) and what was
-   * said so far; it keeps its own history after.
+   * line (in its session for this chat, so it remembers the chat). See runOutside.
    */
-  private async executeOutside(runId: string, conversationId: string, text: string, files: AttachmentInfo[], c: OutsideAgent, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
-    const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  private executeOutside(runId: string, conversationId: string, text: string, files: AttachmentInfo[], c: OutsideAgent, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
     const app = c.kind === 'hermes' ? null : c.kind;
-    const who = outsideName(c.kind);
-    const label = c.model || who;
+    const runner: OutsideRunner = {
+      kind: c.kind,
+      who: outsideName(c.kind),
+      model: c.model || null,
+      sessionId: app ? this.d.cli!.session(app, conversationId) : this.d.hermes!.session(conversationId),
+      brief: true,
+      run: (o) => {
+        const common = { ...o, model: c.model || null, cwd: this.d.workspace };
+        return app ? this.d.cli!.run(app, common) : this.d.hermes!.run({ ...common, profile: c.kind === 'hermes' ? c.profile || null : null });
+      },
+      remember: (sessionId) => (app ? this.d.cli!.remember(app, conversationId, sessionId) : this.d.hermes!.remember(conversationId, sessionId)),
+      audit: c.kind === 'hermes' && c.profile ? { profile: c.profile } : {},
+    };
+    return this.runOutside(runId, conversationId, text, files, runner, p, controller, final);
+  }
+
+  /**
+   * An agent in an AI Node of its own (FBRX Server, 2.8.0): FBRX Virtual starts the node as its preset allows and
+   * passes the message on, and the node's own FBRX runs the agent. Its answer, its tools and the node's state show in
+   * this chat as they come; the node keeps its own chat for this one.
+   */
+  private executeNode(runId: string, conversationId: string, text: string, a: AgentRunSpec, p: ChatParams, controller: AbortController): Promise<RunResult> {
+    const nodes = this.d.nodes!;
+    const runner: OutsideRunner = {
+      kind: 'node',
+      who: a.name,
+      model: null,
+      sessionId: nodes.session(a.id, conversationId),
+      brief: false,
+      run: (o) => nodes.run({ agent: a.id, conversationId, prompt: o.prompt, sessionId: o.sessionId, actor: p.actor }, { signal: o.signal, onEvent: o.onEvent }),
+      remember: (sessionId) => nodes.remember(a.id, conversationId, sessionId),
+      audit: { agent: a.id, node: a.node?.app ?? null },
+    };
+    return this.runOutside(runId, conversationId, text, [], runner, p, controller, true);
+  }
+
+  /**
+   * An agent outside this core answers (Hermes Agent, an app, an AI Node), and shows what it writes and every tool it
+   * runs, as it happens, in the same chat. The answer is kept in the chat like any other; what it does through FBRX
+   * OS's own tools goes through FBRX's checks. A chat it has not been in yet starts with what FBRX knows (brief) and
+   * what was said so far; it keeps its own history after.
+   */
+  private async runOutside(runId: string, conversationId: string, text: string, files: AttachmentInfo[], r0: OutsideRunner, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
+    const c = { kind: r0.kind };
+    const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+    const who = r0.who;
+    const label = r0.model || who;
     this.emit({ type: 'run.started', runId, conversationId, providerId: c.kind, model: label });
     // The person's message, once (another agent may have tried it already).
     const before = this.d.store.messages(conversationId);
@@ -1090,7 +1168,7 @@ export class AgentRuntime {
     if (!(lastMsg?.role === 'user' && lastMsg.content === text && sameFiles(lastMsg.attachments ?? [], files))) {
       this.d.store.append(conversationId, { role: 'user', content: text, ...(files.length ? { attachments: files } : {}) });
     }
-    const sessionId = app ? this.d.cli!.session(app, conversationId) : this.d.hermes!.session(conversationId);
+    const sessionId = r0.sessionId;
     // A chat it has not been in yet: what was said so far comes with the message (it keeps its own history after).
     const earlier = sessionId ? [] : before.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim()).filter((m) => !(m === lastMsg && m.role === 'user' && m.content === text));
     let transcript = '';
@@ -1099,7 +1177,7 @@ export class AgentRuntime {
       if (transcript.length + line.length > 6000) break;
       transcript = line + transcript;
     }
-    const brief = sessionId ? '' : (this.d.brief?.() ?? '');
+    const brief = sessionId || !r0.brief ? '' : (this.d.brief?.() ?? '');
     const prompt = [
       brief,
       transcript && `This chat so far, for context:\n${transcript}`,
@@ -1113,8 +1191,10 @@ export class AgentRuntime {
     let step = 0;
     const progress = (phase: AgentPhase, detail: string) => this.emit({ type: 'run.progress', runId, conversationId, step, maxSteps: 0, phase, detail, usage });
     progress('model', `Asking ${who}`);
-    const onEvent = (e: OutsideEvent) => {
-      if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
+    const onEvent = (e: OutsideEvent | { kind: 'status'; text: string }) => {
+      // The node's state while it starts or waits (AI Nodes).
+      if (e.kind === 'status') progress('model', e.text);
+      else if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
       else if (e.kind === 'tool') {
         step++;
         const call: ToolCallRecord & { ref?: string } = { id: newId('call'), name: `${c.kind}.${e.name}`, input: e.input, status: 'running', ...(e.id ? { ref: e.id } : {}) };
@@ -1131,16 +1211,12 @@ export class AgentRuntime {
         progress('model', `${who} is working`);
       }
     };
-    const common = { prompt, sessionId, model: c.model || null, cwd: this.d.workspace, signal: controller.signal, onEvent };
-    const r: OutsideRunResult = app ? await this.d.cli!.run(app, common) : await this.d.hermes!.run({ ...common, profile: c.kind === 'hermes' ? c.profile || null : null });
-    if (r.sessionId) {
-      if (app) this.d.cli!.remember(app, conversationId, r.sessionId);
-      else this.d.hermes!.remember(conversationId, r.sessionId);
-    }
+    const r = await r0.run({ prompt, sessionId, signal: controller.signal, onEvent });
+    if (r.sessionId) r0.remember(r.sessionId);
     usage.inputTokens = r.tokens.input;
     usage.outputTokens = r.tokens.output;
     // Under the answer, the chat says who wrote it, and the model it used.
-    const model = `${who}${r.model ?? c.model ? ` · ${r.model ?? c.model}` : ''}`;
+    const model = `${who}${r.model ?? r0.model ? ` · ${r.model ?? r0.model}` : ''}`;
     for (const call of calls) if (call.status === 'running') Object.assign(call, { status: 'failed', error: r.error ?? 'Stopped' });
     const shown = calls.map(shownCall);
     const cancelled = controller.signal.aborted;
@@ -1152,7 +1228,7 @@ export class AgentRuntime {
     }
     if (r.ok) {
       this.emit({ type: 'run.completed', runId, conversationId, steps: step, usage });
-      this.d.audit.append({ category: 'agent', action: 'run.completed', actor: p.actor, target: conversationId, outcome: 'success', details: { runId, origin: p.origin, provider: c.kind, model, steps: step, toolCalls: calls.length, usage, ...(c.kind === 'hermes' && c.profile ? { profile: c.profile } : {}) } });
+      this.d.audit.append({ category: 'agent', action: 'run.completed', actor: p.actor, target: conversationId, outcome: 'success', details: { runId, origin: p.origin, provider: c.kind, model, steps: step, toolCalls: calls.length, usage, ...r0.audit } });
       return { runId, conversationId, answer: r.text, steps: step, usage, status: 'completed' };
     }
     const error = r.error ?? `${who} did not answer`;

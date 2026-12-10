@@ -57,6 +57,7 @@ import {
   type ChatServerAgents,
   type AgentComputers,
   type AgentRunSpec,
+  type NodeRelayRequest,
 } from '@fbrx/shared';
 import { AppRegistry, HANDOVER_FILE } from './apps/app-registry';
 import { ComputerLearning } from './ai/learning';
@@ -149,6 +150,7 @@ import { hermesHome, previewOf, readHermes, secretName } from './aicoord/agent-i
 import { HermesConnection } from './ai/hermes-runner';
 import { CliAgentConnection } from './ai/cli-agents';
 import { hermesOverSocket } from './ai/hermes-socket';
+import { NodeRelayConnection, type NodeRelayEvent } from './ai/node-relay';
 import { ConversationStore } from './ai/conversations';
 import { AttachmentStore } from './ai/attachments';
 import { OutputFolder } from './docs/output-folder';
@@ -252,10 +254,12 @@ export class Kernel {
   readonly db: Db;
   readonly meta: MetaStore;
   /** Hermes Agent on this computer, as an agent behind the chat (Settings → Agent → Agents for the chat). */
-  /** Hermes Agent; on FBRX Server in an account of its own, through the socket its service unit names (2.7.1). */
   /** Claude Code, Codex and Gemini CLI on this computer, behind the chat (2.8.0). */
   readonly cliAgents = new CliAgentConnection();
+  /** Hermes Agent; on FBRX Server in an account of its own, through the socket its service unit names (2.7.1). */
   readonly hermes = new HermesConnection(process.env.FBRX_HERMES_SOCKET ? { runner: { spawn: hermesOverSocket(process.env.FBRX_HERMES_SOCKET) } } : {});
+  /** AI Nodes on FBRX Server (2.8.0): their chats go to FBRX Virtual, through the socket the service unit names. */
+  readonly nodeRelay = process.env.FBRX_NODE_RELAY_SOCKET ? new NodeRelayConnection({ socketPath: process.env.FBRX_NODE_RELAY_SOCKET }) : null;
   /** AI use on this computer by month (the AI usage page and the monthly cloud AI budget). */
   readonly usage: UsageLedger;
   readonly settings: SettingsService;
@@ -552,6 +556,8 @@ export class Kernel {
         handoff: (h) => this.assist.handoff(h),
       },
       onServer: this.server,
+      // An AI Node's core (FBRX Server Node: its setup says so): it runs the agent its server's chats name.
+      onNode: this.server && process.env.FBRX_NODE === '1',
       localOnly: () => this.localOnlyAi(),
       // Hermes Agent behind the chat: its session for each chat is kept here, to carry on in.
       hermes: {
@@ -566,6 +572,16 @@ export class Kernel {
         remember: (app, conversationId, sessionId) => this.meta.set(`cli.session.${app}.${conversationId}`, sessionId),
       },
       brief: () => this.outsideBrief(),
+      // Agents in AI Nodes (FBRX Server): FBRX Virtual has the node answer; the node's chat for each chat is kept here.
+      ...(this.server && this.nodeRelay
+        ? {
+            nodes: {
+              run: (r: NodeRelayRequest, o: { signal: AbortSignal; onEvent: (e: NodeRelayEvent) => void }) => this.nodeRelay!.run(r, o),
+              session: (agentId: string, conversationId: string) => this.meta.get<string>(`node.session.${agentId}.${conversationId}`),
+              remember: (agentId: string, conversationId: string, sessionId: string) => this.meta.set(`node.session.${agentId}.${conversationId}`, sessionId),
+            },
+          }
+        : {}),
       // Chats on an FBRX Server: FBRX Endpoint only (a server, Digger and View chat here).
       ...(this.server || this.sideApp
         ? {}
