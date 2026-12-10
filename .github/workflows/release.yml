@@ -131,6 +131,20 @@ jobs:
           path: server-resources
           compression-level: 0
           if-no-files-found: error
+      # Not packed into the FBRX Endpoint installers: servers download it themselves, from beside the bundle.
+      - name: Build the FBRX Server Node image (Debian 13's cloud image with FBRX Server in the node role)
+        run: |
+          sudo apt-get install -y -qq qemu-utils libguestfs-tools >/dev/null
+          sudo env "PATH=$PATH" scripts/server/build-node-image.sh
+          sudo chown -R "$(id -u):$(id -g)" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-node
+          path: |
+            dist/fbrx-server-node-*-amd64.qcow2
+            dist/fbrx-server-node-*-amd64.qcow2.sha256
+          compression-level: 0
+          if-no-files-found: error
 
   desktop:
     needs: [meta, server]
@@ -276,6 +290,10 @@ jobs:
         with:
           name: server-resources
           path: server-resources
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-node
+          path: server-node
       - name: GitHub release
         if: github.ref_type == 'tag' || inputs.release
         uses: softprops/action-gh-release@v2
@@ -287,6 +305,7 @@ jobs:
           files: |
             dist-release/*
             server-resources/fbrx-server-*
+            server-node/fbrx-server-node-*
           prerelease: ${{ needs.meta.outputs.channel != 'stable' }}
           generate_release_notes: true
       - name: Push to the FBRX control plane

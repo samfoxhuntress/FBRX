@@ -27,7 +27,7 @@ only, never from an app store ([STORES.md](STORES.md)).
 2. Merge into `main` (the default branch: installed copies read `release.json` from it).
 3. Tag that commit `v<version>` and push the tag, or run the **Release** workflow on `main` (Actions → Release →
    Run workflow) with *channel* `stable` and *Also publish a GitHub release* ticked, which creates the tag itself. It
-   builds the Mac, Windows and Linux installers, the FBRX Server ISO and bundle and the FBRX Command image, and publishes them
+   builds the Mac, Windows and Linux installers, the FBRX Server ISO, bundle and node image and the FBRX Command image, and publishes them
    as a GitHub release named after the version (a version with a `-` in it, such as `2.0.0-beta.1`, or the beta or
    dev channel, is published as a pre-release).
 

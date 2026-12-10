@@ -13,6 +13,8 @@
 #   sudo ./install.sh --roles virtual,ai,command
 #                                     also run your organization's FBRX Command (its own console on port 8787)
 #   sudo ./install.sh --bridge eno1   also put virtual machines straight onto your network through eno1 (after a reboot)
+#   sudo ./install.sh --roles node    an FBRX Server Node: one AI agent's machine of its own, made by its FBRX Server
+#                                     (the FBRX Server Node image is built this way)
 #   sudo ./install.sh --uninstall     take FBRX Server off again (virtual machines and their disks stay)
 #
 # The FBRX Server ISO runs this at the end of the Debian installer (--no-start).
@@ -43,7 +45,7 @@ CMD_USER=fbrx-command
 NODE_MAJOR=22
 # Roles this installer sets up. Planned roles (dns) come with later releases.
 # "directory" is still accepted (it was a role before the directory was always on) and changes nothing.
-AVAILABLE_ROLES="virtual ai gate minidome time command files directory"
+AVAILABLE_ROLES="virtual ai gate minidome time command files directory node"
 PLANNED_ROLES="dns"
 
 BUNDLE=""
@@ -168,6 +170,13 @@ has_role() { case ",$ROLE_LIST," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 with_role() { if has_role "$1"; then printf '%s' "$2"; fi; }
 if has_role minidome && ! has_role gate; then die "FBRX MiniDome watches the network through FBRX Gate: use --roles …,gate,minidome"; fi
 if has_role time && ! has_role virtual; then die "FBRX Time copies and checks images with the hypervisor: use --roles virtual,…,time"; fi
+# An FBRX Server Node runs its agent (the FBRX core, the ai role) and its console, and nothing else.
+if has_role node; then
+  for r in ${ROLE_LIST//,/ }; do
+    case "$r" in node | ai) ;; *) die "An FBRX Server Node runs its agent and nothing else: use --roles node (not $r)" ;; esac
+  done
+  ROLE_LIST="node,ai"
+fi
 
 confirm() {
   [ "$YES" -eq 1 ] && return 0
@@ -210,7 +219,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
   fi
   systemctl disable fbrx-server-firstboot.service 2>/dev/null || true
   rm -f /etc/systemd/system/fbrx-server-firstboot.service /etc/issue.d/fbrx-server-firstboot.issue
-  rm -f "$UNIT" "$CORE_UNIT" "$HERMES_SOCKET_UNIT" "$HERMES_UNIT" "$CMD_UNIT" "$GATE_UNIT" /usr/local/sbin/fbrx-server /usr/local/sbin/fbrx-gate /etc/fbrx-server-release /etc/issue.d/fbrx-virtual-setup.issue /etc/modules-load.d/fbrx-vfio.conf /etc/motd.d/fbrx-server 2>/dev/null || true
+  rm -f "$UNIT" "$CORE_UNIT" "$HERMES_SOCKET_UNIT" "$HERMES_UNIT" "$CMD_UNIT" "$GATE_UNIT" /usr/local/sbin/fbrx-server /usr/local/sbin/fbrx-gate /usr/local/sbin/fbrx-server-node-setup /etc/fbrx-server-release /etc/issue.d/fbrx-virtual-setup.issue /etc/modules-load.d/fbrx-vfio.conf /etc/motd.d/fbrx-server 2>/dev/null || true
   rm -rf "$APP"
   if [ -f /etc/default/grub.d/fbrx-server.cfg ]; then
     rm -f /etc/default/grub.d/fbrx-server.cfg
@@ -269,6 +278,7 @@ BUNDLE="$(cd "$BUNDLE" && pwd)"
 if has_role ai && [ ! -f "$BUNDLE/fbrx-core/core.mjs" ]; then die "This bundle has no FBRX core (fbrx-core/core.mjs) for the ai role: use a newer bundle, or --roles virtual"; fi
 if has_role gate && [ ! -f "$BUNDLE/fbrx-virtual/gate-cli.mjs" ]; then die "This bundle has no FBRX Gate: use a newer bundle"; fi
 if has_role command && [ ! -f "$BUNDLE/fbrx-command/server.mjs" ]; then die "This bundle has no FBRX Command (fbrx-command/server.mjs) for the command role: use a newer bundle"; fi
+if has_role node && [ ! -f "$BUNDLE/fbrx-server-node-setup.mjs" ]; then die "This bundle has no FBRX Server Node setup (fbrx-server-node-setup.mjs): use a newer bundle"; fi
 VERSION="$(cat "$BUNDLE/VERSION" 2>/dev/null || echo 0.0.0)"
 
 # ------------------------------------------------------------------------------------------- gate ports
@@ -802,6 +812,24 @@ POWERED_BY="FBRX OS"
 $(with_role virtual 'HYPERVISOR="FBRX Virtual"')
 ROLES="$ROLE_LIST"
 EOF
+
+# ----------------------------------------------------------------------------------------------- node role
+
+# An FBRX Server Node (2.8.0): its server makes it, from the FBRX Server Node image, for one agent. cloud-init runs
+# fbrx-server-node-setup once each time the node is made, with what the server told it. Nobody signs in with a local
+# password or SSH: people sign in with their accounts in the server's directory, checked by the server.
+if has_role node; then
+  say "Setting this up as an FBRX Server Node"
+  install -m 0644 "$BUNDLE/fbrx-server-node-setup.mjs" "$APP/fbrx-server-node-setup.mjs"
+  printf '%s\n' '#!/bin/sh' \
+    "# The FBRX Server Node's first-start setup: cloud-init runs it once each time the node is made." \
+    "exec $APP/node/bin/node $APP/fbrx-server-node-setup.mjs \"\$@\"" >/usr/local/sbin/fbrx-server-node-setup
+  chmod 0755 /usr/local/sbin/fbrx-server-node-setup
+  mkdir -p /etc/fbrx-server-node
+  chmod 0700 /etc/fbrx-server-node
+  systemctl mask ssh.service ssh.socket >/dev/null 2>&1 || { ln -sf /dev/null /etc/systemd/system/ssh.service; ln -sf /dev/null /etc/systemd/system/ssh.socket; }
+  passwd -l root >/dev/null 2>&1 || true
+fi
 
 # ------------------------------------------------------------------------------- devices for machines
 

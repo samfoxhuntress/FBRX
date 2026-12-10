@@ -201,6 +201,10 @@ ARCHITECTURE.md). Its web console is `apps/admin-console`, a React app that call
 * `scripts/server/install.sh` installs and changes roles; `fbrx-server` is the server's command line (roles,
   updates, status); `bundle.sh` makes the tarball and `build-iso.sh` the installer ISO. Roles are listed in
   `SERVER_ROLE_CATALOG` (`packages/shared/src/virtual.ts`).
+* The FBRX Server Node (2.8.0), what each AI Node runs: `build-node-image.sh` installs the bundle with `--roles node`
+  into Debian 13's cloud image (root, `qemu-utils` and `libguestfs-tools`; CI builds it in the server workflows), and
+  `fbrx-server-node-setup.mjs` sets a node up at its first start from what its server tells it (cloud-init). The
+  server side is `apps/virtual/src/ai-nodes.ts`, `ai-node-setup.ts` and `server-node-image.ts`.
 
 ## FBRX Server
 
