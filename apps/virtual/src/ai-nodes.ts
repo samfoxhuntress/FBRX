@@ -7,6 +7,7 @@ import type { ServerNodeImage } from './server-node-image';
 import { nodeSerial, type NodeSetup } from './ai-node-setup';
 import { badRequest, conflict, errorMessage, forbidden, notFound, VirtualError } from './errors';
 import { nodeAddress, nodeJson, nodeRequest, type NodeAddress } from './node-link';
+import { nodeProblem, nodeProblemAlert, nodeProblemWords } from './node-problems';
 
 /**
  * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
@@ -58,6 +59,9 @@ export class AiNodes {
   private doing = new Map<string, AiNodeState>();
   /** What went wrong the last time, by agent. */
   private problems = new Map<string, string>();
+  /** Chats in a row whose node's AI provider failed, by agent; and when each problem was last alerted. */
+  private failures = new Map<string, number>();
+  private alerted = new Map<string, number>();
   /** The start under way for each node (one at a time). */
   private starting = new Map<string, Promise<void>>();
 
@@ -364,7 +368,10 @@ export class AiNodes {
           } catch {
             continue;
           }
-          if ('result' in l) ended = true;
+          if ('result' in l) {
+            ended = true;
+            l = this.told(agent, l);
+          }
           send(l);
         }
       }
@@ -374,6 +381,29 @@ export class AiNodes {
       this.touch(agent.id);
     }
     if (!ended) fail(`${agent.name}'s AI Node stopped answering partway`);
+  }
+
+  /**
+   * A run that ended on a problem with the agent's AI provider (no credit left, its key refused, out of reach): plain
+   * words for its people, and an alert for the administrators with the provider's own (once an hour; out of reach only
+   * after three chats in a row).
+   */
+  private told(agent: { id: string; name: string }, l: Extract<NodeRelayLine, { result: unknown }>): NodeRelayLine {
+    const r = l.result;
+    if (r.ok) {
+      this.failures.delete(agent.id);
+      return l;
+    }
+    const p = nodeProblem(r.error);
+    if (!p) return l;
+    const n = (this.failures.get(agent.id) ?? 0) + 1;
+    this.failures.set(agent.id, n);
+    const key = `${agent.id}:${p}`;
+    if ((p !== 'unreachable' || n >= 3) && this.now() - (this.alerted.get(key) ?? 0) > 3_600_000) {
+      this.alerted.set(key, this.now());
+      this.o.alert?.({ rule: `ai_node_provider_${p}`, subject: agent.id, severity: 'warning', ...nodeProblemAlert(p, agent.name, r.error ?? '') });
+    }
+    return { result: { ...r, error: nodeProblemWords(p, agent.name) } };
   }
 
   /** Each minute: a node left idle longer than its preset says stops. */

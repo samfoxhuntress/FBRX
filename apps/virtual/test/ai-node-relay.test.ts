@@ -23,7 +23,7 @@ const freePort = () =>
   });
 
 /** A node's console as the server reaches it: its health, and a chat answered in lines. */
-function pretendNode(port: number, tls: { cert: string; key: string }, token: string, asked: NodeChatRequest[]): Promise<Server> {
+function pretendNode(port: number, tls: { cert: string; key: string }, token: string, asked: NodeChatRequest[], fail?: string): Promise<Server> {
   const server = createHttps({ cert: tls.cert, key: tls.key }, (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}`) return void res.writeHead(401).end();
     if (req.url === '/v1/node/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ agent: 'coder', version: '2.8.0', ready: true }));
@@ -33,6 +33,7 @@ function pretendNode(port: number, tls: { cert: string; key: string }, token: st
       const ask = JSON.parse(body) as NodeChatRequest;
       asked.push(ask);
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      if (fail) return void res.end(`${JSON.stringify({ result: { ok: false, text: '', sessionId: 'node-chat-1', model: null, error: fail, tokens: { input: 0, output: 0 } } })}\n`);
       res.write(`${JSON.stringify({ event: { kind: 'tool', id: 't1', name: 'claude-code.Bash', input: { command: 'npm test' } } })}\n`);
       res.write(`${JSON.stringify({ event: { kind: 'tool-done', id: 't1', name: 'claude-code.Bash', output: 'ok', failed: false, durationMs: 5 } })}\n`);
       res.write(`${JSON.stringify({ event: { kind: 'text', text: `Done: ${ask.prompt}` } })}\n`);
@@ -115,6 +116,20 @@ describe('Chats with agents in AI Nodes, through FBRX Virtual', () => {
     servers.push(await pretendNode(nodePort, { cert: other.certPem, key: other.keyPem }, n.token, []));
     const { r } = await ask('hello');
     expect(r).toMatchObject({ ok: false, error: "Coder's AI Node started, but its FBRX did not answer" });
+  });
+
+  it('tells the agent’s people plainly when its AI provider has no credit left, and the administrators what it said', async () => {
+    for (const x of servers.splice(0)) await new Promise((r) => x.close(r));
+    const n = s.ctx.aiNodes.setup('coder')!;
+    servers.push(await pretendNode(nodePort, n.tls, n.token, [], 'Claude Code: Your credit balance is too low to access the Anthropic API.'));
+    const alerts: unknown[] = [];
+    const spy = vi.spyOn(s.ctx.alerts, 'event').mockImplementation((async (e: unknown) => void alerts.push(e)) as never);
+    expect((await ask('fix it')).r).toMatchObject({ ok: false, error: "Coder's AI provider has run out of credit. Your administrator has been told." });
+    expect(alerts).toEqual([expect.objectContaining({ rule: 'ai_node_provider_credit', subject: 'coder', title: "Coder's AI provider has run out of credit", detail: expect.stringContaining('Your credit balance is too low') })]);
+    // Once an hour is enough.
+    await ask('fix it again');
+    expect(alerts).toHaveLength(1);
+    spy.mockRestore();
   });
 
   it('has a Locked node wait for an administrator, and tells them', async () => {
