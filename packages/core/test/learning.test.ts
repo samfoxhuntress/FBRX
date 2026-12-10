@@ -248,7 +248,9 @@ describe('Learning your computer, in FBRX', () => {
       await cloud.close();
       await cleanup();
     }
-  }, 60_000);
+    // It reads this computer for real, twice (for each AI), each part of a reading given up to 15 seconds: a busy
+    // Windows runner has taken 20 to 60 seconds.
+  }, 150_000);
 });
 
 describe("An agent behind the chat's first go", () => {
