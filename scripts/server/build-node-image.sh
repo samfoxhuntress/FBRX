@@ -4,7 +4,8 @@
 # start sets it up for its agent (fbrx-server-node-setup, run by cloud-init). No SSH server, no local accounts: people
 # sign in with their accounts in the server's directory. Published beside the server bundle with its checksum.
 #
-# Needs root, qemu-utils and libguestfs-tools (virt-customize), the internet, and the bundle from bundle.sh --with-node.
+# Needs root, qemu-utils, libguestfs-tools (virt-customize), gpgv and debian-archive-keyring, the internet, and the
+# bundle from bundle.sh --with-node. The image itself never reaches the network while it is built.
 #
 #   sudo scripts/server/build-node-image.sh                  → dist/fbrx-server-node-<version>-amd64.qcow2 (+ .sha256)
 #   sudo scripts/server/build-node-image.sh --base debian-13-genericcloud-amd64.qcow2
@@ -17,6 +18,10 @@ BUNDLE=""
 OUT=""
 MIRROR="https://cloud.debian.org/images/cloud/trixie/latest"
 NAME="debian-13-genericcloud-amd64.qcow2"
+DEBIAN="https://deb.debian.org/debian"
+KEYRING=/usr/share/keyrings/debian-archive-keyring.gpg
+# What the node role installs that Debian's cloud image does not have (the built-in AI runtime's OpenMP).
+PACKAGES="libgomp1"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,7 +32,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || { echo "Run this as root (virt-customize reads the kernel to build the image)" >&2; exit 1; }
-for t in qemu-img virt-customize virt-resize; do command -v "$t" >/dev/null || { echo "$t is needed (apt install qemu-utils libguestfs-tools)" >&2; exit 1; }; done
+for t in qemu-img virt-customize virt-resize gpgv xz; do command -v "$t" >/dev/null || { echo "$t is needed (apt install qemu-utils libguestfs-tools)" >&2; exit 1; }; done
 
 VERSION="$(node -p "require('$ROOT/apps/virtual/package.json').version")"
 [ -n "$BUNDLE" ] || BUNDLE="$ROOT/dist/fbrx-server-$VERSION"
@@ -69,29 +74,40 @@ growpart:
   devices: [ "/" ]
 EOF
 
-# The install, run once inside the image. Its /etc/resolv.conf points at systemd-resolved, which does not run while
-# the image is built: this machine's own name servers stand in for the install, and Debian's link comes back after it
-# (virt-customize puts the link back after each command, so all of this is one command).
-# QEMU's user-mode network answers names on 10.0.2.3; then this machine's own name server, then a public one (three at
-# most are read).
-UPSTREAM="$(awk '/^nameserver/ && $2 !~ /^127\./ { print $2; exit }' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null)"
-DNS="$(printf 'nameserver %s\n' 10.0.2.3 ${UPSTREAM:+"$UPSTREAM"} 1.1.1.1)"
+# The Debian packages the node role needs, fetched here and checked from Debian's signing key down: the signed
+# release file, the package list it names, and each package the list names.
+[ -f "$KEYRING" ] || { echo "Debian's archive keyring is needed ($KEYRING: apt install debian-archive-keyring)" >&2; exit 1; }
+echo "Getting $PACKAGES from Debian 13"
+mkdir -p "$WORK/debs"
+curl -fsSL "$DEBIAN/dists/trixie/InRelease" -o "$WORK/InRelease"
+gpgv --keyring "$KEYRING" "$WORK/InRelease" 2>/dev/null || { echo "Debian's release file is not signed by Debian's archive key" >&2; exit 1; }
+LIST="main/binary-amd64/Packages.xz"
+LIST_SUM="$(awk -v f="$LIST" '/^SHA256:/ { s = 1; next } /^[A-Za-z]/ { s = 0 } s && $3 == f { print $1 }' "$WORK/InRelease")"
+[ -n "$LIST_SUM" ] || { echo "Debian's release file does not list $LIST" >&2; exit 1; }
+curl -fsSL "$DEBIAN/dists/trixie/$LIST" -o "$WORK/Packages.xz"
+echo "$LIST_SUM  $WORK/Packages.xz" | sha256sum -c --quiet || { echo "Debian's package list does not match its release file" >&2; exit 1; }
+xz -dc "$WORK/Packages.xz" >"$WORK/Packages"
+for pkg in $PACKAGES; do
+  read -r FILE SUM < <(awk -v p="$pkg" '/^Package: / { on = ($2 == p) } on && /^Filename: / { f = $2 } on && /^SHA256: / { s = $2 } /^$/ { if (on && f) { print f, s; done = 1; exit } on = 0 } END { if (!done && on && f) print f, s }' "$WORK/Packages")
+  [ -n "${FILE:-}" ] && [ -n "${SUM:-}" ] || { echo "Debian 13 has no $pkg" >&2; exit 1; }
+  curl -fsSL "$DEBIAN/$FILE" -o "$WORK/debs/$(basename "$FILE")"
+  echo "$SUM  $WORK/debs/$(basename "$FILE")" | sha256sum -c --quiet || { echo "$(basename "$FILE") does not match Debian's package list" >&2; exit 1; }
+done
+
+# The install, run once inside the image, offline: Debian's packages first, then FBRX Server in the node role.
 {
   printf '%s\n' '#!/bin/sh' 'set -e'
-  printf '%s\n' 'if [ -e /etc/resolv.conf ] || [ -L /etc/resolv.conf ]; then mv /etc/resolv.conf /etc/resolv.conf.fbrx-build; fi'
-  printf 'printf "%%s\\n" %s >/etc/resolv.conf\n' "$(printf '%s\n' "${DNS:-nameserver 10.0.2.3}" | sed "s/.*/'&'/" | tr '\n' ' ')"
-  printf '%s\n' "trap 'rm -f /etc/resolv.conf; if [ -e /etc/resolv.conf.fbrx-build ] || [ -L /etc/resolv.conf.fbrx-build ]; then mv /etc/resolv.conf.fbrx-build /etc/resolv.conf; fi' EXIT"
-  # When names do not work in there, say what the image's network looks like before the install gives up.
-  printf '%s\n' 'getent hosts deb.debian.org || { echo "No names inside the image. Its resolv.conf, addresses and routes:"; cat /etc/resolv.conf; ip -4 addr || true; ip route || true; }'
+  printf '%s\n' 'dpkg -i /root/debs/*.deb'
   printf '%s\n' "cd /root/$(basename "$BUNDLE")" './install.sh --roles node --yes --no-start' 'apt-get clean'
 } >"$WORK/install-node.sh"
 
 echo "Installing FBRX Server $VERSION in the node role"
-virt-customize -a "$WORK/node.qcow2" --network \
+virt-customize -a "$WORK/node.qcow2" \
   --copy-in "$BUNDLE:/root" \
+  --copy-in "$WORK/debs:/root" \
   --upload "$WORK/install-node.sh:/root/install-node.sh" \
   --run-command 'sh /root/install-node.sh' \
-  --run-command "rm -rf /root/$(basename "$BUNDLE") /root/install-node.sh" \
+  --run-command "rm -rf /root/$(basename "$BUNDLE") /root/debs /root/install-node.sh" \
   --uninstall openssh-server \
   --upload "$WORK/90-fbrx-server-node.cfg:/etc/cloud/cloud.cfg.d/90-fbrx-server-node.cfg" \
   --hostname fbrx-server-node \

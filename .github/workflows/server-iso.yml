@@ -60,8 +60,9 @@ jobs:
           retention-days: 14
           compression-level: 0
       - name: Build the FBRX Server Node image (Debian 13's cloud image with FBRX Server in the node role)
+        timeout-minutes: 45
         run: |
-          sudo apt-get install -y -qq qemu-utils libguestfs-tools >/dev/null
+          sudo apt-get install -y -qq qemu-utils libguestfs-tools gpgv debian-archive-keyring >/dev/null
           sudo env "PATH=$PATH" scripts/server/build-node-image.sh
           sudo chown -R "$(id -u):$(id -g)" dist
       - uses: actions/upload-artifact@v4
