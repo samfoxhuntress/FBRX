@@ -19,6 +19,8 @@ export interface NodeSetup {
   token: string;
   /** What the node calls this server with: for its updates, its alerts and its people's sign-ins. */
   serverToken: string;
+  /** The node console's certificate and key, made by this server: it trusts that certificate alone for this node. */
+  tls: { cert: string; key: string };
   preset: NodePreset;
 }
 
@@ -31,7 +33,13 @@ export function nodeMetaData(n: Pick<NodeSetup, 'agentId'>): string {
   return `instance-id: fbrx-server-node-${n.agentId}\nlocal-hostname: ai-node-${n.agentId}\n`;
 }
 
-/** The node's cloud-config: its settings in one root-only file, no local accounts, and FBRX's setup run once. */
+/** A file's lines under cloud-config's "content: |". */
+const indented = (text: string) => text.trim().split('\n').map((l) => `      ${l}`);
+
+/**
+ * The node's cloud-config: its settings in one root-only file, its console's certificate (made by this server), no
+ * local accounts, and FBRX's setup run once.
+ */
 export function nodeUserData(n: NodeSetup, server = `http://${AI_NODE_NETWORK.gateway}:${AI_NODE_SETUP_PORT}`): string {
   const settings = JSON.stringify({ agent: n.agentId, token: n.token, serverToken: n.serverToken, server, preset: n.preset });
   return [
@@ -46,6 +54,16 @@ export function nodeUserData(n: NodeSetup, server = `http://${AI_NODE_NETWORK.ga
     '    owner: root:root',
     '    content: |',
     `      ${settings}`,
+    '  - path: /var/lib/fbrx-virtual/tls/virtual.crt',
+    "    permissions: '0644'",
+    '    owner: root:root',
+    '    content: |',
+    ...indented(n.tls.cert),
+    '  - path: /var/lib/fbrx-virtual/tls/virtual.key',
+    "    permissions: '0600'",
+    '    owner: root:root',
+    '    content: |',
+    ...indented(n.tls.key),
     'runcmd:',
     '  - [ /usr/local/sbin/fbrx-server-node-setup ]',
     '',

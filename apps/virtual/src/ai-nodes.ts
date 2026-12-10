@@ -1,11 +1,12 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
-import type { Db } from '@fbrx/shared/node';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
 import type { ServerNodeImage } from './server-node-image';
 import { nodeSerial, type NodeSetup } from './ai-node-setup';
-import { badRequest, conflict, errorMessage, forbidden, notFound } from './errors';
+import { badRequest, conflict, errorMessage, forbidden, notFound, VirtualError } from './errors';
+import { nodeAddress, nodeJson, nodeRequest, type NodeAddress } from './node-link';
 
 /**
  * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
@@ -24,6 +25,9 @@ interface Kept {
   secret: string;
   token: string;
   serverToken: string;
+  /** Its console's certificate and key, made here: the only certificate this server trusts for it. */
+  tlsCert: string;
+  tlsKey: string;
   startedAt: string | null;
   lastUsedAt: string | null;
 }
@@ -43,6 +47,10 @@ export interface AiNodesOptions {
   alert?: (a: { rule: string; subject: string; severity: 'info' | 'warning'; title: string; detail: string }) => void;
   audit?: (action: string, target: string, details: Record<string, unknown>) => void;
   now?: () => number;
+  /** Where a node's console answers (its address on the nodes' network; another in tests). */
+  reach?: (agentId: string, ip: string) => NodeAddress;
+  /** How long a node that has just started may take before its FBRX answers (3 minutes). */
+  readyWaitMs?: number;
 }
 
 export class AiNodes {
@@ -74,10 +82,16 @@ export class AiNodes {
 
   private update(agentId: string, patch: Partial<Kept>) {
     const all = this.kept();
-    const k = all[agentId] ?? { secret: randomBytes(24).toString('base64url'), token: `fbrx_node_${randomBytes(32).toString('base64url')}`, serverToken: `fbrx_nodesrv_${randomBytes(32).toString('base64url')}`, startedAt: null, lastUsedAt: null };
+    const k = all[agentId] ?? this.fresh(agentId);
     all[agentId] = { ...k, ...patch };
     this.keep(all);
     return all[agentId]!;
+  }
+
+  /** A new node's secrets: its setup's address, its two tokens, and its console's certificate. */
+  private fresh(agentId: string): Kept {
+    const tls = createSelfSignedCertificate({ commonName: aiNodeVmName(agentId), organization: 'FBRX Server Node' });
+    return { secret: randomBytes(24).toString('base64url'), token: `fbrx_node_${randomBytes(32).toString('base64url')}`, serverToken: `fbrx_nodesrv_${randomBytes(32).toString('base64url')}`, tlsCert: tls.certPem, tlsKey: tls.keyPem, startedAt: null, lastUsedAt: null };
   }
 
   /** The agents set to run in a node of their own. */
@@ -93,7 +107,7 @@ export class AiNodes {
   setup(agentId: string): NodeSetup | null {
     const a = this.nodeAgents().find((x) => x.id === agentId);
     const k = this.kept()[agentId];
-    return a && k ? { agentId, secret: k.secret, token: k.token, serverToken: k.serverToken, preset: a.node.preset } : null;
+    return a && k ? { agentId, secret: k.secret, token: k.token, serverToken: k.serverToken, preset: a.node.preset, tls: { cert: k.tlsCert, key: k.tlsKey } } : null;
   }
 
   /** Which node is calling, from the token it calls this server with (null: none of them). */
@@ -275,6 +289,91 @@ export class AiNodes {
   /** A chat used the node now (its idle time starts again). */
   touch(agentId: string) {
     if (this.kept()[agentId]) this.update(agentId, { lastUsedAt: new Date(this.now()).toISOString() });
+  }
+
+  /**
+   * A chat for an agent in its node, from the core (the relay, 2.8.0): the node is started if its preset lets a chat
+   * start it, its FBRX is waited for, and the message goes on to it with the agent as this server runs it; what the
+   * node sends back goes to `send` as it comes. Every way it can end sends a result.
+   */
+  async ask(req: NodeRelayRequest, send: (l: NodeRelayLine) => void, signal: AbortSignal): Promise<void> {
+    let ended = false;
+    const fail = (error: string) => {
+      if (ended) return;
+      ended = true;
+      send({ result: { ok: false, text: '', sessionId: req.sessionId, model: null, error, tokens: { input: 0, output: 0 } } });
+    };
+    const agent = this.nodeAgents().find((a) => a.id === req.agent);
+    if (!agent) return fail(`${req.agent} does not run in an AI Node`);
+    let vm = (await this.nodeVms()).find((v) => v.aiNode === agent.id);
+    if (!vm || vm.state !== 'running') {
+      if (NODE_PRESET_RULES[agent.node.preset].start === 'approve') {
+        this.o.alert?.({ rule: 'ai_node_start_request', subject: agent.id, severity: 'warning', title: `${agent.name}'s AI Node was asked for`, detail: `A chat asked for ${agent.name}, which is ${NODE_PRESET_WORDS[agent.node.preset].title}: an administrator starts its AI Node, under Virtual machines → FBRX AI Nodes.` });
+        return fail(`${agent.name} is waiting for an administrator to start its AI Node`);
+      }
+      send({ status: `${agent.name}'s AI Node is starting` });
+      try {
+        await (await this.start(agent.id, { username: req.actor, admin: false, from: 'chat' })).done;
+      } catch (e) {
+        return fail(e instanceof VirtualError && e.status === 409 ? `${agent.name} is waiting for room on the server: ${errorMessage(e).replace(/^.*?does not fit now: /, '')}` : errorMessage(e));
+      }
+      const problem = this.problems.get(agent.id);
+      if (problem) return fail(`${agent.name}'s AI Node did not start: ${problem}`);
+    }
+    const k = this.kept()[agent.id];
+    if (!k) return fail(`${agent.name}'s AI Node is not made yet`);
+    // Its FBRX answers a little while after the machine starts (an address from the network, then its services).
+    const deadline = this.now() + (this.o.readyWaitMs ?? 180_000);
+    let to: NodeAddress | null = null;
+    let told = false;
+    for (;;) {
+      if (signal.aborted) return fail('Stopped');
+      vm = (await this.nodeVms()).find((v) => v.aiNode === agent.id);
+      if (!vm || vm.state !== 'running') return fail(`${agent.name}'s AI Node stopped`);
+      if (vm.ip) {
+        to = (this.o.reach ?? ((_id, ip) => nodeAddress(ip)))(agent.id, vm.ip);
+        const health = await nodeJson<{ ready: boolean }>({ to, cert: k.tlsCert, token: k.token, path: '/v1/node/health', signal, timeoutMs: 5_000 });
+        if (health?.ready) break;
+      }
+      if (this.now() > deadline) return fail(`${agent.name}'s AI Node started, but its FBRX did not answer`);
+      if (!told) {
+        send({ status: `${agent.name}'s AI Node is getting ready` });
+        told = true;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    this.touch(agent.id);
+    try {
+      const res = await nodeRequest({ to, cert: k.tlsCert, token: k.token, method: 'POST', path: '/v1/node/chat', body: { agent: this.o.agents.spec(agent), prompt: req.prompt, sessionId: req.sessionId }, signal, timeoutMs: 30_000 });
+      if (res.statusCode !== 200) {
+        res.resume();
+        return fail(`${agent.name}'s AI Node answered ${res.statusCode}`);
+      }
+      res.setEncoding('utf8');
+      let buf = '';
+      for await (const chunk of res) {
+        buf += chunk as string;
+        let nl: number;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line || ended) continue;
+          let l: NodeRelayLine;
+          try {
+            l = JSON.parse(line) as NodeRelayLine;
+          } catch {
+            continue;
+          }
+          if ('result' in l) ended = true;
+          send(l);
+        }
+      }
+    } catch (e) {
+      return fail(signal.aborted ? 'Stopped' : `${agent.name}'s AI Node could not be reached (${errorMessage(e)})`);
+    } finally {
+      this.touch(agent.id);
+    }
+    if (!ended) fail(`${agent.name}'s AI Node stopped answering partway`);
   }
 
   /** Each minute: a node left idle longer than its preset says stops. */

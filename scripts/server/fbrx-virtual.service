@@ -9,6 +9,9 @@ Type=simple
 EnvironmentFile=/etc/fbrx-virtual/fbrx-virtual.env
 ExecStart=/opt/fbrx-server/node/bin/node /opt/fbrx-server/fbrx-virtual/server.mjs
 WorkingDirectory=/opt/fbrx-server/fbrx-virtual
+# The chat relay to AI Nodes listens in here (node-relay.sock, for the core's account).
+RuntimeDirectory=fbrx-virtual
+RuntimeDirectoryMode=0755
 Restart=on-failure
 RestartSec=3
 # Runs as root: it drives libvirt's system hypervisor, moves interrupts (/proc/irq) and hands PCI devices to virtual

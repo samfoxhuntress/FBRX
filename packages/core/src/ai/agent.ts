@@ -1158,6 +1158,8 @@ export class AgentRuntime {
    */
   private async runOutside(runId: string, conversationId: string, text: string, files: AttachmentInfo[], r0: OutsideRunner, p: ChatParams, controller: AbortController, final: boolean): Promise<RunResult> {
     const c = { kind: r0.kind };
+    // A tool's name in the chat says whose it is (hermes.terminal); a node's come named already (claude-code.Bash).
+    const tool = (name: string) => (r0.kind === 'node' ? name : `${c.kind}.${name}`);
     const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
     const who = r0.who;
     const label = r0.model || who;
@@ -1197,13 +1199,13 @@ export class AgentRuntime {
       else if (e.kind === 'text') this.emit({ type: 'message.delta', runId, conversationId, messageId, delta: e.text });
       else if (e.kind === 'tool') {
         step++;
-        const call: ToolCallRecord & { ref?: string } = { id: newId('call'), name: `${c.kind}.${e.name}`, input: e.input, status: 'running', ...(e.id ? { ref: e.id } : {}) };
+        const call: ToolCallRecord & { ref?: string } = { id: newId('call'), name: tool(e.name), input: e.input, status: 'running', ...(e.id ? { ref: e.id } : {}) };
         calls.push(call);
         this.emit({ type: 'tool.updated', runId, conversationId, messageId, call: shownCall(call) });
         progress('tool', describeCall({ title: `${who}: ${e.name}` }, e.input));
       } else if (e.kind === 'tool-done') {
         // The call it finishes: by the app's own id, or (Hermes Agent) the last one of that name still running.
-        const call = [...calls].reverse().find((x) => x.status === 'running' && (e.id ? x.ref === e.id : x.name === `${c.kind}.${e.name}`));
+        const call = [...calls].reverse().find((x) => x.status === 'running' && (e.id ? x.ref === e.id : x.name === tool(e.name ?? '')));
         if (call) {
           Object.assign(call, { status: e.failed ? 'failed' : 'succeeded', output: e.output.slice(0, 4000), ...(e.durationMs !== null ? { durationMs: e.durationMs } : {}), ...(e.failed ? { error: e.output.slice(0, 300) } : {}) });
           this.emit({ type: 'tool.updated', runId, conversationId, messageId, call: shownCall(call) });

@@ -65,9 +65,11 @@ import { fabrixWebRoutes } from './routes/fabrix-web';
 import { hermesRoutes } from './routes/hermes';
 import { agentRoutes } from './routes/agents';
 import { aiNodeRoutes } from './routes/ai-nodes';
+import { nodeRoutes } from './routes/node';
 import { AiNodes } from './ai-nodes';
 import { ServerNodeImage } from './server-node-image';
 import { NodeSetupServer } from './ai-node-setup';
+import { NodeRelayServer } from './node-relay';
 import { serverResources } from './resources';
 import { HermesAccess } from './hermes';
 import { ServerAgents } from './agents';
@@ -725,6 +727,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   await hermesRoutes(app, ctx);
   await agentRoutes(app, ctx);
   await aiNodeRoutes(app, ctx);
+  await nodeRoutes(app, ctx);
 
   if (config.consoleDir && existsSync(join(config.consoleDir, 'index.html'))) {
     await app.register(fastifyStatic, { root: config.consoleDir, index: 'index.html' });
@@ -757,6 +760,9 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   const nodeTimer = setInterval(() => void ctx.aiNodes.tick().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`)), 60_000);
   nodeTimer.unref();
   void ctx.aiNodes.reconcile().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`));
+  // The core passes node agents' chats here, to have their nodes answer.
+  const nodeRelay = config.driver !== 'none' && config.nodes.relaySocket ? new NodeRelayServer({ path: config.nodes.relaySocket, group: config.nodes.relayGroup, ask: (r, send, signal) => ctx.aiNodes.ask(r, send, signal), log: (msg) => app.log.warn(msg) }) : null;
+  await nodeRelay?.listen().catch((e) => app.log.warn(`The chat relay to AI Nodes did not start: ${(e as Error).message}`));
   // Fabrix on your network listens on its own port, when it is on.
   await ctx.fabrixWeb.start();
   // The core learns which computers' people may have Hermes Agent (and again after each change).
@@ -769,6 +775,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       clearInterval(timer);
       clearInterval(nodeTimer);
       await nodeSetup?.close();
+      await nodeRelay?.close();
       await ctx.fabrixWeb.close();
       clearInterval(pushTimer);
       clearTimeout(pushFirst);

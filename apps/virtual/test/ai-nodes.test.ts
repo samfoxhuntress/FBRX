@@ -25,7 +25,7 @@ afterAll(() => {
 });
 
 describe('An AI Node’s first start', () => {
-  const n = { agentId: 'coder', secret: 's3cret-0123456789abcdef', token: 'fbrx_node_token', serverToken: 'fbrx_nodesrv_token', preset: 'supervised' as const };
+  const n = { agentId: 'coder', secret: 's3cret-0123456789abcdef', token: 'fbrx_node_token', serverToken: 'fbrx_nodesrv_token', preset: 'supervised' as const, tls: { cert: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n', key: '-----BEGIN PRIVATE KEY-----\nBBBB\n-----END PRIVATE KEY-----\n' } };
 
   it('is told its agent, its two tokens, the server and its preset, with no local accounts', () => {
     expect(nodeSerial(n)).toBe(`ds=nocloud;s=http://${AI_NODE_NETWORK.gateway}:9445/n/coder/s3cret-0123456789abcdef/`);
@@ -37,6 +37,9 @@ describe('An AI Node’s first start', () => {
     expect(u).toContain(`{"agent":"coder","token":"fbrx_node_token","serverToken":"fbrx_nodesrv_token","server":"http://${AI_NODE_NETWORK.gateway}:9445","preset":"supervised"}`);
     expect(u).toContain('  - path: /etc/fbrx-server-node/node.json');
     expect(u).toContain('  - [ /usr/local/sbin/fbrx-server-node-setup ]');
+    // Its console's certificate and key, made by the server, which trusts that certificate alone for this node.
+    expect(u).toContain("  - path: /var/lib/fbrx-virtual/tls/virtual.crt\n    permissions: '0644'\n    owner: root:root\n    content: |\n      -----BEGIN CERTIFICATE-----\n      AAAA\n      -----END CERTIFICATE-----\n");
+    expect(u).toContain("  - path: /var/lib/fbrx-virtual/tls/virtual.key\n    permissions: '0600'\n    owner: root:root\n    content: |\n      -----BEGIN PRIVATE KEY-----\n      BBBB\n      -----END PRIVATE KEY-----\n");
     expect(u).toContain("permissions: '0600'");
   });
 
@@ -70,6 +73,7 @@ describe('An AI Node’s first start', () => {
     expect(xml).toContain(`<sysinfo type='smbios'><system><entry name='serial'>ds=nocloud;s=http://${AI_NODE_NETWORK.gateway}:9445/n/coder/s3cret-0123456789abcdef/</entry></system></sysinfo>`);
     expect(xml).toContain("<smbios mode='sysinfo'/>");
     expect(xml).toContain(`<source network='${AI_NODE_NETWORK.name}'/>`);
+    expect(xml).toContain("<filterref filter='clean-traffic'/>");
     expect(parseDomainXml(xml).aiNode).toBe('coder');
     expect(parseDomainXml(xml).disks.filter((d) => d.device === 'disk')).toEqual([
       { target: 'vda', device: 'disk', path: '/var/lib/fbrx-virtual/images/ai-node-coder.qcow2', bus: 'virtio', serial: null },

@@ -17,6 +17,7 @@ describe('domain XML', () => {
     expect(xml).toContain("<domain type='kvm'>");
     expect(xml).toContain("host-passthrough");
     expect(xml).toContain('Web &amp; &lt;proxy&gt;');
+    expect(xml).not.toContain('filterref');
     const p = parseDomainXml(xml.replace('<name>', '<uuid>1b4e28ba-2fa1-11d2-883f-0016d3cca427</uuid>\n  <name>'));
     expect(p).toMatchObject({ uuid: '1b4e28ba-2fa1-11d2-883f-0016d3cca427', name: 'web-01', description: 'Web & <proxy>', os: 'linux', memoryMb: 2048, cpus: 2, firmware: 'bios', secureBoot: false, tpm: false, machine: 'q35', createdAt: '2026-10-06T00:00:00.000Z', vncPort: null });
     expect(p.disks).toEqual([

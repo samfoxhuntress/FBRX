@@ -75,4 +75,50 @@ export class CoreLink {
       throw new VirtualError(res.status >= 400 && res.status < 600 ? res.status : 502, body.error?.message ?? `The FBRX core answered ${res.status}`);
     }
   }
+
+  /**
+   * The core's events, from the moment this resolves (it has said hello), until `signal` stops them: each one to
+   * `on`, by its name. Resolves `ended` when the stream ends.
+   */
+  async events(on: (event: string, data: unknown) => void, signal: AbortSignal): Promise<{ ended: Promise<void> }> {
+    const token = this.readToken();
+    if (!token) throw unavailable('The AI role is not installed on this server');
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.url}/v1/events`, { headers: { authorization: `Bearer ${token}`, 'x-fbrx-actor': 'node' }, signal });
+    } catch (e) {
+      throw unavailable(`The FBRX core is not answering (${errorMessage(e)})`);
+    }
+    if (!res.ok || !res.body) throw unavailable(`The FBRX core's events answered ${res.status}`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let hello!: () => void;
+    const said = new Promise<void>((r) => (hello = r));
+    const ended = (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let end: number;
+          while ((end = buf.indexOf('\n\n')) >= 0) {
+            const block = buf.slice(0, end);
+            buf = buf.slice(end + 2);
+            const event = /^event: (.*)$/m.exec(block)?.[1];
+            const data = /^data: (.*)$/m.exec(block)?.[1];
+            if (!event || data === undefined) continue;
+            if (event === 'hello') hello();
+            else on(event, JSON.parse(data));
+          }
+        }
+      } catch {
+        // Stopped (signal) or cut off: the stream is over.
+      } finally {
+        hello();
+      }
+    })();
+    await said;
+    return { ended };
+  }
 }

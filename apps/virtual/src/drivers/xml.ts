@@ -103,6 +103,8 @@ export function buildDomainXml(b: DomainBuild): string {
     `    <interface type='${spec.network.kind}'>`,
     `      ${nicSource}`,
     `      <model type='${nicModel}'/>`,
+    // An AI Node cannot pass for another machine on the nodes' network (no other MAC or IP address, no false ARP).
+    spec.aiNode ? `      <filterref filter='clean-traffic'/>` : '',
     `    </interface>`,
     `    <controller type='usb' model='qemu-xhci'/>`,
     `    <input type='tablet' bus='usb'/>`,

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { TerminalConfig } from './host-terminal';
@@ -66,6 +66,11 @@ export interface VirtualConfig {
    */
   files: { root: string; smbConf: string; mode: 'linux' | 'simulated' };
   /**
+   * AI Nodes (2.8.0). On a server: the socket its core passes node agents' chats to (only the core's account, by its
+   * group, may open it). On a node (the FBRX Server Node): what its server told it at its first start (node.json).
+   */
+  nodes: { relaySocket: string | null; relayGroup: string | null; self: NodeSelf | null };
+  /**
    * Changing this server's roles from the console: fbrx-server (roles set …) runs the copy of the installer the server
    * keeps (bundleDir), in a job of its own (systemd-run) so it carries on while this console restarts. It writes how it
    * went to stateDir/roles.env and logFile.
@@ -108,6 +113,38 @@ function findConsoleDir(env: NodeJS.ProcessEnv): string | null {
     if (existsSync(resolve(c, 'index.html'))) return c;
   }
   return null;
+}
+
+/** What an AI Node's server told it at its first start (/etc/fbrx-server-node/node.json). */
+export interface NodeSelf {
+  agent: string;
+  /** What the server calls this node with. */
+  token: string;
+  /** What this node calls its server with. */
+  serverToken: string;
+  server: string;
+  preset: 'locked' | 'supervised' | 'trusted';
+}
+
+/** node.json, checked (null when it is not there or not what a server writes). */
+export function readNodeSelf(file: string | undefined): NodeSelf | null {
+  if (!file) return null;
+  try {
+    const s = JSON.parse(readFileSync(file, 'utf8')) as Partial<NodeSelf>;
+    const ok =
+      typeof s.agent === 'string' &&
+      /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(s.agent) &&
+      typeof s.token === 'string' &&
+      /^fbrx_node_[A-Za-z0-9_-]{20,}$/.test(s.token) &&
+      typeof s.serverToken === 'string' &&
+      /^fbrx_nodesrv_[A-Za-z0-9_-]{20,}$/.test(s.serverToken) &&
+      typeof s.server === 'string' &&
+      /^https?:\/\//.test(s.server) &&
+      (s.preset === 'locked' || s.preset === 'supervised' || s.preset === 'trusted');
+    return ok ? (s as NodeSelf) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<VirtualConfig> = {}): VirtualConfig {
@@ -177,6 +214,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       shell: env.FBRX_V_TERMINAL_SHELL ?? '/bin/bash',
       recordDir: env.FBRX_V_TERMINAL_RECORD === 'off' ? null : resolve(dataDir, 'terminal'),
       keepDays: Math.max(1, Number(env.FBRX_V_TERMINAL_KEEP_DAYS ?? 30) || 30),
+    },
+    nodes: {
+      relaySocket: env.FBRX_V_NODE_RELAY_SOCKET ?? (driver === 'libvirt' ? '/run/fbrx-virtual/node-relay.sock' : null),
+      relayGroup: env.FBRX_V_NODE_RELAY_GROUP ?? (driver === 'libvirt' ? 'fbrx-core' : null),
+      self: readNodeSelf(env.FBRX_V_NODE_SETTINGS),
     },
     ha: {
       heartbeatPort: Number(env.FBRX_V_HA_PORT ?? HA_HEARTBEAT_PORT),
