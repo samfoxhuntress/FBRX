@@ -21,8 +21,10 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('Hermes Agent v0.9.0'); process.exit(0); }
 const q = args.includes('-q') ? args[args.indexOf('-q') + 1] : require('fs').readFileSync(0, 'utf8');
 const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+// Ready for Ctrl+C before it says anything (the test stops it on its first line).
+if (q === 'wait') process.on('SIGINT', () => process.exit(130));
 say({ type: 'system', subtype: 'init', model: 'hermes-4', session_id: 's-' + process.env.USER_MARK, timestamp: 1 });
-if (q === 'wait') { setInterval(() => {}, 1000); process.on('SIGINT', () => process.exit(130)); }
+if (q === 'wait') setInterval(() => {}, 1000);
 else {
   say({ type: 'text', text: 'You asked: ' + q.slice(0, 20) + ' (' + q.length + ')' });
   say({ type: 'result', session_id: 's-1', exit_code: 0, text: 'You asked: ' + q.slice(0, 20) + ' (' + q.length + ')', tokens: { input: 5, output: 3 } });
