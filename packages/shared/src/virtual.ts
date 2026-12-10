@@ -565,6 +565,23 @@ export type NodeAiApp = CliAgent;
 export const NODE_AI_APP_NAMES = CLI_AGENT_NAMES;
 
 /**
+ * Where each app in a node comes from: its maker's own npm package (2.8.0). The server fetches it under its maker's
+ * terms and its nodes install it from there; it is never part of the FBRX Server Node image.
+ */
+export const NODE_APP_PACKAGES: Record<NodeAiApp, string> = { 'claude-code': '@anthropic-ai/claude-code', codex: '@openai/codex', gemini: '@google/gemini-cli' };
+
+/** An app as the server keeps it for its nodes. */
+export interface NodeAppView {
+  app: NodeAiApp;
+  /** missing: not fetched yet; getting: being fetched the first time; ready; failed (message says why). */
+  state: 'missing' | 'getting' | 'ready' | 'failed';
+  version: string | null;
+  message: string | null;
+  /** A newer version is being fetched (the one kept stays in use meanwhile). */
+  updating: boolean;
+}
+
+/**
  * Whether one of the server's AI providers can sign an app in, in its node: Claude Code speaks Anthropic's API, Gemini
  * CLI Google's (a provider at generativelanguage.googleapis.com), Codex OpenAI's (OpenAI, or a service that speaks it).
  */
@@ -699,6 +716,8 @@ export interface ServerNodeImageView {
 export interface AiNodesView {
   nodes: AiNodeView[];
   image: ServerNodeImageView;
+  /** The apps agents run in their nodes, as this server keeps them. */
+  apps: NodeAppView[];
   /** The nodes' network on this server, made the first time a node starts. */
   network: { name: string; ready: boolean };
 }

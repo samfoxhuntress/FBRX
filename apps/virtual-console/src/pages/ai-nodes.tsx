@@ -1,4 +1,4 @@
-import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeState, type AiNodeView, type AiNodesView, type ServerResources } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeState, type AiNodeView, type AiNodesView, type NodeAppView, type ServerResources } from '@fbrx/shared';
 import { Button, Callout, Card, Empty, Meter, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
@@ -35,6 +35,15 @@ function reachWords(n: AiNodeView): { words: string; missing: boolean } {
   if (!isCliAgent(n.runs)) return { words: `${reach}.`, missing: false };
   if (!n.provider) return { words: `No AI provider on this server fits ${NODE_AI_APP_NAMES[n.runs]}: add one under AI → AI providers.`, missing: true };
   return { words: `${reach}, signed in with ${n.provider.name} (the key stays on this server).`, missing: false };
+}
+
+/** The app it runs, as this server keeps it for its nodes. */
+function appWords(a: NodeAppView): { words: string; problem: boolean } {
+  const name = NODE_AI_APP_NAMES[a.app];
+  if (a.state === 'ready') return { words: `${name} ${a.version}, from its maker's npm package, under its maker's terms${a.updating ? '; a newer version is on its way' : ''}.`, problem: false };
+  if (a.state === 'getting') return { words: `This server is getting ${name} from its maker.`, problem: false };
+  if (a.state === 'failed') return { words: a.message ?? `${name} could not be fetched from its maker.`, problem: true };
+  return { words: `${name} is fetched from its maker before the node first needs it.`, problem: false };
 }
 
 function whenWords(n: AiNodeView): string | null {
@@ -102,6 +111,8 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
               const moving = s.tone === 'busy';
               const when = whenWords(n);
               const reach = reachWords(n);
+              const appInfo = isCliAgent(n.runs) ? v.apps.find((a) => a.app === n.runs) : undefined;
+              const appLine = appInfo ? appWords(appInfo) : null;
               return (
                 <div key={n.agentId} className={`fx-rowcard${n.state === 'not-made' || n.state === 'stopped' ? ' dim' : ''}`}>
                   <div className="fx-rowcard-body">
@@ -122,6 +133,7 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
                     </div>
                     {n.message ? <div className="fx-rowcard-note" style={{ color: 'var(--critical)' }}>{n.message}</div> : <div className="fx-rowcard-note">{startWords(n)}</div>}
                     <div className="fx-rowcard-note" style={reach.missing ? { color: 'var(--warning-text)' } : undefined}>{reach.words}</div>
+                    {appLine && <div className="fx-rowcard-note" style={appLine.problem ? { color: 'var(--warning-text)' } : undefined}>{appLine.words}</div>}
                   </div>
                   {admin && (
                     <div className="fx-rowcard-actions">

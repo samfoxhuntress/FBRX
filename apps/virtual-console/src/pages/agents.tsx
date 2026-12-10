@@ -285,6 +285,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
       {r.kind !== 'fabrix' && (
         <Callout tone="info">
           {r.kind === 'hermes' ? 'Hermes Agent' : NODE_AI_APP_NAMES[r.kind]} works under its own settings: its model, its tools and when it asks first{a.node ? ', within the node’s preset' : ''}. What it does with FBRX’s tools still goes through this server’s approvals.
+          {isApp(r.kind) && ` This server gets ${NODE_AI_APP_NAMES[r.kind]} from its maker’s npm package, under its maker’s terms, and keeps it up to date; its AI Node installs it from here.`}
         </Callout>
       )}
       {problem && <Callout tone="warning">{problem}</Callout>}

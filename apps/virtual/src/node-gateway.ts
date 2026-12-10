@@ -1,16 +1,17 @@
 import { timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { BlockList, connect, isIP, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
-import type { NodePresetRules } from '@fbrx/shared';
+import { NODE_AI_APP_NAMES, type NodeAiApp, type NodePresetRules } from '@fbrx/shared';
 import { errorMessage } from './errors';
 
 /**
  * What an AI Node reaches outside itself (2.8.0): only this server, at the nodes' gateway. Its AI provider, through
- * this server's core, which adds the key (whatever its preset); and, for a node whose preset allows any site, the
- * internet through a web proxy, never the office network or this server. A request is a node's only when it comes from
- * that node's address with the token it calls this server with.
+ * this server's core, which adds the key (whatever its preset); its agent's app, as this server keeps it; and, for a
+ * node whose preset allows any site, the internet through a web proxy, never the office network or this server. A
+ * request is a node's only when it comes from that node's address with the token it calls this server with.
  */
 
 /** Who is asking, as the node manager knows them. */
@@ -20,6 +21,14 @@ export interface GatewayNode {
   internet: NodePresetRules['internet'];
   /** The server's AI provider whose key its app uses (null: none that fits). */
   providerId: string | null;
+  /** The app its agent runs (null: Fabrix's own agent or Hermes Agent). */
+  app: NodeAiApp | null;
+}
+
+/** An app as this server keeps it for its nodes: ready (packed and checked), or why not yet. */
+export interface GatewayApp {
+  kept: { version: string; sha256: string; size: number; path: string } | null;
+  message: string | null;
 }
 
 /** Addresses a node never reaches through the proxy: private networks, this server, link-local, multicast. */
@@ -67,6 +76,8 @@ export class NodeGateway {
       who: (ip: string, agentId: string, token: string) => Promise<GatewayNode | null> | GatewayNode | null;
       /** Sends an app's request on to the core, which adds the provider's key (CoreLink.forward). */
       forward: (providerId: string, path: string, req: IncomingMessage, res: ServerResponse) => void;
+      /** The app as this server keeps it (NodeApps). */
+      app?: (app: NodeAiApp) => GatewayApp;
       audit?: (agentId: string, what: string, details: Record<string, unknown>) => void;
       /** Names to addresses (tests give their own). */
       resolve?: (host: string) => Promise<string[]>;
@@ -107,6 +118,7 @@ export class NodeGateway {
       res.end(JSON.stringify({ error: { type: 'fbrx_gateway', message } }));
     };
     const url = new URL(req.url ?? '/', 'http://gateway');
+    if (url.pathname.startsWith('/a/')) return this.appPackage(req, res, url, deny);
     const m = /^\/p\/([a-z0-9-]{1,40})(\/.*)$/.exec(url.pathname);
     const token = tokenOf(req, url);
     const node = m && token ? await Promise.resolve(this.o.who(req.socket.remoteAddress ?? '', m[1]!, token)).catch(() => null) : null;
@@ -115,6 +127,30 @@ export class NodeGateway {
     url.searchParams.delete('key');
     const query = url.searchParams.toString();
     this.o.forward(node.providerId, `${m[2]}${query ? `?${query}` : ''}`, req, res);
+  }
+
+  /**
+   * /a/<agent>: the app its agent runs, as this server keeps it (its version and checksum); /a/<agent>/package: the app
+   * itself, for the node to install. A node gets only its own agent's app.
+   */
+  private async appPackage(req: IncomingMessage, res: ServerResponse, url: URL, deny: (status: number, message: string) => void) {
+    const m = /^\/a\/([a-z0-9-]{1,40})(\/package)?$/.exec(url.pathname);
+    const token = tokenOf(req, url);
+    const node = m && token && req.method === 'GET' ? await Promise.resolve(this.o.who(req.socket.remoteAddress ?? '', m[1]!, token)).catch(() => null) : null;
+    if (!m || !node) return deny(401, 'Only an AI Node of this server, with its own token, gets its app here');
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    if (!node.app) return json(200, { app: null });
+    const a = this.o.app?.(node.app) ?? { kept: null, message: null };
+    if (!a.kept) return json(503, { app: node.app, message: a.message ?? `This server is getting ${NODE_AI_APP_NAMES[node.app]} from its maker` });
+    if (!m[2]) return json(200, { app: node.app, version: a.kept.version, sha256: a.kept.sha256, size: a.kept.size });
+    this.o.audit?.(node.agentId, 'ai-node.app', { app: node.app, version: a.kept.version });
+    res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': String(a.kept.size), 'x-fbrx-app-version': a.kept.version, 'x-fbrx-app-sha256': a.kept.sha256 });
+    createReadStream(a.kept.path)
+      .on('error', () => res.destroy())
+      .pipe(res);
   }
 
   /** Who is asking the proxy, and whether their preset lets them reach any site. */

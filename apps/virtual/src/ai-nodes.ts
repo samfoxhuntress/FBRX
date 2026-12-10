@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
@@ -9,6 +9,7 @@ import { badRequest, conflict, errorMessage, forbidden, notFound, VirtualError }
 import { nodeAddress, nodeJson, nodeRequest, type NodeAddress } from './node-link';
 import { nodeProblem, nodeProblemAlert, nodeProblemWords } from './node-problems';
 import type { GatewayNode } from './node-gateway';
+import type { NodeApps } from './node-apps';
 
 /**
  * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
@@ -46,6 +47,8 @@ export interface AiNodesOptions {
   onNetwork?: () => Promise<void>;
   /** The server's AI providers (the core's settings), for the key an app in a node signs in with. */
   providers?: () => Promise<ProviderConfig[]>;
+  /** The apps agents run in their nodes, fetched and kept by this server for them. */
+  apps?: NodeApps;
   /** Where a node's serial number says its setup is (the gateway; another address in tests). */
   setupBase?: string;
   alert?: (a: { rule: string; subject: string; severity: 'info' | 'warning'; title: string; detail: string }) => void;
@@ -170,7 +173,8 @@ export class AiNodes {
       this.addresses.set(agentId, known);
     }
     if (!known?.ip || known.ip !== from) return null;
-    return { agentId, internet: NODE_PRESET_RULES[a.node.preset].internet, providerId: (await this.providerFor(a))?.id ?? null };
+    const app = isCliAgent(a.runs.kind) ? a.runs.kind : null;
+    return { agentId, internet: NODE_PRESET_RULES[a.node.preset].internet, providerId: app ? ((await this.providerFor(a))?.id ?? null) : null, app };
   }
 
   /** The token this server calls a node's FBRX core with (the chats it relays, from the next part of 2.8.0). */
@@ -206,7 +210,15 @@ export class AiNodes {
         provider: p ? { id: p.id, name: p.name } : null,
       };
     });
-    return { nodes, image: this.o.image.status(), network: { name: AI_NODE_NETWORK.name, ready: nets.some((n) => n.name === AI_NODE_NETWORK.name) } };
+    const apps = this.o.apps ? [...this.appsInUse()].map((app) => this.o.apps!.status(app)) : [];
+    return { nodes, image: this.o.image.status(), apps, network: { name: AI_NODE_NETWORK.name, ready: nets.some((n) => n.name === AI_NODE_NETWORK.name) } };
+  }
+
+  /** The apps agents run in their nodes now. */
+  private appsInUse(): Set<NodeAiApp> {
+    const apps = new Set<NodeAiApp>();
+    for (const a of this.nodeAgents()) if (isCliAgent(a.runs.kind)) apps.add(a.runs.kind);
+    return apps;
   }
 
   /**
@@ -335,6 +347,8 @@ export class AiNodes {
    * takes a new size at once (a running one at its next start, after Stop).
    */
   async reconcile(): Promise<void> {
+    // An app given to an agent for the first time is fetched now, ahead of its node's first start.
+    this.o.apps?.want(this.appsInUse());
     const agents = new Map(this.nodeAgents().map((a) => [a.id, a]));
     for (const vm of await this.nodeVms()) {
       const a = agents.get(vm.aiNode!);
@@ -394,20 +408,24 @@ export class AiNodes {
     // Its FBRX answers a little while after the machine starts (an address from the network, then its services).
     const deadline = this.now() + (this.o.readyWaitMs ?? 180_000);
     let to: NodeAddress | null = null;
-    let told = false;
+    // What the person waiting was last told: getting ready, then what the node says it is doing (installing its app).
+    let told: string | null = null;
+    let doing: string | null = null;
     for (;;) {
       if (signal.aborted) return fail('Stopped');
       vm = (await this.nodeVms()).find((v) => v.aiNode === agent.id);
       if (!vm || vm.state !== 'running') return fail(`${agent.name}'s AI Node stopped`);
       if (vm.ip) {
         to = (this.o.reach ?? ((_id, ip) => nodeAddress(ip)))(agent.id, vm.ip);
-        const health = await nodeJson<{ ready: boolean }>({ to, cert: k.tlsCert, token: k.token, path: '/v1/node/health', signal, timeoutMs: 5_000 });
+        const health = await nodeJson<{ ready: boolean; doing?: string | null }>({ to, cert: k.tlsCert, token: k.token, path: '/v1/node/health', signal, timeoutMs: 5_000 });
         if (health?.ready) break;
+        doing = typeof health?.doing === 'string' ? health.doing.slice(0, 200) : null;
       }
-      if (this.now() > deadline) return fail(`${agent.name}'s AI Node started, but its FBRX did not answer`);
-      if (!told) {
-        send({ status: `${agent.name}'s AI Node is getting ready` });
-        told = true;
+      if (this.now() > deadline) return fail(doing ? `${agent.name}'s AI Node is still ${doing}: ask again in a few minutes` : `${agent.name}'s AI Node started, but its FBRX did not answer`);
+      const words = `${agent.name}'s AI Node is ${doing ?? 'getting ready'}`;
+      if (words !== told) {
+        send({ status: words });
+        told = words;
       }
       await new Promise((r) => setTimeout(r, 1_000));
     }
@@ -471,8 +489,9 @@ export class AiNodes {
     return { result: { ...r, error: nodeProblemWords(p, agent.name) } };
   }
 
-  /** Each minute: a node left idle longer than its preset says stops. */
+  /** Each minute: a node left idle longer than its preset says stops; the apps in use are looked at every 6 hours. */
   async tick(): Promise<void> {
+    this.o.apps?.want(this.appsInUse());
     const agents = new Map(this.nodeAgents().map((a) => [a.id, a]));
     const kept = this.kept();
     for (const vm of await this.nodeVms()) {

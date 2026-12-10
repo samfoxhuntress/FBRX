@@ -50,7 +50,7 @@ describe('An AI Node answering its server (the FBRX Server Node)', () => {
     expect((await ask('/v1/node/health', null)).statusCode).toBe(401);
     expect((await ask('/v1/node/health', self.serverToken)).statusCode).toBe(401);
     expect((await ask('/v1/node/chat', `fbrx_node_${'x'.repeat(43)}`, { agent: { id: 'coder', name: 'Coder' }, prompt: 'hi', sessionId: null })).statusCode).toBe(401);
-    expect((await ask('/v1/node/health', self.token)).json()).toEqual({ agent: 'coder', version: expect.any(String), ready: true });
+    expect((await ask('/v1/node/health', self.token)).json()).toEqual({ agent: 'coder', version: expect.any(String), ready: true, app: null, doing: null });
   });
 
   it('runs the agent as its server says, and sends back what it does as it happens, then the chat to carry on in', async () => {

@@ -69,7 +69,13 @@ export interface VirtualConfig {
    * AI Nodes (2.8.0). On a server: the socket its core passes node agents' chats to (only the core's account, by its
    * group, may open it). On a node (the FBRX Server Node): what its server told it at its first start (node.json).
    */
-  nodes: { relaySocket: string | null; relayGroup: string | null; self: NodeSelf | null };
+  nodes: {
+    relaySocket: string | null;
+    relayGroup: string | null;
+    self: NodeSelf | null;
+    /** On a node: where its agent's app is unpacked, and where its commands go (on the core's PATH). */
+    apps: { dir: string; binDir: string };
+  };
   /**
    * Changing this server's roles from the console: fbrx-server (roles set …) runs the copy of the installer the server
    * keeps (bundleDir), in a job of its own (systemd-run) so it carries on while this console restarts. It writes how it
@@ -124,6 +130,9 @@ export interface NodeSelf {
   serverToken: string;
   server: string;
   preset: 'locked' | 'supervised' | 'trusted';
+  /** The server's gateway for this node: its AI provider (/p/<agent>) and its app (/a/<agent>). */
+  providers?: string;
+  proxy?: string;
 }
 
 /** node.json, checked (null when it is not there or not what a server writes). */
@@ -140,7 +149,9 @@ export function readNodeSelf(file: string | undefined): NodeSelf | null {
       /^fbrx_nodesrv_[A-Za-z0-9_-]{20,}$/.test(s.serverToken) &&
       typeof s.server === 'string' &&
       /^https?:\/\//.test(s.server) &&
-      (s.preset === 'locked' || s.preset === 'supervised' || s.preset === 'trusted');
+      (s.preset === 'locked' || s.preset === 'supervised' || s.preset === 'trusted') &&
+      (s.providers === undefined || (typeof s.providers === 'string' && /^https?:\/\/[^/]+$/.test(s.providers))) &&
+      (s.proxy === undefined || (typeof s.proxy === 'string' && /^https?:\/\/[^/]+$/.test(s.proxy)));
     return ok ? (s as NodeSelf) : null;
   } catch {
     return null;
@@ -219,6 +230,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
       relaySocket: env.FBRX_V_NODE_RELAY_SOCKET ?? (driver === 'libvirt' ? '/run/fbrx-virtual/node-relay.sock' : null),
       relayGroup: env.FBRX_V_NODE_RELAY_GROUP ?? (driver === 'libvirt' ? 'fbrx-core' : null),
       self: readNodeSelf(env.FBRX_V_NODE_SETTINGS),
+      apps: { dir: resolve(env.FBRX_V_NODE_APPS_DIR ?? '/opt/fbrx-apps'), binDir: resolve(env.FBRX_V_NODE_APPS_BIN ?? '/usr/local/bin') },
     },
     ha: {
       heartbeatPort: Number(env.FBRX_V_HA_PORT ?? HA_HEARTBEAT_PORT),

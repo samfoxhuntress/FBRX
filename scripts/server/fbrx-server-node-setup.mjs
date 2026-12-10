@@ -84,6 +84,8 @@ export function appEnv(s) {
     CODEX_API_KEY: s.serverToken,
     GOOGLE_GEMINI_BASE_URL: base,
     GEMINI_API_KEY: s.serverToken,
+    // Claude Code: no updates of its own (its server brings them) and nothing sent but the chat.
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     NO_PROXY: local,
     no_proxy: local,
   };

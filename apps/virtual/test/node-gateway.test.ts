@@ -1,4 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { request, type IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NodeGateway, closedAddress, type GatewayNode } from '../src/node-gateway';
@@ -24,10 +27,13 @@ describe('The AI Nodes’ firewall on their server', () => {
 
 describe('The AI Nodes gateway', () => {
   const nodes: Record<string, GatewayNode> = {
-    coder: { agentId: 'coder', internet: 'provider', providerId: 'anthropic-main' },
-    web: { agentId: 'web', internet: 'any', providerId: 'openai-main' },
-    bare: { agentId: 'bare', internet: 'none', providerId: null },
+    coder: { agentId: 'coder', internet: 'provider', providerId: 'anthropic-main', app: 'claude-code' },
+    web: { agentId: 'web', internet: 'any', providerId: 'openai-main', app: 'codex' },
+    bare: { agentId: 'bare', internet: 'none', providerId: null, app: null },
   };
+  // Claude Code is kept here; Codex is still being fetched.
+  const pkgDir = mkdtempSync(join(tmpdir(), 'fbrx-gw-apps-'));
+  writeFileSync(join(pkgDir, 'claude-code.tar.gz'), 'packed app');
   const who = vi.fn((ip: string, agentId: string, token: string) => (/127\.0\.0\.1$/.test(ip) && token === TOKEN ? (nodes[agentId] ?? null) : null));
   const forward = vi.fn((providerId: string, path: string, req: IncomingMessage, res: import('node:http').ServerResponse) => {
     let body = '';
@@ -61,6 +67,7 @@ describe('The AI Nodes gateway', () => {
       who,
       forward,
       audit,
+      app: (a) => (a === 'claude-code' ? { kept: { version: '2.1.0', sha256: 'ab'.repeat(32), size: 10, path: join(pkgDir, 'claude-code.tar.gz') }, message: null } : { kept: null, message: null }),
       resolve: async (h) => ({ 'site.example': ['93.184.216.34'], 'office.example': ['93.184.216.34', '10.0.0.5'], 'local.example': ['127.0.0.1'] })[h] ?? [],
       dial: () => connect(upstreamPort, '127.0.0.1'),
     });
@@ -94,6 +101,22 @@ describe('The AI Nodes gateway', () => {
     const g = await ask(ports.providerPort, { method: 'POST', path: `/p/coder/v1beta/models/x:generateContent?key=${TOKEN}&alt=sse` });
     expect(JSON.parse(g.body).path).toBe('/v1beta/models/x:generateContent?alt=sse');
     expect(who).toHaveBeenCalledWith(expect.stringMatching(/127\.0\.0\.1$/), 'coder', TOKEN);
+  });
+
+  it('gives a node its own agent’s app, as this server keeps it, and nothing else', async () => {
+    const meta = await ask(ports.providerPort, { path: '/a/coder', headers: { 'x-api-key': TOKEN } });
+    expect([meta.status, JSON.parse(meta.body)]).toEqual([200, { app: 'claude-code', version: '2.1.0', sha256: 'ab'.repeat(32), size: 10 }]);
+    const pkg = await ask(ports.providerPort, { path: '/a/coder/package', headers: { authorization: `Bearer ${TOKEN}` } });
+    expect([pkg.status, pkg.body, pkg.headers['x-fbrx-app-version']]).toEqual([200, 'packed app', '2.1.0']);
+    expect(audit).toHaveBeenCalledWith('coder', 'ai-node.app', { app: 'claude-code', version: '2.1.0' });
+    // Still being fetched: the node is told to wait.
+    const later = await ask(ports.providerPort, { path: '/a/web', headers: { 'x-api-key': TOKEN } });
+    expect([later.status, JSON.parse(later.body).message]).toEqual([503, 'This server is getting Codex from its maker']);
+    // An agent that runs no app; no token; not a GET.
+    expect(JSON.parse((await ask(ports.providerPort, { path: '/a/bare', headers: { 'x-api-key': TOKEN } })).body)).toEqual({ app: null });
+    expect((await ask(ports.providerPort, { path: '/a/coder/package' })).status).toBe(401);
+    expect((await ask(ports.providerPort, { method: 'POST', path: '/a/coder', headers: { 'x-api-key': TOKEN } })).status).toBe(401);
+    expect((await ask(ports.providerPort, { path: '/a/coder/../x', headers: { 'x-api-key': TOKEN } })).status).toBe(401);
   });
 
   it('turns away a wrong token, an unknown agent, and an agent with no provider', async () => {

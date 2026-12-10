@@ -40,6 +40,7 @@ describe('The FBRX Server Node’s first-start setup', () => {
       CODEX_API_KEY: good.serverToken,
       GOOGLE_GEMINI_BASE_URL: base,
       GEMINI_API_KEY: good.serverToken,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       NO_PROXY: '10.88.0.1,localhost,127.0.0.1,::1',
       no_proxy: '10.88.0.1,localhost,127.0.0.1,::1',
       HTTPS_PROXY: proxy,

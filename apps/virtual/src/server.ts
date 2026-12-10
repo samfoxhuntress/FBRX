@@ -71,6 +71,8 @@ import { ServerNodeImage } from './server-node-image';
 import { NodeSetupServer } from './ai-node-setup';
 import { NodeRelayServer } from './node-relay';
 import { NodeGateway } from './node-gateway';
+import { NodeApps, simulatedNodeApps, type NodeAppsOptions } from './node-apps';
+import { NodeAppInstaller } from './node-app-install';
 import { applyNodeFirewall } from './node-firewall';
 import { serverResources } from './resources';
 import { HermesAccess } from './hermes';
@@ -128,6 +130,8 @@ export interface BuildOptions {
   coreFetch?: typeof fetch;
   /** Runs nft with this (tests). */
   nft?: NftRunner;
+  /** How the apps for AI Nodes are fetched (tests give their own). */
+  nodeApps?: Pick<NodeAppsOptions, 'latest' | 'install' | 'pack'>;
   /** FBRX Gate applies through this (tests). */
   gateApplier?: GateApplier;
   /** FBRX MiniDome listens to these instead (tests). */
@@ -356,6 +360,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     hermes: undefined as unknown as HermesAccess,
     agents: undefined as unknown as ServerAgents,
     aiNodes: undefined as unknown as AiNodes,
+    nodeApp: null,
     alerts,
     cliToken: randomBytes(32).toString('base64url'),
     log: app.log,
@@ -367,6 +372,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   // server's core adds the key) and the web proxy are served on their network's gateway, and nothing else of the server
   // answers them.
   const libvirt = config.driver === 'libvirt';
+  // The apps AI Nodes run, fetched from their makers by a server with a real hypervisor (stand-ins otherwise).
+  const nodeApps = new NodeApps({ dir: join(config.dataDir, 'node-apps'), ...(opts.nodeApps ?? (libvirt ? {} : simulatedNodeApps)), log: (msg) => app.log.info(msg) });
   const nodeSetup = libvirt ? new NodeSetupServer({ setup: (id) => ctx.aiNodes.setup(id), log: (msg) => app.log.info(msg) }) : null;
   const nodeGateway = libvirt
     ? new NodeGateway({
@@ -375,6 +382,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
         proxyPort: AI_NODE_PROXY_PORT,
         who: (ip, agentId, token) => ctx.aiNodes.gatewayWho(ip, agentId, token),
         forward: (providerId, path, req, res) => ctx.core.forward(providerId, path, req, res),
+        app: (a) => ({ kept: nodeApps.kept(a), message: nodeApps.status(a).message }),
         audit: (agentId, action, details) => ctx.audit.record('fbrx', action, agentId, 'success', details),
       })
     : null;
@@ -391,6 +399,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     resources: () => serverResources(ctx),
     ...(libvirt ? { onNetwork: onNodeNetwork } : {}),
     providers: () => ctx.core.call<EffectiveSettings>('settings.get', {}, 'ai-nodes', 15_000).then((e) => e.settings.ai.providers),
+    apps: nodeApps,
     alert: (a) => void ctx.alerts.event({ ...a, role: 'ai' }).catch(() => undefined),
     audit: (action, target, details) => ctx.audit.record('fbrx', action, target, 'success', details),
   });
@@ -789,6 +798,12 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   await ctx.fabrixWeb.start();
   // The core learns which computers' people may have Hermes Agent (and again after each change).
   ctx.agents.start();
+  // On a node (the FBRX Server Node): its agent's app, from its server, at once and then every 6 hours.
+  const self = config.nodes.self;
+  if (self?.providers) {
+    ctx.nodeApp = new NodeAppInstaller({ agent: self.agent, serverToken: self.serverToken, providers: self.providers, dir: config.nodes.apps.dir, binDir: config.nodes.apps.binDir, nodeBin: dirname(process.execPath), log: (msg) => app.log.info(msg) });
+    ctx.nodeApp.start();
+  }
 
   return {
     app,
@@ -799,6 +814,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       await nodeSetup?.close();
       await nodeGateway?.close();
       await nodeRelay?.close();
+      ctx.nodeApp?.stop();
       await ctx.fabrixWeb.close();
       clearInterval(pushTimer);
       clearTimeout(pushFirst);

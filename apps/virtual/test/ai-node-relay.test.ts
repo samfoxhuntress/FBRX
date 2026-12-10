@@ -22,11 +22,18 @@ const freePort = () =>
     });
   });
 
-/** A node's console as the server reaches it: its health, and a chat answered in lines. */
-function pretendNode(port: number, tls: { cert: string; key: string }, token: string, asked: NodeChatRequest[], fail?: string): Promise<Server> {
+/**
+ * A node's console as the server reaches it: its health (not ready for its first `installing` asks, while it installs
+ * its app), and a chat answered in lines.
+ */
+function pretendNode(port: number, tls: { cert: string; key: string }, token: string, asked: NodeChatRequest[], fail?: string, installing = 0): Promise<Server> {
+  let healthAsks = 0;
   const server = createHttps({ cert: tls.cert, key: tls.key }, (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}`) return void res.writeHead(401).end();
-    if (req.url === '/v1/node/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ agent: 'coder', version: '2.8.0', ready: true }));
+    if (req.url === '/v1/node/health') {
+      const ready = ++healthAsks > installing;
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ agent: 'coder', version: '2.8.0', ready, doing: ready ? null : 'installing Claude Code 2.1.341' }));
+    }
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
@@ -96,10 +103,11 @@ describe.skipIf(process.platform === 'win32')('Chats with agents in AI Nodes, th
     expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: 'opus' }, node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'supervised' } }))).status).toBe(200);
     const asked: NodeChatRequest[] = [];
     // The node's console comes up once the node is made, with the certificate its server made for it.
-    void waitFor(() => s.ctx.aiNodes.setup('coder')).then(async (n) => servers.push(await pretendNode(nodePort, n.tls, n.token, asked)));
+    // It installs its app from this server first, and says so to the person waiting.
+    void waitFor(() => s.ctx.aiNodes.setup('coder')).then(async (n) => servers.push(await pretendNode(nodePort, n.tls, n.token, asked, undefined, 2)));
     const { r, events } = await ask('fix the build');
     expect(r).toMatchObject({ ok: true, text: 'Done: fix the build', sessionId: 'node-chat-1', model: 'Claude Code · opus' });
-    expect(events.map((e) => (e.kind === 'status' ? e.text : e.kind))).toEqual(["Coder's AI Node is starting", "Coder's AI Node is getting ready", 'tool', 'tool-done', 'text']);
+    expect(events.map((e) => (e.kind === 'status' ? e.text : e.kind))).toEqual(["Coder's AI Node is starting", "Coder's AI Node is getting ready", "Coder's AI Node is installing Claude Code 2.1.341", 'tool', 'tool-done', 'text']);
     // The node runs the agent as this server's settings say (never as the asker says).
     expect(asked).toEqual([{ agent: { id: 'coder', name: 'Coder', model: 'opus', node: { app: 'claude-code', preset: 'supervised' } }, prompt: 'fix the build', sessionId: null }]);
     expect((await req('GET', '/v1/ai-nodes')).body.nodes[0]).toMatchObject({ state: 'running', lastUsedAt: expect.any(String) });

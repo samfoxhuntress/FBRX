@@ -23,7 +23,9 @@ export async function nodeRoutes(app: FastifyInstance, ctx: VirtualContext) {
   app.get('/v1/node/health', async (req) => {
     fromServer(req);
     const core = await ctx.core.state();
-    return { agent: self.agent, version: ctx.version, ready: core.running };
+    // Ready once its core runs and its agent's app is installed; meanwhile, what it is doing, for the person waiting.
+    const app = ctx.nodeApp;
+    return { agent: self.agent, version: ctx.version, ready: core.running && (app?.ready() ?? true), app: app?.status() ?? null, doing: app?.doing() ?? null };
   });
 
   app.post('/v1/node/chat', { bodyLimit: 512 * 1024 }, async (req, reply) => {
@@ -39,7 +41,13 @@ export async function nodeRoutes(app: FastifyInstance, ctx: VirtualContext) {
     const send = (l: NodeRelayLine) => {
       if (!res.writableEnded) res.write(`${JSON.stringify(l)}\n`);
     };
-    await nodeChat({ core: ctx.core, ask, send, signal: hangUp.signal });
+    // No update of its app starts while a chat runs.
+    const release = ctx.nodeApp?.hold();
+    try {
+      await nodeChat({ core: ctx.core, ask, send, signal: hangUp.signal });
+    } finally {
+      release?.();
+    }
     res.end();
   });
 }
