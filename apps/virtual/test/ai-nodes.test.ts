@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AI_NODE_NETWORK, type AiNodesView, type ServerAgent, type ServerResources } from '@fbrx/shared';
+import { AI_NODE_NETWORK, SERVER_NODE_SYSTEM_GB, type AiNodesView, type ServerAgent, type ServerResources } from '@fbrx/shared';
 import { loadConfig } from '../src/config';
 import { buildServer, type BuiltVirtual } from '../src/server';
 import { SimulatedHypervisor } from '../src/drivers/simulated';
 import { buildDomainXml, parseDomainXml } from '../src/drivers/xml';
-import { AiNodeImage, aiNodeImageUrl } from '../src/ai-node-image';
+import { ServerNodeImage, serverNodeImageUrl } from '../src/server-node-image';
 import { NodeSetupServer, nodeMetaData, nodeSerial, nodeUserData } from '../src/ai-node-setup';
 import { makeKernel, waitFor } from '../../../packages/core/test/helpers';
 import type { Kernel } from '../../../packages/core/src/kernel';
@@ -25,16 +25,18 @@ afterAll(() => {
 });
 
 describe('An AI Node’s first start', () => {
-  const n = { agentId: 'coder', secret: 's3cret-0123456789abcdef', token: 'fbrx_node_token', preset: 'supervised' as const };
+  const n = { agentId: 'coder', secret: 's3cret-0123456789abcdef', token: 'fbrx_node_token', serverToken: 'fbrx_nodesrv_token', preset: 'supervised' as const };
 
-  it('is told its agent, its token, the server and its preset, with no way to sign in', () => {
+  it('is told its agent, its two tokens, the server and its preset, with no local accounts', () => {
     expect(nodeSerial(n)).toBe(`ds=nocloud;s=http://${AI_NODE_NETWORK.gateway}:9445/n/coder/s3cret-0123456789abcdef/`);
-    expect(nodeMetaData(n)).toBe('instance-id: fbrx-ai-node-coder\nlocal-hostname: ai-node-coder\n');
+    expect(nodeMetaData(n)).toBe('instance-id: fbrx-server-node-coder\nlocal-hostname: ai-node-coder\n');
     const u = nodeUserData(n);
     expect(u.startsWith('#cloud-config\n')).toBe(true);
     expect(u).toContain('ssh_pwauth: false');
     expect(u).toContain('users: []');
-    expect(u).toContain(`{"agent":"coder","token":"fbrx_node_token","server":"http://${AI_NODE_NETWORK.gateway}:9445","preset":"supervised"}`);
+    expect(u).toContain(`{"agent":"coder","token":"fbrx_node_token","serverToken":"fbrx_nodesrv_token","server":"http://${AI_NODE_NETWORK.gateway}:9445","preset":"supervised"}`);
+    expect(u).toContain('  - path: /etc/fbrx-server-node/node.json');
+    expect(u).toContain('  - [ /usr/local/sbin/fbrx-server-node-setup ]');
     expect(u).toContain("permissions: '0600'");
   });
 
@@ -55,11 +57,12 @@ describe('An AI Node’s first start', () => {
     }
   });
 
-  it('is a machine whose disk is a layer over the node image, with its setup in its serial number', () => {
+  it('is a machine whose system disk is a layer over the node image, with a data disk and its setup in its serial number', () => {
     const xml = buildDomainXml({
-      spec: { name: 'ai-node-coder', os: 'linux', cpus: 2, memoryMb: 4096, diskGb: 20, network: { kind: 'network', source: AI_NODE_NETWORK.name }, firmware: 'bios', baseImage: '/var/lib/fbrx-virtual/ai-nodes/fbrx-ai-node-1.7.0-amd64.qcow2', smbiosSerial: nodeSerial(n), aiNode: 'coder' },
+      spec: { name: 'ai-node-coder', os: 'linux', cpus: 2, memoryMb: 4096, diskGb: 20, network: { kind: 'network', source: AI_NODE_NETWORK.name }, firmware: 'bios', baseImage: '/var/lib/fbrx-virtual/ai-nodes/fbrx-server-node-1.7.0-amd64.qcow2', smbiosSerial: nodeSerial(n), aiNode: 'coder' },
       domainType: 'kvm',
       diskPath: '/var/lib/fbrx-virtual/images/ai-node-coder.qcow2',
+      dataDiskPath: '/var/lib/fbrx-virtual/images/ai-node-coder-data.qcow2',
       isoPath: null,
       tpmAvailable: false,
       createdAt: '2026-12-09T00:00:00.000Z',
@@ -68,32 +71,36 @@ describe('An AI Node’s first start', () => {
     expect(xml).toContain("<smbios mode='sysinfo'/>");
     expect(xml).toContain(`<source network='${AI_NODE_NETWORK.name}'/>`);
     expect(parseDomainXml(xml).aiNode).toBe('coder');
+    expect(parseDomainXml(xml).disks.filter((d) => d.device === 'disk')).toEqual([
+      { target: 'vda', device: 'disk', path: '/var/lib/fbrx-virtual/images/ai-node-coder.qcow2', bus: 'virtio', serial: null },
+      { target: 'vdb', device: 'disk', path: '/var/lib/fbrx-virtual/images/ai-node-coder-data.qcow2', bus: 'virtio', serial: 'fbrx-data' },
+    ]);
     expect(parseDomainXml(xml.replace(/\s*<fbrx:aiNode>coder<\/fbrx:aiNode>/, '')).aiNode).toBeNull();
   });
 });
 
-describe('The AI Node image', () => {
+describe('The FBRX Server Node image', () => {
   it('comes from the release beside the server bundle, and is kept only when its checksum matches', async () => {
     const release = { version: '1.7.0', bundle: 'https://example.test/r/fbrx-server-1.7.0.tar.gz' };
-    expect(aiNodeImageUrl(release)).toBe('https://example.test/r/fbrx-ai-node-1.7.0-amd64.qcow2');
-    expect(aiNodeImageUrl({ ...release, aiNode: 'https://example.test/x/node.qcow2' })).toBe('https://example.test/x/node.qcow2');
+    expect(serverNodeImageUrl(release)).toBe('https://example.test/r/fbrx-server-node-1.7.0-amd64.qcow2');
+    expect(serverNodeImageUrl({ ...release, serverNode: 'https://example.test/x/node.qcow2' })).toBe('https://example.test/x/node.qcow2');
     const body = Buffer.from('a pretend qcow2');
     let sum = createHash('sha256').update(body).digest('hex');
-    const fetchImpl = (async (url: string) => (url.endsWith('.sha256') ? new Response(`${sum}  fbrx-ai-node-1.7.0-amd64.qcow2\n`) : new Response(body, { headers: { 'content-length': String(body.length) } }))) as unknown as typeof fetch;
+    const fetchImpl = (async (url: string) => (url.endsWith('.sha256') ? new Response(`${sum}  fbrx-server-node-1.7.0-amd64.qcow2\n`) : new Response(body, { headers: { 'content-length': String(body.length) } }))) as unknown as typeof fetch;
     // A wrong checksum: not kept.
     sum = 'f'.repeat(64);
-    const bad = new AiNodeImage({ dir: tmp(), release: async () => release, fetchImpl });
+    const bad = new ServerNodeImage({ dir: tmp(), release: async () => release, fetchImpl });
     await expect(bad.ensure()).rejects.toThrow(/did not match its checksum/);
     expect(bad.status()).toMatchObject({ state: 'failed' });
     expect(bad.path()).toBeNull();
     sum = createHash('sha256').update(body).digest('hex');
     const dir = tmp();
-    const good = new AiNodeImage({ dir, release: async () => release, fetchImpl });
+    const good = new ServerNodeImage({ dir, release: async () => release, fetchImpl });
     expect(good.status().state).toBe('missing');
-    expect(await good.ensure()).toBe(join(dir, 'fbrx-ai-node-1.7.0-amd64.qcow2'));
+    expect(await good.ensure()).toBe(join(dir, 'fbrx-server-node-1.7.0-amd64.qcow2'));
     expect(good.status()).toMatchObject({ state: 'ready', version: '1.7.0' });
     // Kept across restarts.
-    expect(new AiNodeImage({ dir }).path()).toBe(join(dir, 'fbrx-ai-node-1.7.0-amd64.qcow2'));
+    expect(new ServerNodeImage({ dir }).path()).toBe(join(dir, 'fbrx-server-node-1.7.0-amd64.qcow2'));
   });
 });
 
@@ -124,15 +131,15 @@ describe('AI Nodes on FBRX Server', () => {
     ({ kernel, cleanup: cleanupKernel } = await makeKernel({ localApiPort: port, server: true }));
     kernel.localApi.setConsoleToken('fbrx_console_one');
     writeFileSync(join(dir, 'console.token'), 'fbrx_console_one\n', { mode: 0o600 });
-    // The node image already on this server (as FBRX_V_AI_NODE_IMAGE gives it).
+    // The node image already on this server (as FBRX_V_SERVER_NODE_IMAGE gives it).
     writeFileSync(join(dir, 'node.qcow2'), 'image');
-    process.env.FBRX_V_AI_NODE_IMAGE = join(dir, 'node.qcow2');
+    process.env.FBRX_V_SERVER_NODE_IMAGE = join(dir, 'node.qcow2');
     const config = loadConfig({ FBRX_V_DATA_DIR: dir, FBRX_V_DRIVER: 'simulated', FBRX_V_TLS: 'off', FBRX_V_LOG_LEVEL: 'silent', FBRX_V_SYS_ROOT: join(dir, 'no-sysfs'), FBRX_V_ADMIN_USER: 'sam', FBRX_V_ADMIN_PASSWORD: 'correct horse battery', FBRX_V_CORE_URL: `http://127.0.0.1:${port}/`, FBRX_V_CORE_TOKEN_FILE: join(dir, 'console.token') });
     s = await buildServer(config, { hypervisor: new SimulatedHypervisor({ dataDir: dir, isosDir: config.isosDir, seed: false }) });
     admin = (await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username: 'sam', password: 'correct horse battery' } })).json().token;
   });
   afterAll(async () => {
-    delete process.env.FBRX_V_AI_NODE_IMAGE;
+    delete process.env.FBRX_V_SERVER_NODE_IMAGE;
     await s?.close();
     await cleanupKernel?.();
   });
@@ -151,9 +158,15 @@ describe('AI Nodes on FBRX Server', () => {
     expect(v.nodes[0]).toMatchObject({ state: 'running', vmName: 'ai-node-coder', ip: expect.stringMatching(/^10\.88\.0\./), message: null });
     const vm = (await s.ctx.hv.listVms()).find((x) => x.aiNode === 'coder')!;
     expect(vm).toMatchObject({ name: 'ai-node-coder', cpus: 1, memoryMb: 1024, networks: [AI_NODE_NETWORK.name] });
+    // Two disks: the system, a layer over the image, and the agent's data, the node's size.
+    const disks = async () => (await s.ctx.hv.getVm((await s.ctx.hv.listVms()).find((x) => x.aiNode === 'coder')!.id)).disks.filter((d) => d.device === 'disk').map((d) => [d.target, d.sizeGb]);
+    expect(await disks()).toEqual([['vda', SERVER_NODE_SYSTEM_GB], ['vdb', 20]]);
     expect(events).toEqual([expect.objectContaining({ rule: 'ai_node_started', subject: 'coder', title: "Coder's AI Node started", detail: expect.stringMatching(/^A chat started it\. Supervised/) })]);
-    // Its first-start setup is there for it, with a token this server keeps.
-    expect(s.ctx.aiNodes.setup('coder')).toMatchObject({ agentId: 'coder', preset: 'supervised', token: expect.stringMatching(/^fbrx_node_/) });
+    // Its first-start setup is there for it, with the token this server calls it with and the one it calls back with.
+    const setup = s.ctx.aiNodes.setup('coder')!;
+    expect(setup).toMatchObject({ agentId: 'coder', preset: 'supervised', token: expect.stringMatching(/^fbrx_node_/), serverToken: expect.stringMatching(/^fbrx_nodesrv_/) });
+    expect(s.ctx.aiNodes.nodeFor(setup.serverToken)).toBe('coder');
+    expect(s.ctx.aiNodes.nodeFor(setup.token)).toBeNull();
     const res = (await req('GET', '/v1/resources')).body as ServerResources;
     expect(res.holders.filter((h) => h.kind === 'node')).toEqual([expect.objectContaining({ name: 'Coder', running: true, cores: 1, memoryMb: 1024 })]);
     expect(res.held).toEqual({ cores: 1, memoryMb: 1024 });
@@ -169,16 +182,23 @@ describe('AI Nodes on FBRX Server', () => {
     expect((await req('PATCH', `/v1/vms/${machine.id}`, { network: { kind: 'bridge', source: 'br0' } })).status).toBe(409);
     expect((await req('POST', `/v1/vms/${machine.id}/snapshots`, { name: 'before' })).status).toBe(409);
     expect((await req('DELETE', `/v1/vms/${machine.id}`)).status).toBe(409);
-    // A new size reaches a stopped node at once; Rebuild throws it away, and the next start makes it again.
-    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, node: { ...node, cores: 2 } }))).status).toBe(200);
+    // A new size reaches a stopped node at once, its data disk growing; Rebuild makes its system again and keeps the
+    // agent's data for the next start.
+    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, node: { ...node, cores: 2, diskGb: 30 } }))).status).toBe(200);
     expect((await s.ctx.hv.listVms()).find((x) => x.aiNode === 'coder')!.cpus).toBe(2);
+    expect(await disks()).toEqual([['vda', SERVER_NODE_SYSTEM_GB], ['vdb', 30]]);
     expect((await req('POST', '/v1/ai-nodes/coder/rebuild')).status).toBe(200);
     expect((await view()).nodes[0]).toMatchObject({ state: 'not-made', vmId: null });
+    const volumes = async () => (await s.ctx.hv.volumes('fbrx-images')).filter((x) => x.name.startsWith('ai-node-coder')).map((x) => [x.name, x.capacityGb, x.usedBy.length]);
+    expect(await volumes()).toEqual([['ai-node-coder-data.qcow2', 30, 0]]);
     expect((await req('POST', '/v1/ai-nodes/coder/start')).status).toBe(200);
     await waitFor(async () => ((await view()).nodes[0]!.state === 'running' ? true : null));
-    // Taking it off its node removes the node and its disk.
+    expect(await disks()).toEqual([['vda', SERVER_NODE_SYSTEM_GB], ['vdb', 30]]);
+    // A Rebuild left unstarted: removing the agent's node still takes its data disk with it.
+    expect((await req('POST', '/v1/ai-nodes/coder/rebuild')).status).toBe(200);
     expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', node: null }))).status).toBe(200);
     expect((await s.ctx.hv.listVms()).some((x) => x.aiNode)).toBe(false);
+    expect(await volumes()).toEqual([]);
     expect((await view()).nodes).toEqual([]);
     expect((await req('DELETE', '/v1/agents/coder')).status).toBe(200);
   });

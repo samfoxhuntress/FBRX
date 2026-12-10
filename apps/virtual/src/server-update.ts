@@ -25,10 +25,10 @@ export interface ServerRelease {
   /** The installer ISO (fbrx-server-<version>-amd64.iso); without it, the one beside the bundle. Checked by <iso>.sha256. */
   iso?: string;
   /**
-   * The AI Node image (fbrx-ai-node-<version>-amd64.qcow2, 2.8.0): FBRX with the AI role only, that the server's AI
-   * Nodes start from. Without it, the one beside the bundle. Checked by <image>.sha256.
+   * The FBRX Server Node image (fbrx-server-node-<version>-amd64.qcow2, 2.8.0) that the server's AI Nodes start from.
+   * Without it, the one beside the bundle. Checked by <image>.sha256.
    */
-  aiNode?: string;
+  serverNode?: string;
   page?: string;
 }
 
@@ -99,7 +99,7 @@ export function sha256File(file: string): Promise<string> {
   });
 }
 
-/** Downloads to a .part file first, so a broken-off download never looks finished (also the AI Node image's). */
+/** Downloads to a .part file first, so a broken-off download never looks finished (the server node image's too). */
 export async function download(url: string, to: string, fetchImpl: typeof fetch, progress?: (received: number, total: number | null) => void): Promise<void> {
   const r = await fetchImpl(url, { signal: AbortSignal.timeout(30 * 60_000) });
   if (!r.ok || !r.body) throw new Error(`Download failed (${url}): HTTP ${r.status}`);

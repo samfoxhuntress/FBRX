@@ -66,7 +66,7 @@ import { hermesRoutes } from './routes/hermes';
 import { agentRoutes } from './routes/agents';
 import { aiNodeRoutes } from './routes/ai-nodes';
 import { AiNodes } from './ai-nodes';
-import { AiNodeImage } from './ai-node-image';
+import { ServerNodeImage } from './server-node-image';
 import { NodeSetupServer } from './ai-node-setup';
 import { serverResources } from './resources';
 import { HermesAccess } from './hermes';
@@ -365,7 +365,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     db,
     hv,
     agents: ctx.agents,
-    image: new AiNodeImage({ dir: join(config.dataDir, 'ai-nodes'), local: process.env.FBRX_V_AI_NODE_IMAGE || null }),
+    image: new ServerNodeImage({ dir: join(config.dataDir, 'server-node'), local: process.env.FBRX_V_SERVER_NODE_IMAGE || null }),
     resources: () => serverResources(ctx),
     ...(nodeSetup ? { setupServer: () => nodeSetup.listen().then(() => undefined) } : {}),
     alert: (a) => void ctx.alerts.event({ ...a, role: 'ai' }).catch(() => undefined),

@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import type { VmDisk, VmFirmware, VmNic, VmOs, VmCreateSpec } from '@fbrx/shared';
+import { NODE_DATA_DISK_SERIAL, type VmDisk, type VmFirmware, type VmNic, type VmOs, type VmCreateSpec } from '@fbrx/shared';
 
 /**
  * libvirt domain XML for FBRX Virtual: what a new virtual machine looks like, and reading one back (FBRX's own and ones
@@ -15,6 +15,8 @@ export interface DomainBuild {
   /** "kvm" with hardware acceleration, "qemu" (software emulation) without. */
   domainType: 'kvm' | 'qemu';
   diskPath: string;
+  /** An AI Node's data disk (its own serial number, so the node finds it whatever its device name). */
+  dataDiskPath?: string | null;
   isoPath: string | null;
   /** A software TPM is installed (swtpm). */
   tpmAvailable: boolean;
@@ -82,6 +84,16 @@ export function buildDomainXml(b: DomainBuild): string {
     `      <source file='${esc(b.diskPath)}'/>`,
     `      <target dev='${diskDev}' bus='${diskBus}'/>`,
     `    </disk>`,
+    b.dataDiskPath
+      ? [
+          `    <disk type='file' device='disk'>`,
+          `      <driver name='qemu' type='qcow2' discard='unmap'/>`,
+          `      <source file='${esc(b.dataDiskPath)}'/>`,
+          `      <target dev='vdb' bus='virtio'/>`,
+          `      <serial>${NODE_DATA_DISK_SERIAL}</serial>`,
+          `    </disk>`,
+        ].join('\n')
+      : '',
     `    <disk type='file' device='cdrom'>`,
     `      <driver name='qemu' type='raw'/>`,
     b.isoPath ? `      <source file='${esc(b.isoPath)}'/>` : '',
@@ -120,7 +132,7 @@ export interface ParsedDomain {
   secureBoot: boolean;
   tpm: boolean;
   machine: string;
-  disks: Array<Omit<VmDisk, 'sizeGb' | 'allocatedGb'>>;
+  disks: Array<Omit<VmDisk, 'sizeGb' | 'allocatedGb'> & { serial: string | null }>;
   nics: Array<Omit<VmNic, 'ip'>>;
   vncPort: number | null;
   hostdevs: string[];
@@ -178,6 +190,7 @@ export function parseDomainXml(xml: string): ParsedDomain {
       device: x['@device'] === 'cdrom' ? 'cdrom' : 'disk',
       path: x.source?.['@file'] ?? x.source?.['@dev'] ?? null,
       bus: String(x.target?.['@bus'] ?? ''),
+      serial: x.serial == null ? null : String(x.serial),
     })) as ParsedDomain['disks'],
     nics: arr(devices.interface).map((x: any) => ({
       mac: String(x.mac?.['@address'] ?? ''),

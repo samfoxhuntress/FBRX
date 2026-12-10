@@ -15,7 +15,8 @@ export interface Hypervisor {
   createVm(spec: VmCreateSpec, isoPath: string | null): Promise<VmDetail>;
   updateVm(id: string, changes: VmChanges, isoPath: string | null | undefined): Promise<VmDetail>;
   power(id: string, action: VmPowerAction): Promise<void>;
-  deleteVm(id: string, deleteDisks: boolean): Promise<void>;
+  /** With its disks, or 'system': all of them but an AI Node's data disk (Rebuild keeps the agent's data). */
+  deleteVm(id: string, deleteDisks: boolean | 'system'): Promise<void>;
 
   snapshots(id: string): Promise<VmSnapshot[]>;
   createSnapshot(id: string, name: string, description: string): Promise<void>;

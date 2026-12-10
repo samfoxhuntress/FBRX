@@ -5,8 +5,8 @@ import { useApp, usePoll } from '../state';
 
 /**
  * Virtual machines → FBRX AI Nodes (2.8.0): the machines this server makes for the agents that run in a node of their
- * own. Each is made from the FBRX AI Node image at its first start, on a network of the nodes' own, and keeps to its
- * agent's preset. Agents are given a node, and its size and preset, under AI → Agents.
+ * own. Each is made from the FBRX Server Node image at its first start, on a network of the nodes' own, and keeps to
+ * its agent's preset. Agents are given a node, and its size and preset, under AI → Agents.
  */
 
 export const NODE_STATE: Record<AiNodeState, { tone: StatusTone; words: string }> = {
@@ -48,7 +48,7 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
   const rebuild = async (n: AiNodeView) => {
     const ok = await confirm({
       title: `Rebuild ${n.agentName}'s AI Node?`,
-      body: 'Its machine and disk are deleted, with anything the agent kept on it. The next start makes it again from the FBRX AI Node image.',
+      body: 'Its machine is made again from the FBRX Server Node image at the next start. The agent’s data stays: it has a disk of its own.',
       confirmLabel: 'Rebuild',
       danger: true,
     });
@@ -61,17 +61,17 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
       {dialog}
       <Card
         title="AI Nodes"
-        subtitle="A machine of its own for each agent that runs in one, made from the FBRX AI Node image at its first start. Nodes share a network of their own and keep to their agent's preset."
+        subtitle="A machine of its own for each agent that runs in one, made from the FBRX Server Node image at its first start. Nodes share a network of their own and keep to their agent's preset."
         actions={admin && <Button size="sm" icon="plus" onClick={onAgents}>Add an AI Node</Button>}
       >
         {img.state === 'downloading' && (
-          <Callout tone="info" title={`Getting the FBRX AI Node image${img.version ? ` ${img.version}` : ''}`}>
+          <Callout tone="info" title={`Getting the FBRX Server Node image${img.version ? ` ${img.version}` : ''}`}>
             <Meter value={Math.round((img.progress ?? 0) * 100)} label="Downloaded" />
             <div className="fx-help">{Math.round((img.progress ?? 0) * 100)}%. The nodes start once it is here and checked.</div>
           </Callout>
         )}
         {img.state === 'failed' && (
-          <Callout tone="critical" title="The FBRX AI Node image could not be got">
+          <Callout tone="critical" title="The FBRX Server Node image could not be got">
             {img.message ?? 'Try starting a node again.'}
           </Callout>
         )}
@@ -133,8 +133,8 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
         )}
         <div className="fx-help" style={{ marginTop: 12 }}>
           Network {AI_NODE_NETWORK.name} ({AI_NODE_NETWORK.subnet}){v.network.ready ? '' : ', made at the first start'}: the nodes reach this server and nothing else unless their preset allows it.
-          {img.state === 'ready' && (img.version ? ` Image: FBRX AI Node ${img.version}.` : ' Image: the one set for this server.')}
-          {img.state === 'missing' && ' The FBRX AI Node image downloads the first time a node starts.'}
+          {img.state === 'ready' && (img.version ? ` Image: FBRX Server Node ${img.version}.` : ' Image: the one set for this server.')}
+          {img.state === 'missing' && ' The FBRX Server Node image downloads the first time a node starts.'}
           {free && ` Free on this server now: ${free.cores} ${free.cores === 1 ? 'core' : 'cores'}, ${Math.round((free.memoryMb / 1024) * 10) / 10} GB of memory.`}
         </div>
       </Card>

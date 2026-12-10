@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { XMLParser } from 'fast-xml-parser';
-import type { HypervisorInfo, StoragePool, StorageVolume, VirtualNetwork, VmChanges, VmDetail, VmDisk, VmNic, VmPowerAction, VmSnapshot, VmCreateSpec, VmState, VmSummary } from '@fbrx/shared';
+import { NODE_DATA_DISK_SERIAL, type HypervisorInfo, type StoragePool, type StorageVolume, type VirtualNetwork, type VmChanges, type VmDetail, type VmDisk, type VmNic, type VmPowerAction, type VmSnapshot, type VmCreateSpec, type VmState, type VmSummary } from '@fbrx/shared';
 import { badRequest, conflict, errorMessage, notFound, VirtualError } from '../errors';
 import { IMAGES_POOL, ISOS_POOL, type Hypervisor } from './types';
 import { buildDomainXml, editDomainXml, esc, hostdevXml, parseDomainXml, setNicSource, type ParsedDomain } from './xml';
@@ -304,11 +304,27 @@ export class LibvirtHypervisor implements Hypervisor {
       throw e instanceof VirtualError && e.status === 409 ? conflict(`A disk called ${volume} already exists in ${pool}`) : e;
     });
     const diskPath = (await this.run(['vol-path', '--pool', pool, volume])).trim();
+    // An AI Node's data disk: the one kept from before a Rebuild, or a new thin one.
+    const dataVolume = `${spec.name}-data.qcow2`;
+    let dataDiskPath: string | null = null;
+    let madeData = false;
+    const dropMade = async () => {
+      await this.run(['vol-delete', '--pool', pool, volume]).catch(() => undefined);
+      if (madeData) await this.run(['vol-delete', '--pool', pool, dataVolume]).catch(() => undefined);
+    };
     try {
-      const domain = buildDomainXml({ spec, domainType: await this.domainType(), diskPath, isoPath, tpmAvailable: info.tpm, createdAt: new Date().toISOString() });
+      if (spec.dataDiskGb) {
+        dataDiskPath = (await this.run(['vol-path', '--pool', pool, dataVolume]).catch(() => '')).trim() || null;
+        if (!dataDiskPath) {
+          await this.run(['vol-create-as', pool, dataVolume, `${spec.dataDiskGb}G`, '--format', 'qcow2']);
+          madeData = true;
+          dataDiskPath = (await this.run(['vol-path', '--pool', pool, dataVolume])).trim();
+        }
+      }
+      const domain = buildDomainXml({ spec, domainType: await this.domainType(), diskPath, dataDiskPath, isoPath, tpmAvailable: info.tpm, createdAt: new Date().toISOString() });
       await this.withXmlFile(domain, (f) => this.run(['define', f]));
     } catch (e) {
-      await this.run(['vol-delete', '--pool', pool, volume]).catch(() => undefined);
+      await dropMade();
       throw e;
     }
     const uuid = (await this.run(['domuuid', spec.name])).trim();
@@ -319,7 +335,7 @@ export class LibvirtHypervisor implements Hypervisor {
       // All or nothing: a machine that cannot start is taken back out, so trying again starts clean.
       await this.run(['destroy', uuid]).catch(() => undefined);
       await this.run(['undefine', uuid, '--nvram']).catch(() => undefined);
-      await this.run(['vol-delete', '--pool', pool, volume]).catch(() => undefined);
+      await dropMade();
       throw e;
     }
     return this.getVm(uuid);
@@ -354,6 +370,17 @@ export class LibvirtHypervisor implements Hypervisor {
       const scope = live ? ['--live', '--config'] : ['--config'];
       if (isoPath) await this.run(['change-media', uuid, cd.target, isoPath, '--update', ...scope]);
       else if (cd.path) await this.run(['change-media', uuid, cd.target, '--eject', ...scope]);
+    }
+    if (c.dataDiskGb !== undefined) {
+      const data = p.disks.find((d) => d.device === 'disk' && d.serial === NODE_DATA_DISK_SERIAL);
+      if (!data?.path) throw badRequest('This virtual machine has no data disk');
+      const blk = parseBlkinfo(await this.run(['domblkinfo', uuid, '--all'])).get(data.target);
+      const current = (blk?.capacity ?? 0) / GB;
+      if (c.dataDiskGb < current - 0.01) throw badRequest(`Disks can only grow (its data disk is ${Math.round(current)} GB now)`);
+      if (c.dataDiskGb > current + 0.01) {
+        if (live) await this.run(['blockresize', uuid, data.target, `${c.dataDiskGb}G`]);
+        else await this.run(['vol-resize', data.path, `${c.dataDiskGb}G`]);
+      }
     }
     if (c.diskGb !== undefined) {
       const disk = p.disks.find((d) => d.device === 'disk');
@@ -394,7 +421,7 @@ export class LibvirtHypervisor implements Hypervisor {
     await this.run(cmd[action]);
   }
 
-  async deleteVm(id: string, deleteDisks: boolean): Promise<void> {
+  async deleteVm(id: string, deleteDisks: boolean | 'system'): Promise<void> {
     const uuid = await this.uuidOf(id);
     const info = parseInfo(await this.run(['dominfo', uuid]));
     if (stateFromWords(info.state ?? '') !== 'stopped') throw conflict('Turn the virtual machine off before deleting it');
@@ -405,7 +432,7 @@ export class LibvirtHypervisor implements Hypervisor {
       if (!leaves.length) break;
       for (const s of leaves) await this.run(['snapshot-delete', uuid, s]).catch(() => this.run(['snapshot-delete', uuid, s, '--metadata']));
     }
-    const targets = p.disks.filter((d) => d.device === 'disk' && d.path).map((d) => d.target);
+    const targets = p.disks.filter((d) => d.device === 'disk' && d.path && !(deleteDisks === 'system' && d.serial === NODE_DATA_DISK_SERIAL)).map((d) => d.target);
     const args = ['undefine', uuid, '--nvram', '--snapshots-metadata', '--managed-save', '--checkpoints-metadata'];
     if (deleteDisks && targets.length) args.push('--storage', targets.join(','));
     await this.run(args);

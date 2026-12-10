@@ -3,19 +3,22 @@ import { timingSafeEqual } from 'node:crypto';
 import { AI_NODE_NETWORK, AI_NODE_SETUP_PORT, type NodePreset } from '@fbrx/shared';
 
 /**
- * An AI Node's first-start setup (2.8.0). The node image (FBRX with the AI role only) carries cloud-init; a node's
- * serial number names where to fetch its setup (NoCloud: "ds=nocloud;s=<address>"), on its own network's gateway, and
- * only with its own secret in the address. The setup tells the node which agent it is for, the token this server calls
- * its FBRX core with, where the server is, and its preset; the image's fbrx-ai-node-setup applies it. Nobody signs in
- * to a node: no password, no SSH key, and the console opens its screen.
+ * An AI Node's first-start setup (2.8.0). The FBRX Server Node image carries cloud-init; a node's serial number names
+ * where to fetch its setup (NoCloud: "ds=nocloud;s=<address>"), on its own network's gateway, and only with its own
+ * secret in the address. The setup tells the node which agent it is for, the token this server calls it with, the token
+ * it calls this server with, where the server is, and its preset; the image's fbrx-server-node-setup applies it. A node
+ * has no local passwords and no SSH: people sign in to it with their accounts in this server's directory, checked by
+ * the server.
  */
 
 export interface NodeSetup {
   agentId: string;
   /** In the setup's address: only this node's serial number has it. */
   secret: string;
-  /** What this server calls the node's FBRX core with (its console token). */
+  /** What this server calls the node's FBRX with (its console token). */
   token: string;
+  /** What the node calls this server with: for its updates, its alerts and its people's sign-ins. */
+  serverToken: string;
   preset: NodePreset;
 }
 
@@ -25,12 +28,12 @@ export const nodeSetupAddress = (n: Pick<NodeSetup, 'agentId' | 'secret'>, base 
 export const nodeSerial = (n: Pick<NodeSetup, 'agentId' | 'secret'>, base?: string) => `ds=nocloud;s=${nodeSetupAddress(n, base)}`;
 
 export function nodeMetaData(n: Pick<NodeSetup, 'agentId'>): string {
-  return `instance-id: fbrx-ai-node-${n.agentId}\nlocal-hostname: ai-node-${n.agentId}\n`;
+  return `instance-id: fbrx-server-node-${n.agentId}\nlocal-hostname: ai-node-${n.agentId}\n`;
 }
 
-/** The node's cloud-config: its settings in one root-only file, no way to sign in, and FBRX's setup run once. */
+/** The node's cloud-config: its settings in one root-only file, no local accounts, and FBRX's setup run once. */
 export function nodeUserData(n: NodeSetup, server = `http://${AI_NODE_NETWORK.gateway}:${AI_NODE_SETUP_PORT}`): string {
-  const settings = JSON.stringify({ agent: n.agentId, token: n.token, server, preset: n.preset });
+  const settings = JSON.stringify({ agent: n.agentId, token: n.token, serverToken: n.serverToken, server, preset: n.preset });
   return [
     '#cloud-config',
     `hostname: ai-node-${n.agentId}`,
@@ -38,13 +41,13 @@ export function nodeUserData(n: NodeSetup, server = `http://${AI_NODE_NETWORK.ga
     'disable_root: true',
     'users: []',
     'write_files:',
-    '  - path: /etc/fbrx-ai-node/node.json',
+    '  - path: /etc/fbrx-server-node/node.json',
     "    permissions: '0600'",
     '    owner: root:root',
     '    content: |',
     `      ${settings}`,
     'runcmd:',
-    '  - [ /usr/local/sbin/fbrx-ai-node-setup ]',
+    '  - [ /usr/local/sbin/fbrx-server-node-setup ]',
     '',
   ].join('\n');
 }

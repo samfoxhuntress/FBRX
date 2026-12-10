@@ -8,7 +8,7 @@ import { buildServer, type BuiltVirtual } from '../src/server';
 import { SimulatedHypervisor } from '../src/drivers/simulated';
 import { makeKernel, waitFor } from '../../../packages/core/test/helpers';
 import { mockOpenAI } from '../../../packages/core/test/mock-llm';
-import { DEFAULT_PROVIDERS, DEFAULT_SERVER_AGENT, nodeFit, serverReserveMb, type AgentComputers, type HermesServerView, type OpenConversation, type ProviderConfig, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
+import { DEFAULT_PROVIDERS, DEFAULT_SERVER_AGENT, SERVER_NODE_SYSTEM_GB, nodeFit, serverReserveMb, type AgentComputers, type HermesServerView, type OpenConversation, type ProviderConfig, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import type { Db } from '@fbrx/shared/node';
 import { ServerAgents } from '../src/agents';
 import type { Kernel } from '../../../packages/core/src/kernel';
@@ -255,7 +255,7 @@ describe("FBRX Server's agents", () => {
     const coder = agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, node });
     if (after.host.threads < 32) expect((await req('PUT', '/v1/agents/coder', admin, { ...coder, node: { ...node, cores: after.host.threads + 1 } })).body.error.message).toMatch(/threads: a node of \d+ cores cannot run here/);
     expect((await req('PUT', '/v1/agents/coder', admin, coder)).status).toBe(200);
-    expect((await res()).holders.find((h) => h.kind === 'node')).toEqual({ id: 'agent:coder', name: 'Coder', kind: 'node', running: false, cores: 1, memoryMb: 4096, diskGb: 20 });
+    expect((await res()).holders.find((h) => h.kind === 'node')).toEqual({ id: 'agent:coder', name: 'Coder', kind: 'node', running: false, cores: 1, memoryMb: 4096, diskGb: SERVER_NODE_SYSTEM_GB + 20 });
     // What the console says about the fit comes from the same rule.
     expect(nodeFit({ ...node, memoryGb: 256 }, { ...after, host: { ...after.host, memoryMb: 16384 }, reserveMb: 2048 }).never).toMatch(/14 GB of memory for machines/);
     expect(nodeFit(node, { ...after, free: { cores: 0, memoryMb: 2048 } })).toEqual({ never: null, now: expect.stringMatching(/^2 GB of memory is free now/) });

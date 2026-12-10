@@ -34,6 +34,8 @@ interface SimVm {
   aiNode?: string;
   baseImage?: string;
   smbiosSerial?: string;
+  /** Its data disk (AI Nodes). */
+  dataDiskGb?: number;
   snapshots: Array<{ name: string; description: string; createdAt: string; state: VmState; copy: Omit<SimVm, 'snapshots'> }>;
   currentSnapshot: string | null;
 }
@@ -41,6 +43,8 @@ interface SimVm {
 interface SimState {
   vms: SimVm[];
   networks: VirtualNetwork[];
+  /** AI Nodes' data disks kept apart from their machine (after a Rebuild), by volume name, in GB. */
+  dataDisks?: Record<string, number>;
 }
 
 const mac = () => `52:54:00:${[0, 0, 0].map(() => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join(':')}`;
@@ -115,7 +119,7 @@ export class SimulatedHypervisor implements Hypervisor {
       os: v.os,
       cpus: v.cpus,
       memoryMb: v.memoryMb,
-      diskGb: v.diskGb,
+      diskGb: v.diskGb + (v.dataDiskGb ?? 0),
       autostart: v.autostart,
       description: v.description,
       cpuPct: running ? Math.round((4 + wobble(n) * 30) * 10) / 10 : this.live(v) ? 0 : null,
@@ -139,6 +143,7 @@ export class SimulatedHypervisor implements Hypervisor {
       machine: 'pc-q35',
       disks: [
         { target: win ? 'sda' : 'vda', device: 'disk', path: `/simulated/${v.pool}/${v.name}.qcow2`, bus: win ? 'sata' : 'virtio', sizeGb: v.diskGb, allocatedGb: v.provisioning === 'thick' ? v.diskGb : Math.round(v.diskGb * 0.3 * 100) / 100 },
+        ...(v.dataDiskGb ? [{ target: 'vdb', device: 'disk' as const, path: `/simulated/${v.pool}/${v.name}-data.qcow2`, bus: 'virtio', sizeGb: v.dataDiskGb, allocatedGb: Math.round(v.dataDiskGb * 0.3 * 100) / 100 }] : []),
         { target: win ? 'sdb' : 'sda', device: 'cdrom', path: v.iso, bus: 'sata', sizeGb: null, allocatedGb: null },
       ],
       nics: [{ mac: v.mac, kind: v.network.kind, source: v.network.source, model: win ? 'e1000e' : 'virtio', ip: s.ip }],
@@ -189,6 +194,12 @@ export class SimulatedHypervisor implements Hypervisor {
       snapshots: [],
       currentSnapshot: null,
     };
+    if (spec.dataDiskGb) {
+      // The data disk kept from before a Rebuild comes back as it was.
+      const kept = this.state.dataDisks?.[`${spec.name}-data.qcow2`];
+      v.dataDiskGb = kept ?? spec.dataDiskGb;
+      if (kept !== undefined) delete this.state.dataDisks![`${spec.name}-data.qcow2`];
+    }
     this.state.vms.push(v);
     this.save();
     return this.detail(v);
@@ -202,6 +213,11 @@ export class SimulatedHypervisor implements Hypervisor {
     if (c.autostart !== undefined) v.autostart = c.autostart;
     if (c.description !== undefined) v.description = c.description;
     if (c.diskGb !== undefined) v.diskGb = c.diskGb;
+    if (c.dataDiskGb !== undefined) {
+      if (!v.dataDiskGb) throw badRequest('This virtual machine has no data disk');
+      if (c.dataDiskGb < v.dataDiskGb) throw badRequest(`Disks can only grow (its data disk is ${v.dataDiskGb} GB now)`);
+      v.dataDiskGb = c.dataDiskGb;
+    }
     if (c.cpuset !== undefined) v.cpuset = c.cpuset;
     if (c.startOrder !== undefined) v.startOrder = c.startOrder;
     if (c.startDelaySec !== undefined) v.startDelaySec = c.startDelaySec;
@@ -246,10 +262,11 @@ export class SimulatedHypervisor implements Hypervisor {
     this.save();
   }
 
-  async deleteVm(id: string): Promise<void> {
+  async deleteVm(id: string, deleteDisks: boolean | 'system' = true): Promise<void> {
     const v = this.vm(id);
     if (v.state !== 'stopped') throw conflict('Turn the virtual machine off before deleting it');
     this.state.vms = this.state.vms.filter((x) => x !== v);
+    if (deleteDisks === 'system' && v.dataDiskGb) this.state.dataDisks = { ...this.state.dataDisks, [`${v.name}-data.qcow2`]: v.dataDiskGb };
     this.save();
   }
 
@@ -331,7 +348,11 @@ export class SimulatedHypervisor implements Hypervisor {
       return this.isoFiles().map((f) => ({ name: f.name, path: f.path, format: 'iso', capacityGb: Math.round((f.size / 1024 ** 3) * 100) / 100, allocationGb: Math.round((f.size / 1024 ** 3) * 100) / 100, usedBy: this.state.vms.filter((v) => v.iso === f.path).map((v) => v.name) }));
     }
     if (pool !== IMAGES_POOL) throw notFound(`No storage pool ${pool}`);
-    return this.state.vms.map((v) => ({ name: `${v.name}.qcow2`, path: `/simulated/${v.pool}/${v.name}.qcow2`, format: 'qcow2', capacityGb: v.diskGb, allocationGb: Math.round(v.diskGb * 0.3 * 100) / 100, usedBy: [v.name] }));
+    const vol = (where: string, name: string, gb: number, usedBy: string[]): StorageVolume => ({ name, path: `/simulated/${where}/${name}`, format: 'qcow2', capacityGb: gb, allocationGb: Math.round(gb * 0.3 * 100) / 100, usedBy });
+    return [
+      ...this.state.vms.flatMap((v) => [vol(v.pool, `${v.name}.qcow2`, v.diskGb, [v.name]), ...(v.dataDiskGb ? [vol(v.pool, `${v.name}-data.qcow2`, v.dataDiskGb, [v.name])] : [])]),
+      ...Object.entries(this.state.dataDisks ?? {}).map(([name, gb]) => vol(IMAGES_POOL, name, gb, [])),
+    ];
   }
 
   async deleteVolume(pool: string, name: string): Promise<void> {
@@ -339,6 +360,11 @@ export class SimulatedHypervisor implements Hypervisor {
     const vol = vols.find((v) => v.name === name);
     if (!vol) throw notFound(`No volume ${name} in ${pool}`);
     if (vol.usedBy.length) throw conflict(`${name} is used by ${vol.usedBy.join(', ')}`);
+    if (this.state.dataDisks?.[name] !== undefined) {
+      delete this.state.dataDisks[name];
+      this.save();
+      return;
+    }
     if (pool !== ISOS_POOL) throw badRequest(`Simulated disks go away with their virtual machine (${basename(name)})`);
   }
 

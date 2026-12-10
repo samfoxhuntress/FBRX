@@ -1,27 +1,29 @@
-import { randomBytes } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import type { Db } from '@fbrx/shared/node';
-import type { Hypervisor } from './drivers/types';
+import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
-import type { AiNodeImage } from './ai-node-image';
+import type { ServerNodeImage } from './server-node-image';
 import { nodeSerial, type NodeSetup } from './ai-node-setup';
 import { badRequest, conflict, errorMessage, forbidden, notFound } from './errors';
 
 /**
- * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, made
- * the first time it starts from the AI Node image (its disk a layer over the image), on the nodes' own isolated
- * network. Its preset decides who starts it (Locked: an administrator, from the console; Supervised: anything that
- * needs it, with an alert; Trusted: the same, in the day's summary), and when an idle node stops. A node bigger than
- * the server could give is refused, and one that does not fit now waits for room. Removing the agent, or taking it off
- * its node, removes the node with its disk; Rebuild starts it again from the image.
+ * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
+ * the FBRX Server Node. It is made the first time it starts: its system disk a layer over the FBRX Server Node image,
+ * the agent's data on a disk of its own, on the nodes' own isolated network. Its preset decides who starts it (Locked:
+ * an administrator, from the console; Supervised: anything that needs it, with an alert; Trusted: the same, in the
+ * day's summary), and when an idle node stops. A node bigger than the server could give is refused, and one that does
+ * not fit now waits for room. Rebuild makes its system again from the image and keeps the agent's data; removing the
+ * agent, or taking it off its node, removes the node with both disks.
  */
 
 const KEY = 'ai-nodes.state';
 
-/** What is kept for each node: its setup's secret, the token its core is called with, and when it was used. */
+/** What is kept for each node: its setup's secret, the tokens it is called with and calls with, when it was used. */
 interface Kept {
   secret: string;
   token: string;
+  serverToken: string;
   startedAt: string | null;
   lastUsedAt: string | null;
 }
@@ -32,7 +34,7 @@ export interface AiNodesOptions {
   db: Db;
   hv: Hypervisor;
   agents: ServerAgents;
-  image: AiNodeImage;
+  image: ServerNodeImage;
   resources: () => Promise<ServerResources>;
   /** Gets the setup server listening on the nodes' gateway, once their network is there. */
   setupServer?: () => Promise<void>;
@@ -72,7 +74,7 @@ export class AiNodes {
 
   private update(agentId: string, patch: Partial<Kept>) {
     const all = this.kept();
-    const k = all[agentId] ?? { secret: randomBytes(24).toString('base64url'), token: `fbrx_node_${randomBytes(32).toString('base64url')}`, startedAt: null, lastUsedAt: null };
+    const k = all[agentId] ?? { secret: randomBytes(24).toString('base64url'), token: `fbrx_node_${randomBytes(32).toString('base64url')}`, serverToken: `fbrx_nodesrv_${randomBytes(32).toString('base64url')}`, startedAt: null, lastUsedAt: null };
     all[agentId] = { ...k, ...patch };
     this.keep(all);
     return all[agentId]!;
@@ -91,7 +93,17 @@ export class AiNodes {
   setup(agentId: string): NodeSetup | null {
     const a = this.nodeAgents().find((x) => x.id === agentId);
     const k = this.kept()[agentId];
-    return a && k ? { agentId, secret: k.secret, token: k.token, preset: a.node.preset } : null;
+    return a && k ? { agentId, secret: k.secret, token: k.token, serverToken: k.serverToken, preset: a.node.preset } : null;
+  }
+
+  /** Which node is calling, from the token it calls this server with (null: none of them). */
+  nodeFor(serverToken: string): string | null {
+    const given = Buffer.from(serverToken);
+    for (const a of this.nodeAgents()) {
+      const k = this.kept()[a.id];
+      if (k && k.serverToken.length === serverToken.length && timingSafeEqual(Buffer.from(k.serverToken), given)) return a.id;
+    }
+    return null;
   }
 
   /** The token this server calls a node's FBRX core with (the chats it relays, from the next part of 2.8.0). */
@@ -172,7 +184,8 @@ export class AiNodes {
           os: 'linux',
           cpus: agent.node.cores,
           memoryMb: agent.node.memoryGb * 1024,
-          diskGb: agent.node.diskGb,
+          diskGb: SERVER_NODE_SYSTEM_GB,
+          dataDiskGb: agent.node.diskGb,
           network: { kind: 'network', source: AI_NODE_NETWORK.name },
           firmware: 'bios',
           description: `AI Node for ${agent.name} (FBRX)`,
@@ -212,20 +225,23 @@ export class AiNodes {
     }
   }
 
-  /** Throws an agent's node away, disk and all: the next start makes it again from the image. */
+  /** Throws an agent's node's system away: the next start makes it again from the image, with the agent's data. */
   async rebuild(agentId: string, by: { username: string }): Promise<void> {
     if (!this.nodeAgents().some((a) => a.id === agentId)) throw notFound(`No agent ${agentId} runs in an AI Node`);
-    await this.drop(agentId);
+    await this.drop(agentId, true);
     this.problems.delete(agentId);
     this.o.audit?.('ai-node.rebuild', agentId, { by: by.username });
   }
 
-  private async drop(agentId: string) {
+  /** Takes a node's machine away: its system only (Rebuild), or with the agent's data too. */
+  private async drop(agentId: string, keepData = false) {
     const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
     if (vm) {
       if (vm.state === 'running' || vm.state === 'paused') await this.o.hv.power(vm.id, 'stop').catch(() => undefined);
-      await this.o.hv.deleteVm(vm.id, true);
+      await this.o.hv.deleteVm(vm.id, keepData ? 'system' : true);
     }
+    // A data disk kept by a Rebuild, for a node that was not started again.
+    if (!keepData) await this.o.hv.deleteVolume(IMAGES_POOL, `${aiNodeVmName(agentId)}-data.qcow2`).catch(() => undefined);
     const all = this.kept();
     delete all[agentId];
     this.keep(all);
@@ -243,10 +259,17 @@ export class AiNodes {
         await this.drop(vm.aiNode!);
         continue;
       }
-      const resized = vm.cpus !== a.node.cores || vm.memoryMb !== a.node.memoryGb * 1024 || vm.diskGb < a.node.diskGb;
-      if (resized && vm.state === 'stopped') await this.o.hv.updateVm(vm.id, { cpus: a.node.cores, memoryMb: a.node.memoryGb * 1024, ...(vm.diskGb < a.node.diskGb ? { diskGb: a.node.diskGb } : {}) }, undefined);
+      // Its disks together: the system's fixed size and the agent's data, which only grows.
+      const grow = vm.diskGb < SERVER_NODE_SYSTEM_GB + a.node.diskGb - 0.05;
+      const resized = vm.cpus !== a.node.cores || vm.memoryMb !== a.node.memoryGb * 1024 || grow;
+      if (resized && vm.state === 'stopped') await this.o.hv.updateVm(vm.id, { cpus: a.node.cores, memoryMb: a.node.memoryGb * 1024, ...(grow ? { dataDiskGb: a.node.diskGb } : {}) }, undefined);
     }
     for (const id of Object.keys(this.kept())) if (!agents.has(id)) await this.drop(id);
+    // Data disks a Rebuild kept, whose agent no longer has a node.
+    for (const v of await this.o.hv.volumes(IMAGES_POOL).catch(() => [])) {
+      const m = /^ai-node-([a-z0-9-]+)-data\.qcow2$/.exec(v.name);
+      if (m && !agents.has(m[1]!) && !v.usedBy.length) await this.o.hv.deleteVolume(IMAGES_POOL, v.name).catch(() => undefined);
+    }
   }
 
   /** A chat used the node now (its idle time starts again). */

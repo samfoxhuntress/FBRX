@@ -1,24 +1,25 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AiNodeImageView } from '@fbrx/shared';
+import type { ServerNodeImageView } from '@fbrx/shared';
 import { download, readServerRelease, sha256File, type ServerRelease } from './server-update';
 
 /**
- * The AI Node image (2.8.0): FBRX with the AI role only, released with FBRX Server beside its bundle, that every AI
- * Node on this server starts from (each node's disk is a layer over it). Downloaded once, the first time a node starts,
- * and checked against its published SHA-256 before any node uses it. A new release's image is a new file: a node takes
- * it when it is rebuilt.
+ * The FBRX Server Node image (2.8.0): FBRX Server with the node role, released beside the server bundle (the same build
+ * also comes as an ISO, for a machine of its own). Every AI Node on this server starts from it: each node's system disk
+ * is a layer over it, and the agent's data has a disk of its own. Downloaded once, the first time a node starts, and
+ * checked against its published SHA-256 before any node uses it. Nodes made later start from a newer image; the ones
+ * already made update themselves.
  */
 
 /** The image's address: as the release list names it, or beside the server bundle. */
-export function aiNodeImageUrl(r: ServerRelease): string {
-  if (r.aiNode) return r.aiNode;
+export function serverNodeImageUrl(r: ServerRelease): string {
+  if (r.serverNode) return r.serverNode;
   const i = r.bundle.lastIndexOf('/');
-  return `${r.bundle.slice(0, i + 1)}fbrx-ai-node-${r.version}-amd64.qcow2`;
+  return `${r.bundle.slice(0, i + 1)}fbrx-server-node-${r.version}-amd64.qcow2`;
 }
 
-export class AiNodeImage {
-  private state: AiNodeImageView = { state: 'missing', version: null, progress: null, message: null };
+export class ServerNodeImage {
+  private state: ServerNodeImageView = { state: 'missing', version: null, progress: null, message: null };
   private getting: Promise<string> | null = null;
 
   constructor(
@@ -27,7 +28,7 @@ export class AiNodeImage {
       dir: string;
       release?: () => Promise<ServerRelease>;
       fetchImpl?: typeof fetch;
-      /** An image already on this server (FBRX_V_AI_NODE_IMAGE: development, or a server without the internet). */
+      /** An image already on this server (FBRX_V_SERVER_NODE_IMAGE: development, or a server without the internet). */
       local?: string | null;
     },
   ) {
@@ -47,7 +48,7 @@ export class AiNodeImage {
     }
   }
 
-  status(): AiNodeImageView {
+  status(): ServerNodeImageView {
     return { ...this.state };
   }
 
@@ -59,7 +60,7 @@ export class AiNodeImage {
   ensure(): Promise<string> {
     const ready = this.ready();
     if (ready) return Promise.resolve(ready.path);
-    if (this.o.local) return Promise.reject(new Error(`The AI Node image set for this server is not there (${this.o.local})`));
+    if (this.o.local) return Promise.reject(new Error(`The FBRX Server Node image set for this server is not there (${this.o.local})`));
     this.getting ??= this.get().finally(() => (this.getting = null));
     return this.getting;
   }
@@ -69,21 +70,21 @@ export class AiNodeImage {
     this.state = { state: 'downloading', version: null, progress: 0, message: null };
     try {
       const release = await (this.o.release ?? (() => readServerRelease(undefined, fetchImpl)))();
-      const url = aiNodeImageUrl(release);
+      const url = serverNodeImageUrl(release);
       const file = url.slice(url.lastIndexOf('/') + 1);
-      if (!/^[A-Za-z0-9._-]+\.qcow2$/.test(file)) throw new Error('The release list names an AI Node image that is not a .qcow2 file');
+      if (!/^[A-Za-z0-9._-]+\.qcow2$/.test(file)) throw new Error('The release list names an FBRX Server Node image that is not a .qcow2 file');
       this.state = { state: 'downloading', version: release.version, progress: 0, message: null };
       const sums = await fetchImpl(`${url}.sha256`, { signal: AbortSignal.timeout(60_000) });
-      if (!sums.ok) throw new Error(`FBRX Server ${release.version} has no AI Node image yet (HTTP ${sums.status} for its checksum)`);
+      if (!sums.ok) throw new Error(`FBRX Server ${release.version} has no FBRX Server Node image yet (HTTP ${sums.status} for its checksum)`);
       const want = /^[a-f0-9]{64}/i.exec((await sums.text()).trim())?.[0]?.toLowerCase();
-      if (!want) throw new Error('The AI Node image’s checksum file is not a SHA-256');
+      if (!want) throw new Error('The FBRX Server Node image’s checksum file is not a SHA-256');
       mkdirSync(this.o.dir, { recursive: true });
       const to = join(this.o.dir, file);
       await download(url, to, fetchImpl, (got, total) => (this.state = { ...this.state, progress: total ? Math.min(1, got / total) : null }));
       const got = await sha256File(to);
       if (got !== want) {
         rmSync(to, { force: true });
-        throw new Error('The AI Node image did not match its checksum: it was not kept');
+        throw new Error('The FBRX Server Node image did not match its checksum: it was not kept');
       }
       writeFileSync(join(this.o.dir, 'ready.json'), JSON.stringify({ file, version: release.version, sha256: got }));
       this.state = { state: 'ready', version: release.version, progress: null, message: null };

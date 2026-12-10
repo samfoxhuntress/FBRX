@@ -148,6 +148,11 @@ export interface VmCreateSpec {
   baseImage?: string;
   smbiosSerial?: string;
   aiNode?: string;
+  /**
+   * A second disk for the agent's data (AI Nodes, 2.8.0): its memory, its workspace and its apps' settings. Updates and
+   * Rebuild keep it, and a node backup takes it. One already there for this machine (after a Rebuild) is used again.
+   */
+  dataDiskGb?: number;
 }
 
 export interface VmChanges {
@@ -159,6 +164,8 @@ export interface VmChanges {
   iso?: string | null;
   /** Grow the first disk to this size (never shrinks). */
   diskGb?: number;
+  /** Grow an AI Node's data disk to this size (never shrinks). */
+  dataDiskGb?: number;
   /** Run on these host CPUs ("0-3", "4-7", null for any): keeps it next to the hardware it uses. */
   cpuset?: string | null;
   /** Plug its network card into another network or switch (it keeps its MAC address, so reservations follow it). */
@@ -619,6 +626,12 @@ export const DEFAULT_AGENT_NODE: AgentNode = { cores: 2, memoryGb: 4, diskGb: 20
  * may reach outside goes through.
  */
 export const AI_NODE_NETWORK = { name: 'fbrx-ai-nodes', subnet: '10.88.0.0/24', gateway: '10.88.0.1' } as const;
+/**
+ * An AI Node's system disk, a layer over the FBRX Server Node image (thin: it holds only what changed since the image).
+ * The agent's data has a disk of its own, the node's size, which the node finds by its serial number.
+ */
+export const SERVER_NODE_SYSTEM_GB = 12;
+export const NODE_DATA_DISK_SERIAL = 'fbrx-data';
 /** Where a node's first-start setup is served on that network (plain HTTP, the gateway only). */
 export const AI_NODE_SETUP_PORT = 9445;
 
@@ -645,8 +658,8 @@ export interface AiNodeView {
   adminStarts: boolean;
 }
 
-/** The AI Node image the nodes start from: released with FBRX Server, checked by its SHA-256. */
-export interface AiNodeImageView {
+/** The FBRX Server Node image the nodes start from: released with FBRX Server, checked by its SHA-256. */
+export interface ServerNodeImageView {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
   version: string | null;
   /** Downloaded so far, 0 to 1, while it downloads. */
@@ -656,7 +669,7 @@ export interface AiNodeImageView {
 
 export interface AiNodesView {
   nodes: AiNodeView[];
-  image: AiNodeImageView;
+  image: ServerNodeImageView;
   /** The nodes' network on this server, made the first time a node starts. */
   network: { name: string; ready: boolean };
 }
