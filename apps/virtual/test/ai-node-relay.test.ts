@@ -43,7 +43,8 @@ function pretendNode(port: number, tls: { cert: string; key: string }, token: st
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
 
-describe('Chats with agents in AI Nodes, through FBRX Virtual', () => {
+// FBRX Server runs on Linux: the relay's socket is a Unix one.
+describe.skipIf(process.platform === 'win32')('Chats with agents in AI Nodes, through FBRX Virtual', () => {
   let dir: string;
   let s: BuiltVirtual;
   let cleanupKernel: () => Promise<void>;

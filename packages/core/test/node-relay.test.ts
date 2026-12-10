@@ -31,7 +31,8 @@ function pretendVirtual(path: string, answer: (req: NodeRelayRequest, send: (l: 
 
 const request: NodeRelayRequest = { agent: 'coder', conversationId: 'conv_1', prompt: 'fix the build', sessionId: null, actor: 'console:sam' };
 
-describe('The chat relay to AI Nodes, the core’s side', () => {
+// FBRX Server runs on Linux: the relay's socket is a Unix one (as Hermes Agent's, in hermes-socket.test.ts).
+describe.skipIf(process.platform === 'win32')('The chat relay to AI Nodes, the core’s side', () => {
   it('sends the message and takes the answer as it comes: the node’s state, its tools, its text, then how it ended', async () => {
     const path = join(dir, 'a.sock');
     const { server, asked } = await pretendVirtual(path, (_req, send, sock) => {
@@ -108,29 +109,6 @@ describe('The chat relay to AI Nodes, the core’s side', () => {
     }
   });
 
-  it('on the node itself, runs the app its server names, right there', async () => {
-    process.env.FBRX_NODE = '1';
-    const { kernel, cleanup } = await makeKernel({ server: true });
-    delete process.env.FBRX_NODE;
-    try {
-      const ran: Array<{ app: string; prompt: string; model: string | null | undefined }> = [];
-      vi.spyOn(kernel.cliAgents, 'run').mockImplementation(async (app, o) => {
-        ran.push({ app, prompt: o.prompt, model: o.model });
-        o.onEvent({ kind: 'text', text: 'Done on the node' });
-        return { ok: true, text: 'Done on the node', sessionId: 'claude-session-1', model: 'claude-opus', exitCode: 0, error: null, tokens: { input: 3, output: 4 } };
-      });
-      const server = { origin: 'user' as const, actor: 'console:node' };
-      const agent = { id: 'coder', name: 'Coder', model: 'opus', node: { app: 'claude-code' as const, preset: 'supervised' as const } };
-      const { conversationId } = (await kernel.call('ai.chat', { message: 'fix the build', agent }, server)) as { conversationId: string };
-      await waitFor(async () => ((await kernel.call('ai.conversations.get', { id: conversationId }, server)) as OpenConversation).messages.some((m) => m.role === 'assistant'));
-      expect(ran).toEqual([{ app: 'claude-code', prompt: 'fix the build', model: 'opus' }]);
-      const conv = (await kernel.call('ai.conversations.get', { id: conversationId }, server)) as OpenConversation;
-      expect(conv.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Done on the node', providerId: 'claude-code' });
-    } finally {
-      await cleanup();
-    }
-  });
-
   it('keeps a failed answer on its chat, for a console that reads the chat, until the next message', async () => {
     const path = join(dir, 'fails.sock');
     let fail = true;
@@ -155,6 +133,31 @@ describe('The chat relay to AI Nodes, the core’s side', () => {
     } finally {
       await cleanup();
       server.close();
+    }
+  });
+});
+
+describe('An AI Node’s own core', () => {
+  it('on the node itself, runs the app its server names, right there', async () => {
+    process.env.FBRX_NODE = '1';
+    const { kernel, cleanup } = await makeKernel({ server: true });
+    delete process.env.FBRX_NODE;
+    try {
+      const ran: Array<{ app: string; prompt: string; model: string | null | undefined }> = [];
+      vi.spyOn(kernel.cliAgents, 'run').mockImplementation(async (app, o) => {
+        ran.push({ app, prompt: o.prompt, model: o.model });
+        o.onEvent({ kind: 'text', text: 'Done on the node' });
+        return { ok: true, text: 'Done on the node', sessionId: 'claude-session-1', model: 'claude-opus', exitCode: 0, error: null, tokens: { input: 3, output: 4 } };
+      });
+      const server = { origin: 'user' as const, actor: 'console:node' };
+      const agent = { id: 'coder', name: 'Coder', model: 'opus', node: { app: 'claude-code' as const, preset: 'supervised' as const } };
+      const { conversationId } = (await kernel.call('ai.chat', { message: 'fix the build', agent }, server)) as { conversationId: string };
+      await waitFor(async () => ((await kernel.call('ai.conversations.get', { id: conversationId }, server)) as OpenConversation).messages.some((m) => m.role === 'assistant'));
+      expect(ran).toEqual([{ app: 'claude-code', prompt: 'fix the build', model: 'opus' }]);
+      const conv = (await kernel.call('ai.conversations.get', { id: conversationId }, server)) as OpenConversation;
+      expect(conv.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Done on the node', providerId: 'claude-code' });
+    } finally {
+      await cleanup();
     }
   });
 });

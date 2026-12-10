@@ -61,7 +61,7 @@ describe('The FBRX Server Node’s first-start setup', () => {
     let fs = '';
     const calls: string[] = [];
     const run = (cmd: string, args: string[]) => {
-      calls.push([cmd, ...args.map((a) => a.replace(root, ''))].join(' '));
+      calls.push([cmd, ...args.map((a) => a.replace(root, '').replace(/\\/g, '/'))].join(' '));
       if (cmd === 'blkid') return args.includes('TYPE') ? fs : 'data-uuid\n';
       if (cmd === 'mkfs.ext4') fs = 'ext4\n';
       if (cmd === 'cp') cpSync(args[1]!.replace(/\/\.$/, ''), args[2]!, { recursive: true });
