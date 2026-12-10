@@ -163,6 +163,8 @@ export class ShareMirror {
   /** A comparison of both sides is due (null: none), and for which folder ('' is all of them). */
   private reconcileDue = new Set<string>();
   private reconciling = false;
+  /** Changes taken off the queue and on their way now (the standby is not caught up until they arrive). */
+  private inFlight = 0;
   private reconciledOnce = false;
   private accountsDue = false;
   private failingSince: number | null = null;
@@ -285,12 +287,15 @@ export class ShareMirror {
         if (!this.active) break;
         if (now - w.last < this.settleMs && now - w.first < MAX_WAIT_MS) continue;
         this.pending.delete(p);
+        this.inFlight++;
         try {
           await this.sendPath(p);
         } catch (e) {
           // Back in the queue, as it was: it waits for the standby.
           if (!this.pending.has(p)) this.pending.set(p, w);
           throw e;
+        } finally {
+          this.inFlight--;
         }
       }
       this.failingSince = null;
@@ -418,7 +423,7 @@ export class ShareMirror {
   /** How far behind the standby is, for the page and the alerts. */
   view(): HaCopyView {
     const oldest = Math.min(...[...this.pending.values()].map((w) => w.first));
-    const behind = this.pending.size + (this.reconcileDue.size ? 1 : 0);
+    const behind = this.pending.size + this.inFlight + (this.reconcileDue.size ? 1 : 0);
     if (!this.active) return { name: this.name, label: this.label, state: 'caught-up', behind: 0, behindMs: null, currentAt: this.currentAt };
     if (this.absent) return { name: this.name, label: this.label, state: 'absent', behind: 0, behindMs: null, currentAt: null };
     const state: HaCopyView['state'] = this.failingSince !== null && !this.lastOkAt ? 'waiting' : this.reconciling || !this.reconciledOnce ? 'full-copy' : behind ? 'copying' : 'caught-up';
@@ -427,7 +432,7 @@ export class ShareMirror {
   }
 
   caughtUp(): boolean {
-    return !this.active || this.absent || (this.reconciledOnce && !this.reconciling && !this.pending.size && !this.reconcileDue.size && !this.accountsDue && this.failingSince === null);
+    return !this.active || this.absent || (this.reconciledOnce && !this.reconciling && !this.pending.size && !this.inFlight && !this.reconcileDue.size && !this.accountsDue && this.failingSince === null);
   }
 
   /** Waits until everything that changed so far is on the standby (before a switchover), or the time is up. */

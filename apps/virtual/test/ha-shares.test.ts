@@ -20,7 +20,7 @@ const tmp = () => {
 };
 
 /** Two servers' share folders: the active one sends straight into the standby's (as over the pair's link). */
-function pair(o: { accounts?: ShareAccount[]; reconcileMs?: number } = {}) {
+function pair(o: { accounts?: ShareAccount[]; reconcileMs?: number; beforePut?: () => Promise<void> } = {}) {
   const a = tmp();
   const b = tmp();
   const written: ShareAccount[][] = [];
@@ -36,6 +36,7 @@ function pair(o: { accounts?: ShareAccount[]; reconcileMs?: number } = {}) {
       // A standby without the files role answers as HaService does.
       if (!role) return { absent: true };
       sent.push((p as { kind: string }).kind);
+      if ((p as { kind: string }).kind === 'put') await o.beforePut?.();
       // As over the wire: what arrives is what JSON carries.
       return standby.receive(JSON.parse(JSON.stringify(p)));
     },
@@ -94,6 +95,25 @@ describe.skipIf(process.platform === 'win32')('High availability: the file share
     expect(readFileSync(join(b, 'Media', 'video.bin')).equals(big)).toBe(true);
     // No part left behind.
     expect(readdirSync(join(b, 'Media'))).toEqual(['video.bin']);
+  }, 20_000);
+
+  it('never calls the standby caught up while a file is still on its way (before a switchover)', async () => {
+    let held = false;
+    let release: (() => void) | null = null;
+    const { a, b, active } = pair({ beforePut: () => (held ? new Promise<void>((r) => (release = r)) : Promise.resolve()) });
+    mkdirSync(join(a, 'Docs'));
+    active.setActive(true);
+    expect(await active.flush(5000)).toBe(true);
+    held = true;
+    writeFileSync(join(a, 'Docs', 'late.txt'), 'on its way');
+    // The copy's own round has taken it and is sending it.
+    await until(() => release !== null);
+    expect(active.caughtUp()).toBe(false);
+    expect(await active.flush(300)).toBe(false);
+    held = false;
+    release!();
+    expect(await active.flush(5000)).toBe(true);
+    expect(read(join(b, 'Docs', 'late.txt'))).toBe('on its way');
   }, 20_000);
 
   it('waits for the standby when it is away, says how far behind it is, and catches up', async () => {
