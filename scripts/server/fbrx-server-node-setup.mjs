@@ -24,10 +24,14 @@ export const PATHS = {
   release: '/etc/fbrx-server-release',
 };
 
-/** The agent's folders, kept on the data disk: the core's (its chats, memory and its apps' settings) and Hermes's. */
+/**
+ * The agent's folders, kept on the data disk: the core's (its chats, memory and its apps' settings) and Hermes's; and
+ * the recordings of the node's terminal, so a node made again keeps them.
+ */
 export const ON_DATA = [
   { dir: '/var/lib/fbrx-core', sub: 'core', owner: 'fbrx-core', mode: '0700' },
   { dir: '/var/lib/fbrx-hermes', sub: 'hermes', owner: 'fbrx-hermes', mode: '0700' },
+  { dir: '/var/lib/fbrx-virtual/terminal', sub: 'terminal', owner: 'root', mode: '0700' },
 ];
 
 const PRESETS = ['locked', 'supervised', 'trusted'];

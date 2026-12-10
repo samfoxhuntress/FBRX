@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AGENT_TOOL_LEVELS, DEFAULT_AGENT_NODE, type AiNodesView, FABRIX_AGENT_ID, NODE_AI_APPS, NODE_AI_APP_NAMES, NODE_PRESETS, NODE_PRESET_RULES, NODE_PRESET_WORDS, agentProblem, nodeFit, nodePresetLines, type AgentNode, type AgentToolLevel, type AgentAccess, type DirectoryStatus, type HermesServerView, type NodeAiApp, type NodePreset, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import { Button, Callout, Card, ChoiceCards, CopyText, Empty, Field, Grid, Input, Modal, Select, Status, TextArea, Toggle, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
-import { useApp, usePoll } from '../state';
+import { useApp, usePoll, useRoute } from '../state';
 import { NODE_STATE } from './ai-nodes';
 
 /**
@@ -79,6 +79,7 @@ const toolsOf = (a: ServerAgent): AgentToolLevel => (a.node ? NODE_PRESET_RULES[
 
 export function AgentsTab() {
   const app = useApp();
+  const [, go] = useRoute();
   const admin = app.can('admin');
   const r = usePoll<ServerAgentsView>('/v1/agents', 30000);
   const nodes = usePoll<AiNodesView>(r.data?.agents.some((a) => a.node) ? '/v1/ai-nodes' : null, 10000);
@@ -124,6 +125,11 @@ export function AgentsTab() {
                     const n = nodes.data?.nodes.find((x) => x.agentId === a.id);
                     return n && <Status tone={NODE_STATE[n.state].tone}>AI Node {NODE_STATE[n.state].words}</Status>;
                   })()}
+                  {a.node && (app.can('operator') || v.mine.console.includes(a.id)) && (
+                    <a onClick={() => go('vms', 'nodes', a.id)}>
+                      Its AI Node
+                    </a>
+                  )}
                 </div>
                 {a.purpose && <div className="fx-secondary">{a.purpose}</div>}
                 <div className="fx-rowcard-sub">

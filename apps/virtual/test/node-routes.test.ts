@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 import type { NodeRelayLine } from '@fbrx/shared';
 import { loadConfig } from '../src/config';
 import { buildServer, type BuiltVirtual } from '../src/server';
@@ -51,6 +52,19 @@ describe('An AI Node answering its server (the FBRX Server Node)', () => {
     expect((await ask('/v1/node/health', self.serverToken)).statusCode).toBe(401);
     expect((await ask('/v1/node/chat', `fbrx_node_${'x'.repeat(43)}`, { agent: { id: 'coder', name: 'Coder' }, prompt: 'hi', sessionId: null })).statusCode).toBe(401);
     expect((await ask('/v1/node/health', self.token)).json()).toEqual({ agent: 'coder', version: expect.any(String), ready: true, app: null, doing: null });
+  });
+
+  it('opens its terminal to its server alone (here, a computer that is not an FBRX Server, it has none)', async () => {
+    await s.app.listen({ port: 0, host: '127.0.0.1' });
+    const url = `ws://127.0.0.1:${(s.app.server.address() as AddressInfo).port}/v1/node/terminal?cols=80&rows=24`;
+    const closed = (token: string) =>
+      new Promise<number>((resolve) => {
+        const ws = new WebSocket(url, { headers: { authorization: `Bearer ${token}`, 'x-fbrx-actor': 'sam' } });
+        ws.once('close', (code: number) => resolve(code));
+        ws.once('error', () => undefined);
+      });
+    expect(await closed(self.serverToken)).toBe(4401);
+    expect(await closed(self.token)).toBe(4409);
   });
 
   it('runs the agent as its server says, and sends back what it does as it happens, then the chat to carry on in', async () => {

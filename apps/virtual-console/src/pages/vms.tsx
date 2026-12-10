@@ -3,7 +3,7 @@ import type { HostInfo, IsoImage, VirtualNetwork, VmCreateSpec, VmDetail, VmSumm
 import { Button, Callout, Card, ChoiceCards, Empty, Field, formatDuration, Grid, Input, Modal, Page, Select, Table, Tabs, TextArea, Toggle, useAction, useToast } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll, useRoute } from '../state';
-import { AiNodesTab } from './ai-nodes';
+import { AiNodePage, AiNodesTab } from './ai-nodes';
 import { gb, mb, networkOptions, osName, Pct, PowerButtons, VmStateBadge } from './common';
 
 /** FBRX Virtual's own machines, and (2.8.0, for operators) the AI Nodes this server makes for its agents. */
@@ -14,6 +14,8 @@ export function VmsPage() {
   const [filter, setFilter] = useState('');
   const nodes = app.can('operator') && route.id === 'nodes';
   const creating = route.id === 'new';
+  // One AI Node's page: open to its agent's people too (the server decides).
+  if (route.id === 'nodes' && route.tab) return <AiNodePage agentId={route.tab} onBack={() => go('vms', 'nodes')} />;
   // The AI Nodes' machines are on their own tab.
   const list = (vms.data?.vms ?? []).filter((v) => !v.aiNode && (!filter || `${v.name} ${v.description} ${v.ip ?? ''}`.toLowerCase().includes(filter.toLowerCase())));
   const vmList = (
@@ -66,7 +68,7 @@ export function VmsPage() {
           ]}
         />
       )}
-      {nodes ? <AiNodesTab onAgents={() => go('ai', 'agents')} /> : vmList}
+      {nodes ? <AiNodesTab onAgents={() => go('ai', 'agents')} onOpen={(id) => go('vms', 'nodes', id)} /> : vmList}
       {creating && (
         <NewVmModal
           onClose={() => go('vms')}

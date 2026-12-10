@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createSelfSignedCertificate } from '@fbrx/shared/node';
-import type { NodeChatRequest, ServerAgent } from '@fbrx/shared';
+import type { AiNodeDetail, NodeChatRequest, ServerAgent } from '@fbrx/shared';
 import { loadConfig } from '../src/config';
 import { buildServer, type BuiltVirtual } from '../src/server';
 import { SimulatedHypervisor } from '../src/drivers/simulated';
@@ -46,6 +47,13 @@ function pretendNode(port: number, tls: { cert: string; key: string }, token: st
       res.write(`${JSON.stringify({ event: { kind: 'text', text: `Done: ${ask.prompt}` } })}\n`);
       res.end(`${JSON.stringify({ result: { ok: true, text: `Done: ${ask.prompt}`, sessionId: 'node-chat-1', model: 'Claude Code · opus', error: null, tokens: { input: 2, output: 3 } } })}\n`);
     });
+  });
+  // Its terminal: only its server's token opens it; it greets whoever the server says is there, then echoes.
+  new WebSocketServer({ server, path: '/v1/node/terminal' }).on('connection', (ws, req) => {
+    if (req.headers.authorization !== `Bearer ${token}`) return ws.close(4401, 'Only this node’s server may open its terminal');
+    const q = new URL(req.url ?? '', 'https://node').searchParams;
+    ws.send(Buffer.from(`hello ${req.headers['x-fbrx-actor']} ${q.get('cols')}x${q.get('rows')}`), { binary: true });
+    ws.on('message', (d: Buffer, binary: boolean) => ws.send(Buffer.concat([Buffer.from('echo:'), d]), { binary }));
   });
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
@@ -115,6 +123,30 @@ describe.skipIf(process.platform === 'win32')('Chats with agents in AI Nodes, th
     const again = await ask('and the tests', 'node-chat-1');
     expect(again.events.map((e) => e.kind)).toEqual(['tool', 'tool-done', 'text']);
     expect(asked[1]).toMatchObject({ prompt: 'and the tests', sessionId: 'node-chat-1' });
+  });
+
+  it('shows the node’s page, and relays its terminal to an administrator, with who they are', async () => {
+    const page = (await req('GET', '/v1/ai-nodes/coder')).body as AiNodeDetail;
+    expect(page).toMatchObject({ node: { agentId: 'coder', state: 'running' }, live: { version: '2.8.0', doing: null }, terminal: true });
+    const t = (await req('POST', '/v1/ai-nodes/coder/terminal')).body as { ticket: string; path: string };
+    expect(t.path).toBe('/v1/ai-nodes/coder/terminal/ws');
+    // As the console's browser opens it.
+    await s.app.listen({ port: 0, host: '127.0.0.1' });
+    const base = `ws://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
+    const open = (path: string) => new WebSocket(`${base}${path}`);
+    const ws = open(`${t.path}?ticket=${encodeURIComponent(t.ticket)}&cols=100&rows=30`);
+    const got: string[] = [];
+    const next = () => new Promise<string>((resolve) => ws.once('message', (d: Buffer) => resolve(d.toString())));
+    got.push(await next());
+    ws.send(Buffer.from('ls /'), { binary: true });
+    got.push(await next());
+    expect(got).toEqual(['hello sam 100x30', 'echo:ls /']);
+    ws.close();
+    // A ticket is good once, for that node alone.
+    const again = open(`${t.path}?ticket=${encodeURIComponent(t.ticket)}`);
+    const closed = await new Promise<number>((resolve) => again.once('close', (code: number) => resolve(code)));
+    expect(closed).toBe(4401);
+    expect(s.ctx.audit.list(20).find((e) => e.action === 'ai-node.terminal')).toMatchObject({ actor: 'sam', target: 'coder', outcome: 'success' });
   });
 
   it('never lets a machine that is not the node answer for it', async () => {

@@ -1,5 +1,6 @@
 import { request, type RequestOptions } from 'node:https';
 import type { IncomingMessage } from 'node:http';
+import { WebSocket } from 'ws';
 import { VIRTUAL_DEFAULT_PORT } from '@fbrx/shared';
 
 /** Where a node's console answers: its address on the nodes' network, and its port. */
@@ -38,6 +39,20 @@ export function nodeRequest(o: { to: NodeAddress; cert: string; token: string; m
     req.on('timeout', () => req.destroy(new Error('it did not answer in time')));
     req.on('error', reject);
     req.end(body ?? undefined);
+  });
+}
+
+/**
+ * A WebSocket to a node's console (its terminal), on the same terms: its certificate alone, this server's token for
+ * it, and the person this server says is at the other end.
+ */
+export function nodeSocket(o: { to: NodeAddress; cert: string; token: string; path: string; actor: string }): WebSocket {
+  return new WebSocket(`wss://${o.to.host}:${o.to.port}${o.path}`, {
+    ca: o.cert,
+    // As for its HTTPS (TLS takes undefined for a name that does; ws's typings say boolean).
+    checkServerIdentity: (() => undefined) as unknown as () => boolean,
+    headers: { authorization: `Bearer ${o.token}`, 'x-fbrx-actor': o.actor },
+    handshakeTimeout: 10_000,
   });
 }
 

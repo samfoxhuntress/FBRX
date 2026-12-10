@@ -44,7 +44,10 @@ describe('The apps AI Nodes run, kept by their server', () => {
     latest = '2.2.0';
     now += 6 * 3600_000 + 1;
     apps.want(['claude-code']);
-    await new Promise((r) => setTimeout(r, 50));
+    expect(apps.status('claude-code')).toMatchObject({ state: 'ready', version: '2.1.0', updating: true });
+    // (The fetch it started, waited for.)
+    await apps.refresh('claude-code');
+    expect(asked).toBe(2);
     expect(apps.kept('claude-code')!.version).toBe('2.2.0');
     expect(existsSync(first.path)).toBe(false);
   });
@@ -52,16 +55,20 @@ describe('The apps AI Nodes run, kept by their server', () => {
   it('says why an app could not be fetched, and tries again 5 minutes on', async () => {
     let now = 0;
     let broken = true;
-    const apps = new NodeApps({ dir: tmp(), latest: async () => '0.9.0', install: async (spec, prefix) => (broken ? Promise.reject(new Error('npm ERR! 404')) : fakeInstall(spec, prefix)), now: () => now });
+    let installs = 0;
+    const apps = new NodeApps({ dir: tmp(), latest: async () => '0.9.0', install: async (spec, prefix) => (installs++, broken ? Promise.reject(new Error('npm ERR! 404')) : fakeInstall(spec, prefix)), now: () => now });
     await expect(apps.refresh('codex')).rejects.toThrow('npm ERR! 404');
     expect(apps.status('codex')).toMatchObject({ state: 'failed', message: 'Codex could not be fetched from its maker: npm ERR! 404' });
     broken = false;
+    // Within 5 minutes, wanting it again starts nothing.
     apps.want(['codex']);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(apps.status('codex').state).toBe('failed');
+    expect(apps.status('codex')).toMatchObject({ state: 'failed', updating: false });
+    expect(installs).toBe(1);
     now += 5 * 60_000 + 1;
     apps.want(['codex']);
-    await new Promise((r) => setTimeout(r, 50));
+    expect(apps.status('codex').state).toBe('getting');
+    await apps.refresh('codex');
+    expect(installs).toBe(2);
     expect(apps.status('codex')).toMatchObject({ state: 'ready', version: '0.9.0', message: null });
   });
 });

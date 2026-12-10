@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script, with no types of its own
-import { appEnv, readSettings, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
+import { ON_DATA, appEnv, readSettings, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -26,6 +26,10 @@ describe('The FBRX Server Node’s first-start setup', () => {
     // An earlier server told its nodes no provider or proxy.
     const { providers: _p, proxy: _x, ...older } = good;
     expect(readSettings(JSON.stringify(older))).toEqual(older);
+  });
+
+  it('keeps the agent’s folders and the node’s terminal recordings on the data disk', () => {
+    expect(ON_DATA.map((d: { dir: string }) => d.dir)).toEqual(['/var/lib/fbrx-core', '/var/lib/fbrx-hermes', '/var/lib/fbrx-virtual/terminal']);
   });
 
   it('points every app at its server for its AI provider, with the node’s token in the key’s place, and the web through the proxy', () => {
@@ -64,6 +68,7 @@ describe('The FBRX Server Node’s first-start setup', () => {
         'UUID=new-uuid /var/lib/fbrx-node ext4 defaults,nofail 0 2',
         '/var/lib/fbrx-node/core /var/lib/fbrx-core none bind,nofail,x-systemd.requires-mounts-for=/var/lib/fbrx-node 0 0',
         '/var/lib/fbrx-node/hermes /var/lib/fbrx-hermes none bind,nofail,x-systemd.requires-mounts-for=/var/lib/fbrx-node 0 0',
+        '/var/lib/fbrx-node/terminal /var/lib/fbrx-virtual/terminal none bind,nofail,x-systemd.requires-mounts-for=/var/lib/fbrx-node 0 0',
         '',
       ].join('\n'),
     );

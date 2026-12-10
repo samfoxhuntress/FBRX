@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, type AiNodeDetail, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
@@ -175,6 +175,28 @@ export class AiNodes {
     if (!known?.ip || known.ip !== from) return null;
     const app = isCliAgent(a.runs.kind) ? a.runs.kind : null;
     return { agentId, internet: NODE_PRESET_RULES[a.node.preset].internet, providerId: app ? ((await this.providerFor(a))?.id ?? null) : null, app };
+  }
+
+  /**
+   * How this server reaches a running node's console: its address, the certificate it trusts, its token (null: not
+   * running).
+   */
+  async link(agentId: string): Promise<{ to: NodeAddress; cert: string; token: string } | null> {
+    const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+    const k = this.kept()[agentId];
+    if (!vm || vm.state !== 'running' || !vm.ip || !k) return null;
+    return { to: (this.o.reach ?? ((_id, ip) => nodeAddress(ip)))(agentId, vm.ip), cert: k.tlsCert, token: k.token };
+  }
+
+  /** One node's page: as this server sees it, with what the node itself says when it runs and answers. */
+  async detail(agentId: string): Promise<Omit<AiNodeDetail, 'terminal'>> {
+    const v = await this.view();
+    const node = v.nodes.find((n) => n.agentId === agentId);
+    if (!node) throw notFound(`No agent ${agentId} runs in an AI Node`);
+    const link = node.state === 'running' ? await this.link(agentId) : null;
+    const health = link ? await nodeJson<{ version?: string; app?: NonNullable<AiNodeDetail['live']>['app']; doing?: string | null }>({ ...link, path: '/v1/node/health', timeoutMs: 4_000 }) : null;
+    const live = health ? { version: typeof health.version === 'string' ? health.version : null, app: health.app ?? null, doing: typeof health.doing === 'string' ? health.doing : null } : null;
+    return { node, live, app: isCliAgent(node.runs) ? (v.apps.find((a) => a.app === node.runs) ?? null) : null };
   }
 
   /** The token this server calls a node's FBRX core with (the chats it relays, from the next part of 2.8.0). */

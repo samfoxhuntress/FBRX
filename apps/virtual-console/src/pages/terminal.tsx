@@ -30,12 +30,16 @@ export function TerminalPage() {
   const s = st.data;
   return (
     <Page title="Terminal" description={`The shell of ${s.hostname}, as root. Everything you could do at the server’s own keyboard, from here.`}>
-      {!s.available ? <Empty title="No terminal here">{s.reason}</Empty> : <Screen state={s} />}
+      {!s.available ? <Empty title="No terminal here">{s.reason}</Empty> : <TerminalScreen hostname={s.hostname} recorded={s.recorded ? `Sessions are recorded on the server and kept ${s.keepDays} days.` : null} open={() => api<{ ticket: string; path: string }>('POST', '/v1/host/terminal')} />}
     </Page>
   );
 }
 
-function Screen({ state }: { state: TerminalState }) {
+/**
+ * A root shell in the console: the server's own (Server → Terminal), or an AI Node's, relayed by the server. `open`
+ * gets a ticket for the WebSocket; `note` is the line under it.
+ */
+export function TerminalScreen({ hostname, recorded, open, note }: { hostname: string; recorded: string | null; open: () => Promise<{ ticket: string; path: string }>; note?: string }) {
   const toast = useToast();
   const box = useRef<HTMLDivElement>(null);
   // As tall as the window leaves below it (with the line of help under it), so the page never scrolls to follow the
@@ -114,7 +118,7 @@ function Screen({ state }: { state: TerminalState }) {
     setError(null);
     void (async () => {
       try {
-        const k = await api<{ ticket: string; path: string }>('POST', '/v1/host/terminal');
+        const k = await open();
         if (cancelled) return;
         const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${k.path}?ticket=${encodeURIComponent(k.ticket)}&cols=${t.cols}&rows=${t.rows}`;
         const ws = new WebSocket(url);
@@ -163,17 +167,17 @@ function Screen({ state }: { state: TerminalState }) {
     <>
       <Card
         flush
-        title={`root@${state.hostname}`}
+        title={`root@${hostname}`}
         subtitle={
           <span className="vt-term-sub">
             {phase === 'open' ? <Status tone="good">Connected</Status> : phase === 'connecting' ? <Status tone="neutral">Connecting…</Status> : <Status tone="warning">Closed</Status>}
-            {state.recorded && <span>Sessions are recorded on the server and kept {state.keepDays} days.</span>}
+            {recorded && <span>{recorded}</span>}
           </span>
         }
         actions={
           <>
             <AskAiButton
-              what={`the terminal on ${state.hostname} (its last lines)`}
+              what={`the terminal on ${hostname} (its last lines)`}
               question="Here is what is on the server's terminal. Explain what it shows, and if something went wrong, what to run next."
               details={() => {
                 const b = term.current?.buffer.active;
@@ -207,7 +211,7 @@ function Screen({ state }: { state: TerminalState }) {
         </div>
       </Card>
       <p className="fx-help">
-        This is a root shell: commands run with full rights over the server and its virtual machines. Ctrl+C stops the running command (with text selected, it copies). Each session is in Users &amp; audit.
+        {note ?? 'This is a root shell: commands run with full rights over the server and its virtual machines. Ctrl+C stops the running command (with text selected, it copies). Each session is in Users & audit.'}
       </p>
     </>
   );

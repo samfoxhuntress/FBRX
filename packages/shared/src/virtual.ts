@@ -713,6 +713,22 @@ export interface ServerNodeImageView {
   message: string | null;
 }
 
+/** One AI Node's page (Virtual machines → FBRX AI Nodes → the node), as the person looking may see it. */
+export interface AiNodeDetail {
+  node: AiNodeView;
+  /** What the node itself says, when it runs and answers: its FBRX Server Node version and its agent's app. */
+  live: {
+    version: string | null;
+    app: { app: NodeAiApp | null; version: string | null; state: string; message: string | null } | null;
+    /** What it is doing while it cannot take a chat yet ("installing Claude Code 2.1.0"). */
+    doing: string | null;
+  } | null;
+  /** The app as this server keeps it for its nodes (an agent that runs one). */
+  app: NodeAppView | null;
+  /** The person looking may open its terminal: an administrator, while the node runs. */
+  terminal: boolean;
+}
+
 export interface AiNodesView {
   nodes: AiNodeView[];
   image: ServerNodeImageView;

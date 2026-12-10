@@ -1,7 +1,8 @@
-import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeState, type AiNodeView, type AiNodesView, type NodeAppView, type ServerResources } from '@fbrx/shared';
-import { Button, Callout, Card, Empty, Meter, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
+import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeDetail, type AiNodeState, type AiNodeView, type AiNodesView, type NodeAppView, type ServerResources } from '@fbrx/shared';
+import { Button, Callout, Card, Empty, KeyValue, Meter, Page, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
+import { TerminalScreen } from './terminal';
 
 /**
  * Virtual machines → FBRX AI Nodes (2.8.0): the machines this server makes for the agents that run in a node of their
@@ -51,7 +52,68 @@ function whenWords(n: AiNodeView): string | null {
   return n.lastUsedAt ? `Last used ${timeAgo(n.lastUsedAt)}` : null;
 }
 
-export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
+/**
+ * One AI Node's page (Virtual machines → FBRX AI Nodes → the node): its status, as this server sees it and as the node
+ * itself says, for the agent's people; its terminal for administrators, relayed by this server (nobody signs in to a
+ * node itself).
+ */
+export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () => void }) {
+  const app = useApp();
+  const r = usePoll<AiNodeDetail>(`/v1/ai-nodes/${encodeURIComponent(agentId)}`, 5000);
+  const d = r.data;
+  const back = (
+    <Button size="sm" variant="ghost" onClick={onBack}>
+      All AI Nodes
+    </Button>
+  );
+  if (!d) return <Page title="AI Node" actions={back}>{r.error ? <Callout tone="critical">{r.error}</Callout> : <Empty title="Loading…" />}</Page>;
+  const n = d.node;
+  const s = NODE_STATE[n.state];
+  const live = d.live;
+  const appName = isCliAgent(n.runs) ? NODE_AI_APP_NAMES[n.runs] : null;
+  const installed = live?.app?.version ?? null;
+  const when = whenWords(n);
+  return (
+    <Page title={`${n.agentName}'s AI Node`} description={`${n.vmName} · ${NODE_PRESET_WORDS[n.preset].title}`} actions={back}>
+      <Card
+        title={
+          <span className="fx-row" style={{ gap: 8 }}>
+            Status <Status tone={s.tone}>{s.words}</Status>
+          </span>
+        }
+      >
+        {n.message && <Callout tone="critical">{n.message}</Callout>}
+        {live?.doing && <Callout tone="info">The node is {live.doing}.</Callout>}
+        <KeyValue
+          items={[
+            ['Size', `${n.size.cores} ${n.size.cores === 1 ? 'core' : 'cores'} · ${n.size.memoryGb} GB of memory · ${n.size.diskGb} GB for the agent's data`],
+            ['Address', n.ip ? <span className="mono">{n.ip}</span> : '—'],
+            ['FBRX Server Node', live?.version ?? (n.state === 'running' ? 'not answering yet' : '—')],
+            ...(appName ? ([[appName, installed ? `${installed} installed${d.app?.version && d.app.version !== live?.app?.version ? `; ${d.app.version} on this server, for its next round` : ''}` : d.app ? appWords(d.app).words : '—']] as Array<[string, string]>) : []),
+            ['Reaches', reachWords(n).words],
+            ['Starts and stops', startWords(n)],
+            ...(when ? ([['Used', when]] as Array<[string, string]>) : []),
+          ]}
+        />
+      </Card>
+      {app.can('admin') &&
+        (d.terminal ? (
+          <TerminalScreen
+            hostname={n.vmName}
+            recorded="Sessions are recorded on the node, on its agent's data disk."
+            open={() => api<{ ticket: string; path: string }>('POST', `/v1/ai-nodes/${encodeURIComponent(agentId)}/terminal`)}
+            note="This is the node's root shell, reached through this server: commands run with full rights over the node, never over the server or another node. Each session is in the audit log of both."
+          />
+        ) : (
+          <Card title="Terminal">
+            <Empty title="The node is not running">Start it to open its terminal.</Empty>
+          </Card>
+        ))}
+    </Page>
+  );
+}
+
+export function AiNodesTab({ onAgents, onOpen }: { onAgents: () => void; onOpen: (agentId: string) => void }) {
   const app = useApp();
   const admin = app.can('admin');
   const r = usePoll<AiNodesView>('/v1/ai-nodes', 4000);
@@ -117,7 +179,9 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
                 <div key={n.agentId} className={`fx-rowcard${n.state === 'not-made' || n.state === 'stopped' ? ' dim' : ''}`}>
                   <div className="fx-rowcard-body">
                     <div className="fx-row" style={{ gap: 8 }}>
-                      <b>{n.agentName}</b>
+                      <a onClick={() => onOpen(n.agentId)}>
+                        <b>{n.agentName}</b>
+                      </a>
                       <Status tone={s.tone}>{s.words}</Status>
                       <span className="fx-badge">{NODE_PRESET_WORDS[n.preset].title}</span>
                     </div>
@@ -134,6 +198,11 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
                     {n.message ? <div className="fx-rowcard-note" style={{ color: 'var(--critical)' }}>{n.message}</div> : <div className="fx-rowcard-note">{startWords(n)}</div>}
                     <div className="fx-rowcard-note" style={reach.missing ? { color: 'var(--warning-text)' } : undefined}>{reach.words}</div>
                     {appLine && <div className="fx-rowcard-note" style={appLine.problem ? { color: 'var(--warning-text)' } : undefined}>{appLine.words}</div>}
+                  </div>
+                  <div className="fx-rowcard-actions">
+                    <Button size="sm" variant="ghost" onClick={() => onOpen(n.agentId)}>
+                      Open
+                    </Button>
                   </div>
                   {admin && (
                     <div className="fx-rowcard-actions">

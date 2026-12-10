@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { FastifyInstance } from 'fastify';
 import { need, type VirtualContext } from '../context';
@@ -45,4 +46,22 @@ export async function terminalRoutes(app: FastifyInstance, ctx: VirtualContext):
     );
     ctx.audit.record(who, 'host.terminal', hostname(), 'success', { session: session.id, ...(session.recording ? { recording: session.recording } : {}) });
   });
+
+  // On an AI Node: its own shell, for its server only (nobody signs in to a node), which says who is at the other end.
+  const self = ctx.config.nodes.self;
+  if (self) {
+    app.get('/v1/node/terminal', { websocket: true }, (socket, req) => {
+      const t0 = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      if (t0.length !== self.token.length || !timingSafeEqual(Buffer.from(t0), Buffer.from(self.token))) return socket.close(4401, 'Only this node’s server may open its terminal');
+      const actor = String(req.headers['x-fbrx-actor'] ?? '');
+      const who = /^[A-Za-z0-9._@-]{1,64}$/.test(actor) ? actor : 'server';
+      if (!t.enabled) return socket.close(4409, 'The terminal is off on this node');
+      if (terminals.full) return socket.close(4409, 'Too many terminals are open on this node');
+      const q = req.query as { cols?: string; rows?: string };
+      const session = terminals.start(socket, who, clampSize({ cols: Number(q.cols), rows: Number(q.rows) }), (info) =>
+        ctx.audit.record(who, 'host.terminal.close', hostname(), 'success', { session: info.id, seconds: info.seconds, reason: info.reason, from: 'server' }),
+      );
+      ctx.audit.record(who, 'host.terminal', hostname(), 'success', { session: session.id, from: 'server', ...(session.recording ? { recording: session.recording } : {}) });
+    });
+  }
 }

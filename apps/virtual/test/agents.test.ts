@@ -275,6 +275,25 @@ function settingsDb(rows: Record<string, string>): Db {
 }
 const noDirectory = { onChange: () => () => undefined, meshComputers: () => [], user: () => ({ groups: [] }), status: () => ({ groups: [] }) } as never;
 
+describe('An AI Node’s page', () => {
+  it('is open to operators and to the agent’s own people, and its terminal to administrators alone', async () => {
+    const node = { cores: 1, memoryGb: 1, diskGb: 20, preset: 'supervised' as const };
+    const coder = { ...DEFAULT_SERVER_AGENT, id: 'pagecoder', name: 'Page coder', runs: { kind: 'claude-code' as const, model: '' }, node, access: { who: 'chosen' as const, people: [], groups: [], console: true, phones: false, computers: false } };
+    expect((await req('PUT', '/v1/agents/pagecoder', admin, coder)).status).toBe(200);
+    expect((await req('GET', '/v1/ai-nodes/pagecoder', admin)).body).toMatchObject({ node: { agentId: 'pagecoder', state: 'not-made' }, live: null, terminal: false });
+    // (An earlier test gave olly a new password, which signed them out.)
+    expect((await req('GET', '/v1/ai-nodes/pagecoder', await login('olly', 'First-password-123'))).status).toBe(200);
+    // A viewer sees it once the agent is given to them, and never opens its terminal.
+    expect((await req('GET', '/v1/ai-nodes/pagecoder', viewer)).status).toBe(403);
+    expect((await req('PUT', '/v1/agents/pagecoder', admin, { ...coder, access: { ...coder.access, people: ['vic'] } })).status).toBe(200);
+    expect((await req('GET', '/v1/ai-nodes/pagecoder', viewer)).body).toMatchObject({ node: { agentId: 'pagecoder' }, terminal: false });
+    expect((await req('POST', '/v1/ai-nodes/pagecoder/terminal', viewer)).status).toBe(403);
+    // Not running: no terminal for anyone.
+    expect((await req('POST', '/v1/ai-nodes/pagecoder/terminal', admin)).status).toBe(409);
+    expect((await req('DELETE', '/v1/agents/pagecoder', admin)).status).toBe(200);
+  });
+});
+
 describe('the list made from FBRX Server 2.7’s settings', () => {
   it('turns Hermes Agent first, with its people, into the first agent', async () => {
     const rows: Record<string, string> = { 'hermes.policy': JSON.stringify({ who: 'chosen', people: ['olly'], groups: [], console: true, phones: true, computers: false }) };
