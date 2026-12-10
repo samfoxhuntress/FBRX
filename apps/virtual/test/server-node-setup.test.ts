@@ -1,16 +1,16 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script, with no types of its own
-import { readSettings, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
+import { appEnv, readSettings, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
 
 const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-const good = { agent: 'coder', token: `fbrx_node_${'a'.repeat(43)}`, serverToken: `fbrx_nodesrv_${'b'.repeat(43)}`, server: 'http://10.88.0.1:9445', preset: 'supervised' };
+const good = { agent: 'coder', token: `fbrx_node_${'a'.repeat(43)}`, serverToken: `fbrx_nodesrv_${'b'.repeat(43)}`, server: 'http://10.88.0.1:9445', preset: 'supervised', providers: 'http://10.88.0.1:9446', proxy: 'http://10.88.0.1:9447' };
 
 describe('The FBRX Server Node’s first-start setup', () => {
   it('takes only settings the server could have written', () => {
@@ -22,6 +22,35 @@ describe('The FBRX Server Node’s first-start setup', () => {
     expect(() => readSettings(JSON.stringify({ ...good, serverToken: good.token }))).toThrow('no token for this node to call its server with');
     expect(() => readSettings(JSON.stringify({ ...good, server: 'file:///etc/passwd' }))).toThrow('no server address');
     expect(() => readSettings(JSON.stringify({ ...good, preset: 'open' }))).toThrow('no preset');
+    expect(() => readSettings(JSON.stringify({ ...good, proxy: 'socks5://10.88.0.1:1080' }))).toThrow("node.json's proxy is not an address");
+    // An earlier server told its nodes no provider or proxy.
+    const { providers: _p, proxy: _x, ...older } = good;
+    expect(readSettings(JSON.stringify(older))).toEqual(older);
+  });
+
+  it('points every app at its server for its AI provider, with the node’s token in the key’s place, and the web through the proxy', () => {
+    const env = appEnv(readSettings(JSON.stringify(good)));
+    const base = 'http://10.88.0.1:9446/p/coder';
+    const proxy = `http://coder:${good.serverToken}@10.88.0.1:9447`;
+    expect(env).toEqual({
+      ANTHROPIC_BASE_URL: base,
+      ANTHROPIC_API_KEY: good.serverToken,
+      OPENAI_BASE_URL: base,
+      OPENAI_API_KEY: good.serverToken,
+      CODEX_API_KEY: good.serverToken,
+      GOOGLE_GEMINI_BASE_URL: base,
+      GEMINI_API_KEY: good.serverToken,
+      NO_PROXY: '10.88.0.1,localhost,127.0.0.1,::1',
+      no_proxy: '10.88.0.1,localhost,127.0.0.1,::1',
+      HTTPS_PROXY: proxy,
+      HTTP_PROXY: proxy,
+      https_proxy: proxy,
+      http_proxy: proxy,
+    });
+    // No key of any provider, ever: only the token the node calls its server with.
+    expect(Object.values(env).join(' ')).not.toMatch(/sk-|AIza/);
+    const { providers: _p, proxy: _x, ...older } = good;
+    expect(appEnv(readSettings(JSON.stringify(older)))).toEqual({});
   });
 
   it('mounts the data disk and the agent’s folders on it, in place of earlier lines', () => {
@@ -94,7 +123,11 @@ describe('The FBRX Server Node’s first-start setup', () => {
     expect(readFileSync(at('etc/fstab'), 'utf8')).toContain(`UUID=data-uuid ${at('var/lib/fbrx-node')} ext4 defaults,nofail 0 2`);
     expect(readFileSync(at('var/lib/fbrx-node/core/settings.json'), 'utf8')).toBe('{"first":true}');
     expect(readFileSync(at('etc/fbrx-virtual/fbrx-virtual.env'), 'utf8')).toBe(`FBRX_V_PORT=9443\nFBRX_V_ROLES=node,ai\nFBRX_V_NODE_SETTINGS=${at('etc/fbrx-server-node/node.json')}\n`);
-    expect(readFileSync(at('etc/fbrx-core/fbrx-core.env'), 'utf8')).toBe('FBRX_SERVER_ROLES=node,ai\nFBRX_NODE=1\n');
+    const coreEnv = readFileSync(at('etc/fbrx-core/fbrx-core.env'), 'utf8');
+    expect(coreEnv.startsWith('FBRX_SERVER_ROLES=node,ai\nFBRX_NODE=1\nANTHROPIC_BASE_URL=http://10.88.0.1:9446/p/coder\n')).toBe(true);
+    expect(coreEnv).toContain(`\nHTTPS_PROXY=http://coder:${good.serverToken}@10.88.0.1:9447\n`);
+    // The node's token is in it: root only (Windows has no such modes).
+    if (process.platform !== 'win32') expect(statSync(at('etc/fbrx-core/fbrx-core.env')).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(at('var/lib/fbrx-node/setup.json'), 'utf8'))).toMatchObject({ agent: 'coder', freshData: true });
 
     // Rebuilt: a new system with the image's first settings, the agent's data disk as it was. Nothing is formatted or

@@ -544,12 +544,15 @@ export const ServerAgentRunsSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('fabrix'), providerId: z.string().min(1).max(64).nullable(), model: z.string().max(200) }),
   /** Hermes Agent, in its own account and under its own settings; Fabrix's own agent answers when it cannot. */
   z.object({ kind: z.literal('hermes'), profile: HermesProfile, model: z.string().max(200) }),
-  /** Claude Code, in an AI Node of its own (2.8.0). */
-  z.object({ kind: z.literal('claude-code'), model: z.string().max(200) }),
+  /**
+   * Claude Code, in an AI Node of its own (2.8.0), signed in through this server with the key of one of its AI
+   * providers (null or absent: the first that fits, see appProviderFits).
+   */
+  z.object({ kind: z.literal('claude-code'), model: z.string().max(200), providerId: z.string().min(1).max(64).nullish() }),
   /** Codex, in an AI Node of its own. */
-  z.object({ kind: z.literal('codex'), model: z.string().max(200) }),
+  z.object({ kind: z.literal('codex'), model: z.string().max(200), providerId: z.string().min(1).max(64).nullish() }),
   /** Gemini CLI, in an AI Node of its own. */
-  z.object({ kind: z.literal('gemini'), model: z.string().max(200) }),
+  z.object({ kind: z.literal('gemini'), model: z.string().max(200), providerId: z.string().min(1).max(64).nullish() }),
 ]);
 export type ServerAgentRuns = z.infer<typeof ServerAgentRunsSchema>;
 
@@ -560,6 +563,22 @@ export type ServerAgentRuns = z.infer<typeof ServerAgentRunsSchema>;
 export const NODE_AI_APPS = CLI_AGENTS;
 export type NodeAiApp = CliAgent;
 export const NODE_AI_APP_NAMES = CLI_AGENT_NAMES;
+
+/**
+ * Whether one of the server's AI providers can sign an app in, in its node: Claude Code speaks Anthropic's API, Gemini
+ * CLI Google's (a provider at generativelanguage.googleapis.com), Codex OpenAI's (OpenAI, or a service that speaks it).
+ */
+export function appProviderFits(app: NodeAiApp, p: { type: string; baseUrl?: string }): boolean {
+  let google = false;
+  try {
+    google = /(^|\.)googleapis\.com$/.test(new URL(p.baseUrl ?? '').hostname);
+  } catch {
+    // No address of its own: not Google's.
+  }
+  if (app === 'claude-code') return p.type === 'anthropic';
+  if (app === 'gemini') return p.type === 'openai-compatible' && google;
+  return (p.type === 'openai' || p.type === 'openai-compatible') && !google;
+}
 
 /**
  * An agent's governance in its AI Node (2.8.0): Locked (schools, regulated work), Supervised (the default) or Trusted
@@ -625,7 +644,7 @@ export const DEFAULT_AGENT_NODE: AgentNode = { cores: 2, memoryGb: 4, diskGb: 20
  * a node reaches only this server, at the gateway, where its first-start setup is served and (with the presets) what it
  * may reach outside goes through.
  */
-export const AI_NODE_NETWORK = { name: 'fbrx-ai-nodes', subnet: '10.88.0.0/24', gateway: '10.88.0.1' } as const;
+export const AI_NODE_NETWORK = { name: 'fbrx-ai-nodes', subnet: '10.88.0.0/24', gateway: '10.88.0.1', bridge: 'fbrx-ai0' } as const;
 /**
  * An AI Node's system disk, a layer over the FBRX Server Node image (thin: it holds only what changed since the image).
  * The agent's data has a disk of its own, the node's size, which the node finds by its serial number.
@@ -634,6 +653,12 @@ export const SERVER_NODE_SYSTEM_GB = 12;
 export const NODE_DATA_DISK_SERIAL = 'fbrx-data';
 /** Where a node's first-start setup is served on that network (plain HTTP, the gateway only). */
 export const AI_NODE_SETUP_PORT = 9445;
+/**
+ * Where a node's apps reach their AI provider through this server, which adds the key (/p/<agent>/…); and the web
+ * proxy, for a node whose preset allows any site. Both on the gateway, for that network alone.
+ */
+export const AI_NODE_PROVIDER_PORT = 9446;
+export const AI_NODE_PROXY_PORT = 9447;
 
 /** An AI Node's state: not made yet, its image being got, stopped, starting, running, stopping, or failed. */
 export type AiNodeState = 'not-made' | 'getting-image' | 'stopped' | 'starting' | 'running' | 'stopping' | 'failed';
@@ -656,6 +681,10 @@ export interface AiNodeView {
   message: string | null;
   /** Locked: an administrator starts it (the console's Start); nothing starts it by itself. */
   adminStarts: boolean;
+  /** What runs in it: Fabrix's own agent, Hermes Agent, or an app. */
+  runs: ServerAgentRuns['kind'];
+  /** The AI provider whose key an app in it signs in with, through this server (null: none that fits yet). */
+  provider: { id: string; name: string } | null;
 }
 
 /** The FBRX Server Node image the nodes start from: released with FBRX Server, checked by its SHA-256. */
@@ -851,7 +880,7 @@ export type AgentComputers = z.infer<typeof AgentComputersSchema>;
 export interface ServerAgentsView {
   agents: ServerAgent[];
   /** The server's AI providers to run an agent on (AI → AI providers), and Hermes Agent's state there. */
-  providers: Array<{ id: string; name: string; models: string[] }>;
+  providers: Array<{ id: string; name: string; models: string[]; /** The apps in nodes it can sign in. */ apps: NodeAiApp[] }>;
   hermes: HermesServerView['status'];
   /** Computers in this server's directory that said which they are on FBRX Mesh. */
   computersKnown: number;

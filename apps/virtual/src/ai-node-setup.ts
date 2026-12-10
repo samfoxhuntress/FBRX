@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, AI_NODE_SETUP_PORT, type NodePreset } from '@fbrx/shared';
+import { AI_NODE_NETWORK, AI_NODE_PROVIDER_PORT, AI_NODE_PROXY_PORT, AI_NODE_SETUP_PORT, type NodePreset } from '@fbrx/shared';
 
 /**
  * An AI Node's first-start setup (2.8.0). The FBRX Server Node image carries cloud-init; a node's serial number names
@@ -41,7 +41,9 @@ const indented = (text: string) => text.trim().split('\n').map((l) => `      ${l
  * local accounts, and FBRX's setup run once.
  */
 export function nodeUserData(n: NodeSetup, server = `http://${AI_NODE_NETWORK.gateway}:${AI_NODE_SETUP_PORT}`): string {
-  const settings = JSON.stringify({ agent: n.agentId, token: n.token, serverToken: n.serverToken, server, preset: n.preset });
+  // Its apps' provider and the web proxy, on the same address as its setup.
+  const host = new URL(server).host.replace(/:\d+$/, '');
+  const settings = JSON.stringify({ agent: n.agentId, token: n.token, serverToken: n.serverToken, server, preset: n.preset, providers: `http://${host}:${AI_NODE_PROVIDER_PORT}`, proxy: `http://${host}:${AI_NODE_PROXY_PORT}` });
   return [
     '#cloud-config',
     `hostname: ai-node-${n.agentId}`,

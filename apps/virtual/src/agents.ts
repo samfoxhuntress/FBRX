@@ -3,8 +3,10 @@ import {
   FABRIX_AGENT_ID,
   AGENT_ACCESS_DEFAULT,
   AgentAccessSchema,
+  NODE_AI_APPS,
   NODE_PRESET_RULES,
   agentProblem,
+  appProviderFits,
   ServerAgentListSchema,
   ServerAgentSchema,
   type AgentComputers,
@@ -235,10 +237,17 @@ export class ServerAgents {
   /** The Agents tab. */
   async view(actor: string, role: VirtualRole): Promise<ServerAgentsView> {
     await this.migrate();
-    const providers = await this.o.core
-      .call<ProviderStatus[]>('ai.providers', {}, actor, 15_000)
-      .then((l) => l.filter((p) => p.enabled).map((p) => ({ id: p.id, name: p.name, models: p.defaultModel ? [p.defaultModel] : [] })))
-      .catch(() => []);
+    // Each provider with the apps in nodes it can sign in (its kind and address say which).
+    const [statuses, configs] = await Promise.all([
+      this.o.core.call<ProviderStatus[]>('ai.providers', {}, actor, 15_000).catch(() => [] as ProviderStatus[]),
+      this.o.core.call<EffectiveSettings>('settings.get', {}, actor, 15_000).then((e) => e.settings.ai.providers, () => []),
+    ]);
+    const providers = statuses
+      .filter((p) => p.enabled)
+      .map((p) => {
+        const c = configs.find((x) => x.id === p.id);
+        return { id: p.id, name: p.name, models: p.defaultModel ? [p.defaultModel] : [], apps: c ? NODE_AI_APPS.filter((app) => appProviderFits(app, c)) : [] };
+      });
     const hermesUsed = this.list().some((a) => a.runs.kind === 'hermes');
     const hermes = hermesUsed
       ? await this.o.core.call<{ found: boolean; path: string | null; version: string | null; error: string | null }>('ai.hermes.status', {}, actor, 90_000).then(

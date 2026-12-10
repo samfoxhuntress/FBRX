@@ -10,22 +10,32 @@ import type { ProviderConfig } from '@fbrx/shared';
  */
 
 /** Where each kind of provider answers when it names no address of its own. */
-const ORIGINS: Partial<Record<ProviderConfig['type'], string>> = { anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com' };
+const DEFAULT_URLS: Partial<Record<ProviderConfig['type'], string>> = { anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com/v1' };
 
-/** The provider's address, for a forwarded request (null: it is not one an app can reach this way). */
-export function forwardOrigin(p: ProviderConfig): string | null {
+const google = (u: URL) => /(^|\.)googleapis\.com$/.test(u.hostname);
+
+/**
+ * What an app's paths are relative to, for a forwarded request (null: not a provider an app can reach this way). Every
+ * app on a node is given the same address (/p/<agent>), and adds its API's own paths: Anthropic's and Google's from
+ * their address (/v1/messages, /v1beta/models/…), OpenAI's from the API's base, version included (/responses), so a
+ * provider with a path of its own (https://example.com/api/v1) keeps it.
+ */
+export function forwardBase(p: ProviderConfig): string | null {
   if (p.type !== 'anthropic' && p.type !== 'openai' && p.type !== 'openai-compatible') return null;
+  let u: URL;
   try {
-    return new URL(p.baseUrl ?? ORIGINS[p.type] ?? '').origin;
+    u = new URL(p.baseUrl ?? DEFAULT_URLS[p.type] ?? '');
   } catch {
     return null;
   }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  return p.type === 'anthropic' || google(u) ? u.origin : `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
 }
 
 /** How the key goes with the request: Anthropic's header, Google's, or a bearer token. */
-export function keyHeader(p: ProviderConfig, origin: string): [string, (key: string) => string] {
+export function keyHeader(p: ProviderConfig, base: string): [string, (key: string) => string] {
   if (p.type === 'anthropic') return ['x-api-key', (k) => k];
-  if (/\.googleapis\.com$/.test(new URL(origin).hostname)) return ['x-goog-api-key', (k) => k];
+  if (google(new URL(base))) return ['x-goog-api-key', (k) => k];
   return ['authorization', (k) => `Bearer ${k}`];
 }
 
@@ -39,17 +49,25 @@ export async function forwardToProvider(o: { provider: ProviderConfig; key: stri
     o.res.writeHead(status, { 'content-type': 'application/json' });
     o.res.end(JSON.stringify({ error: { type: 'fbrx_forward', message } }));
   };
-  const origin = forwardOrigin(o.provider);
-  if (!origin) return fail(400, `${o.provider.name} cannot be reached by an app this way`);
+  const base = forwardBase(o.provider);
+  if (!base) return fail(400, `${o.provider.name} cannot be reached by an app this way`);
   if (o.block) return fail(403, `${o.provider.name}: ${o.block}`);
   if (!o.key) return fail(401, `${o.provider.name} has no key on this server: add one under AI → AI providers`);
-  const target = new URL(o.path, origin);
-  if (target.origin !== origin) return fail(400, 'That address is not the provider’s');
+  const at = new URL(base);
+  let target: URL;
+  try {
+    target = new URL(`${base}${o.path.startsWith('/') ? '' : '/'}${o.path}`);
+  } catch {
+    return fail(400, 'That address is not the provider’s');
+  }
+  // Only the provider's own API: the same site, under its base (a path cannot climb out of it).
+  const under = at.pathname === '/' ? '/' : `${at.pathname}/`;
+  if (target.origin !== at.origin || !(target.pathname === at.pathname || target.pathname.startsWith(under)) || /(^|\/)\.\.?(\/|$)|%2e/i.test(o.path.split('?')[0]!)) return fail(400, 'That address is not the provider’s');
   // A key the app put in the address (Google's ?key=) is not passed on.
   target.searchParams.delete('key');
   const headers = new Headers();
   for (const [k, v] of Object.entries(o.req.headers)) if (PASS.test(k) && typeof v === 'string') headers.set(k, v);
-  const [name, value] = keyHeader(o.provider, origin);
+  const [name, value] = keyHeader(o.provider, base);
   headers.set(name, value(o.key));
   const method = o.req.method ?? 'GET';
   let upstream: Response;

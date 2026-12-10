@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { VirtualError, errorMessage, unavailable } from './errors';
 
 export interface CoreState {
@@ -74,6 +75,32 @@ export class CoreLink {
       if (res.status === 401) throw unavailable('The FBRX core did not accept this console (it may be restarting)');
       throw new VirtualError(res.status >= 400 && res.status < 600 ? res.status : 502, body.error?.message ?? `The FBRX core answered ${res.status}`);
     }
+  }
+
+  /**
+   * An AI Node's app request, sent on to the core (2.8.0), which adds the key of the server's AI provider named and
+   * passes it to that provider; the answer comes back as it streams. The node's own credentials stay here.
+   */
+  forward(providerId: string, path: string, req: IncomingMessage, res: ServerResponse): void {
+    const token = this.readToken();
+    if (!token) {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      return void res.end(JSON.stringify({ error: { type: 'fbrx_forward', message: 'The AI role is not installed on this server' } }));
+    }
+    const headers: Record<string, string> = { authorization: `Bearer ${token}`, 'x-fbrx-actor': 'ai-node' };
+    for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && /^(content-type|content-length|accept|user-agent|anthropic-[a-z-]+|openai-[a-z-]+|x-stainless-[a-z-]+|x-goog-api-client|x-gemini-[a-z-]+)$/.test(k)) headers[k] = v;
+    const out = httpRequest(`${this.url}/v1/forward/${encodeURIComponent(providerId)}${path}`, { method: req.method, headers }, (up) => {
+      const back: Record<string, string> = {};
+      for (const [k, v] of Object.entries(up.headers)) if (typeof v === 'string' && k !== 'connection' && k !== 'transfer-encoding' && k !== 'keep-alive') back[k] = v;
+      res.writeHead(up.statusCode ?? 502, back);
+      up.pipe(res);
+    });
+    out.on('error', (e) => {
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { type: 'fbrx_forward', message: `The FBRX core is not answering (${errorMessage(e)})` } }));
+    });
+    res.on('close', () => out.destroy());
+    req.pipe(out);
   }
 
   /**

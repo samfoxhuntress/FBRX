@@ -374,11 +374,11 @@ export class SimulatedHypervisor implements Hypervisor {
     return [...this.state.networks, { name: 'br0', kind: 'bridge' as const, active: true, autostart: true, bridge: 'br0', subnet: null, ports: ['eno1'], managed: false }];
   }
 
-  async createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string }): Promise<VirtualNetwork> {
+  async createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string; bridge?: string }): Promise<VirtualNetwork> {
     const plan = planSubnet(p.subnet);
     if (this.state.networks.some((n) => n.name === p.name)) throw conflict(`There is already a network called ${p.name}`);
     const subnet = `${plan.address.replace(/\.\d+$/, '.0')}/${plan.prefix}`;
-    const n: VirtualNetwork = { name: p.name, kind: p.kind, active: true, autostart: true, bridge: `virbr${this.state.networks.length}`, subnet, ports: [], managed: true };
+    const n: VirtualNetwork = { name: p.name, kind: p.kind, active: true, autostart: true, bridge: p.bridge ?? `virbr${this.state.networks.length}`, subnet, ports: [], managed: true };
     this.state.networks.push(n);
     this.save();
     return n;

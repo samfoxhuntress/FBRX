@@ -1,4 +1,4 @@
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, type AiNodeState, type AiNodeView, type AiNodesView, type ServerResources } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeState, type AiNodeView, type AiNodesView, type ServerResources } from '@fbrx/shared';
 import { Button, Callout, Card, Empty, Meter, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll } from '../state';
@@ -26,6 +26,15 @@ function startWords(n: AiNodeView): string {
   const idle = m >= 60 && m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'}` : `${m} minutes`;
   const starts = n.adminStarts ? 'Starts only from here, by an administrator' : rules.start === 'alert' ? 'Starts when a chat needs it, with an alert each time' : 'Starts when a chat needs it';
   return `${starts}; stops after ${idle} without one.`;
+}
+
+/** What it reaches outside itself, from its preset; and for an app, whose key it signs in with. */
+function reachWords(n: AiNodeView): { words: string; missing: boolean } {
+  const internet = NODE_PRESET_RULES[n.preset].internet;
+  const reach = internet === 'any' ? 'Reaches its AI provider and any site, through this server' : internet === 'provider' ? 'Reaches its AI provider only, through this server' : 'No internet: its AI provider only, through this server';
+  if (!isCliAgent(n.runs)) return { words: `${reach}.`, missing: false };
+  if (!n.provider) return { words: `No AI provider on this server fits ${NODE_AI_APP_NAMES[n.runs]}: add one under AI → AI providers.`, missing: true };
+  return { words: `${reach}, signed in with ${n.provider.name} (the key stays on this server).`, missing: false };
 }
 
 function whenWords(n: AiNodeView): string | null {
@@ -92,6 +101,7 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
               const up = n.state === 'running';
               const moving = s.tone === 'busy';
               const when = whenWords(n);
+              const reach = reachWords(n);
               return (
                 <div key={n.agentId} className={`fx-rowcard${n.state === 'not-made' || n.state === 'stopped' ? ' dim' : ''}`}>
                   <div className="fx-rowcard-body">
@@ -111,6 +121,7 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
                       {when && ` · ${when}`}
                     </div>
                     {n.message ? <div className="fx-rowcard-note" style={{ color: 'var(--critical)' }}>{n.message}</div> : <div className="fx-rowcard-note">{startWords(n)}</div>}
+                    <div className="fx-rowcard-note" style={reach.missing ? { color: 'var(--warning-text)' } : undefined}>{reach.words}</div>
                   </div>
                   {admin && (
                     <div className="fx-rowcard-actions">
@@ -132,7 +143,7 @@ export function AiNodesTab({ onAgents }: { onAgents: () => void }) {
           </div>
         )}
         <div className="fx-help" style={{ marginTop: 12 }}>
-          Network {AI_NODE_NETWORK.name} ({AI_NODE_NETWORK.subnet}){v.network.ready ? '' : ', made at the first start'}: the nodes reach this server and nothing else unless their preset allows it.
+          Network {AI_NODE_NETWORK.name} ({AI_NODE_NETWORK.subnet}){v.network.ready ? '' : ', made at the first start'}: the nodes reach this server’s gateway for their AI provider and, when their preset allows any site, its web proxy; never the office network, this server’s other services, or one another.
           {img.state === 'ready' && (img.version ? ` Image: FBRX Server Node ${img.version}.` : ' Image: the one set for this server.')}
           {img.state === 'missing' && ' The FBRX Server Node image downloads the first time a node starts.'}
           {free && ` Free on this server now: ${free.cores} ${free.cores === 1 ? 'core' : 'cores'}, ${Math.round((free.memoryMb / 1024) * 10) / 10} GB of memory.`}

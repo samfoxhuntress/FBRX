@@ -1,8 +1,8 @@
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_PROVIDERS, type ProviderConfig } from '@fbrx/shared';
-import { forwardOrigin, keyHeader } from '../src/ai/provider-forward';
+import { forwardBase, keyHeader } from '../src/ai/provider-forward';
 import { freePort, makeKernel, USER } from './helpers';
 import type { Kernel } from '../src/kernel';
 
@@ -10,11 +10,13 @@ const provider = (o: Partial<ProviderConfig>): ProviderConfig => ({ id: 'p', typ
 
 describe('Where an AI Node’s app is forwarded, and how its key goes', () => {
   it('goes to the provider’s own address, with the key the provider takes', () => {
-    expect(forwardOrigin(provider({ type: 'anthropic' }))).toBe('https://api.anthropic.com');
-    expect(forwardOrigin(provider({ type: 'openai' }))).toBe('https://api.openai.com');
-    expect(forwardOrigin(provider({ type: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }))).toBe('https://generativelanguage.googleapis.com');
-    expect(forwardOrigin(provider({ type: 'local-runtime' }))).toBeNull();
-    expect(forwardOrigin(provider({ type: 'mesh' }))).toBeNull();
+    expect(forwardBase(provider({ type: 'anthropic' }))).toBe('https://api.anthropic.com');
+    expect(forwardBase(provider({ type: 'anthropic', baseUrl: 'https://api.anthropic.com/' }))).toBe('https://api.anthropic.com');
+    expect(forwardBase(provider({ type: 'openai' }))).toBe('https://api.openai.com/v1');
+    expect(forwardBase(provider({ type: 'openai-compatible', baseUrl: 'https://example.com/api/v1/' }))).toBe('https://example.com/api/v1');
+    expect(forwardBase(provider({ type: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }))).toBe('https://generativelanguage.googleapis.com');
+    expect(forwardBase(provider({ type: 'local-runtime' }))).toBeNull();
+    expect(forwardBase(provider({ type: 'mesh' }))).toBeNull();
     expect(keyHeader(provider({ type: 'anthropic' }), 'https://api.anthropic.com')[0]).toBe('x-api-key');
     expect(keyHeader(provider({ type: 'openai-compatible' }), 'https://generativelanguage.googleapis.com')[0]).toBe('x-goog-api-key');
     const [name, value] = keyHeader(provider({ type: 'openai' }), 'https://api.openai.com');
@@ -48,7 +50,7 @@ describe('The server’s core adding the key for an AI Node’s app', () => {
     ({ kernel, cleanup } = await makeKernel({ localApiPort: port, server: true }));
     kernel.localApi.setConsoleToken('fbrx_console_fwd');
     kernel.vault.set({ name: 'ANTHROPIC_API_KEY', value: 'sk-ant-real-key-000000000000000000000' });
-    kernel.settings.update({ ai: { providers: [...DEFAULT_PROVIDERS.map((p) => (p.id === 'anthropic' ? { ...p, enabled: true, baseUrl: up } : p)), { id: 'off', type: 'openai', name: 'Switched off', enabled: false, cloud: true, baseUrl: up }, { id: 'nokey', type: 'openai', name: 'No key', enabled: true, cloud: true, baseUrl: up, apiKeySecret: 'NOKEY' }] } });
+    kernel.settings.update({ ai: { providers: [...DEFAULT_PROVIDERS.map((p) => (p.id === 'anthropic' ? { ...p, enabled: true, baseUrl: up } : p)), { id: 'off', type: 'openai', name: 'Switched off', enabled: false, cloud: true, baseUrl: up }, { id: 'nokey', type: 'openai', name: 'No key', enabled: true, cloud: true, baseUrl: up, apiKeySecret: 'NOKEY' }, { id: 'routed', type: 'openai-compatible', name: 'Routed', enabled: true, cloud: true, baseUrl: `${up}/api/v1`, apiKeySecret: 'ANTHROPIC_API_KEY' }] } });
   });
   afterAll(async () => {
     await cleanup?.();
@@ -68,6 +70,28 @@ describe('The server’s core adding the key for an AI Node’s app', () => {
     expect(got.headers['anthropic-version']).toBe('2023-06-01');
     expect(got.headers.authorization).toBeUndefined();
     expect(got.headers.cookie).toBeUndefined();
+  });
+
+  it('keeps an OpenAI-style provider’s own path, and lets no path climb out of it', async () => {
+    const res = await forward('routed/responses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(seen.at(-1)).toMatchObject({ url: '/api/v1/responses' });
+    expect(seen.at(-1)!.headers.authorization).toBe('Bearer sk-ant-real-key-000000000000000000000');
+    const n = seen.length;
+    // Sent as they are (fetch would fold them first); the Local API folds some itself, into addresses it has no
+    // route for.
+    const raw = (path: string) =>
+      new Promise<number>((resolve, reject) => {
+        const r = request({ host: '127.0.0.1', port, method: 'POST', path: `/v1/forward/${path}`, headers: { authorization: 'Bearer fbrx_console_fwd' } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on('error', reject);
+        r.end('{}');
+      });
+    for (const path of ['routed/../../elsewhere', 'routed/%2e%2e/elsewhere', 'routed/x/%2E%2E/%2e%2e/%2e%2e/y', 'routed/./../y']) expect([400, 404], path).toContain(await raw(path));
+    expect(seen.length).toBe(n);
   });
 
   it('says why when it cannot: no such provider, switched off, no key, or not the console asking', async () => {

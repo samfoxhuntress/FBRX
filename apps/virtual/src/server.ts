@@ -70,6 +70,8 @@ import { AiNodes } from './ai-nodes';
 import { ServerNodeImage } from './server-node-image';
 import { NodeSetupServer } from './ai-node-setup';
 import { NodeRelayServer } from './node-relay';
+import { NodeGateway } from './node-gateway';
+import { applyNodeFirewall } from './node-firewall';
 import { serverResources } from './resources';
 import { HermesAccess } from './hermes';
 import { ServerAgents } from './agents';
@@ -88,7 +90,7 @@ import { memoryNft } from './files/priority';
 import { LibvirtTimeDriver, SimulatedTimeDriver, type TimeDriver } from './time/driver';
 import { LinuxTimeCopier, SimulatedTimeCopier, type TimeCopier } from './time/copy-out';
 import { ConntrackSensor, DevicesSensor, DnsLogSensor, DomeEngine, DomeStore, SimulatedSensor, type DomeSensor } from '@fbrx/dome/node';
-import { DEFAULT_CONTROL_PLANE_PORT, monthOf, type HaStatus, type MeshNetworkComputer } from '@fbrx/shared';
+import { AI_NODE_NETWORK, AI_NODE_PROVIDER_PORT, AI_NODE_PROXY_PORT, DEFAULT_CONTROL_PLANE_PORT, monthOf, type EffectiveSettings, type HaStatus, type MeshNetworkComputer } from '@fbrx/shared';
 
 /** The pair's number for its virtual MAC addresses (1 to 200), the same on both servers. */
 const pairVrid = (pairId: string) => 1 + (createHash('sha256').update(pairId).digest()[0]! % 200);
@@ -361,15 +363,34 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   };
   ctx.agents = new ServerAgents({ db, core: ctx.core, directory: ctx.directory, log: (msg) => app.log.debug(msg) });
   ctx.hermes = new HermesAccess({ core: ctx.core });
-  // AI Nodes (2.8.0): their first-start setup is served on their network's gateway, on a real hypervisor only.
-  const nodeSetup = config.driver === 'libvirt' ? new NodeSetupServer({ setup: (id) => ctx.aiNodes.setup(id), log: (msg) => app.log.info(msg) }) : null;
+  // AI Nodes (2.8.0), on a real hypervisor only: their first-start setup, the gateway to their AI providers (this
+  // server's core adds the key) and the web proxy are served on their network's gateway, and nothing else of the server
+  // answers them.
+  const libvirt = config.driver === 'libvirt';
+  const nodeSetup = libvirt ? new NodeSetupServer({ setup: (id) => ctx.aiNodes.setup(id), log: (msg) => app.log.info(msg) }) : null;
+  const nodeGateway = libvirt
+    ? new NodeGateway({
+        host: AI_NODE_NETWORK.gateway,
+        providerPort: AI_NODE_PROVIDER_PORT,
+        proxyPort: AI_NODE_PROXY_PORT,
+        who: (ip, agentId, token) => ctx.aiNodes.gatewayWho(ip, agentId, token),
+        forward: (providerId, path, req, res) => ctx.core.forward(providerId, path, req, res),
+        audit: (agentId, action, details) => ctx.audit.record('fbrx', action, agentId, 'success', details),
+      })
+    : null;
+  const onNodeNetwork = async () => {
+    await nodeSetup!.listen();
+    await nodeGateway!.listen();
+    await applyNodeFirewall(opts.nft ?? runNft);
+  };
   ctx.aiNodes = new AiNodes({
     db,
     hv,
     agents: ctx.agents,
     image: new ServerNodeImage({ dir: join(config.dataDir, 'server-node'), local: process.env.FBRX_V_SERVER_NODE_IMAGE || null }),
     resources: () => serverResources(ctx),
-    ...(nodeSetup ? { setupServer: () => nodeSetup.listen().then(() => undefined) } : {}),
+    ...(libvirt ? { onNetwork: onNodeNetwork } : {}),
+    providers: () => ctx.core.call<EffectiveSettings>('settings.get', {}, 'ai-nodes', 15_000).then((e) => e.settings.ai.providers),
     alert: (a) => void ctx.alerts.event({ ...a, role: 'ai' }).catch(() => undefined),
     audit: (action, target, details) => ctx.audit.record('fbrx', action, target, 'success', details),
   });
@@ -760,6 +781,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
   const nodeTimer = setInterval(() => void ctx.aiNodes.tick().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`)), 60_000);
   nodeTimer.unref();
   void ctx.aiNodes.reconcile().catch((e) => app.log.warn(`AI Nodes: ${(e as Error).message}`));
+  void ctx.aiNodes.prepare().catch((e) => app.log.warn(`AI Nodes: their network's services did not start (${(e as Error).message})`));
   // The core passes node agents' chats here, to have their nodes answer.
   const nodeRelay = config.driver !== 'none' && config.nodes.relaySocket ? new NodeRelayServer({ path: config.nodes.relaySocket, group: config.nodes.relayGroup, ask: (r, send, signal) => ctx.aiNodes.ask(r, send, signal), log: (msg) => app.log.warn(msg) }) : null;
   await nodeRelay?.listen().catch((e) => app.log.warn(`The chat relay to AI Nodes did not start: ${(e as Error).message}`));
@@ -775,6 +797,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       clearInterval(timer);
       clearInterval(nodeTimer);
       await nodeSetup?.close();
+      await nodeGateway?.close();
       await nodeRelay?.close();
       await ctx.fabrixWeb.close();
       clearInterval(pushTimer);

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The FBRX Server Node's first-start setup (2.8.0). cloud-init runs it once each time a node is made (and made again by
 // Rebuild), after writing what the node's server told it to /etc/fbrx-server-node/node.json: the agent it is for, the
-// token the server calls it with, the token it calls the server with, where the server is, and its preset.
+// token the server calls it with, the token it calls the server with, where the server is, its preset, and where its
+// apps reach their AI provider and the web (the server adds the key; the node holds none).
 //
 //   sudo fbrx-server-node-setup          (cloud-init runs it; running it again does no harm)
 //
@@ -9,7 +10,7 @@
 // agent's folders on it, tells the console it is a node, makes sure nobody can sign in with a local password or SSH
 // (people sign in with their accounts in the server's directory), and starts FBRX.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const PATHS = {
@@ -51,7 +52,49 @@ export function readSettings(text) {
   }
   if (server.protocol !== 'http:' && server.protocol !== 'https:') throw new Error('node.json has no server address');
   if (!PRESETS.includes(s.preset)) throw new Error('node.json has no preset (locked, supervised or trusted)');
-  return { agent: s.agent, token: s.token, serverToken: s.serverToken, server: server.origin, preset: s.preset };
+  // Where its apps reach their AI provider, and the web proxy (an earlier server sent neither).
+  const at = (name) => {
+    if (s[name] === undefined) return {};
+    let u;
+    try {
+      u = new URL(s[name]);
+    } catch {
+      throw new Error(`node.json's ${name} is not an address`);
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`node.json's ${name} is not an address`);
+    return { [name]: u.origin };
+  };
+  return { agent: s.agent, token: s.token, serverToken: s.serverToken, server: server.origin, preset: s.preset, ...at('providers'), ...at('proxy') };
+}
+
+/**
+ * What the agent's apps are told, in the core's settings (it runs them): every app reaches its AI provider at its
+ * server, /p/<agent>, with the node's own token in the key's place (the server adds the key), and the web through the
+ * server's proxy, which lets through only a node whose preset allows any site.
+ */
+export function appEnv(s) {
+  if (!s.providers) return {};
+  const base = `${s.providers}/p/${s.agent}`;
+  const local = `${new URL(s.providers).hostname},localhost,127.0.0.1,::1`;
+  const env = {
+    ANTHROPIC_BASE_URL: base,
+    ANTHROPIC_API_KEY: s.serverToken,
+    OPENAI_BASE_URL: base,
+    OPENAI_API_KEY: s.serverToken,
+    CODEX_API_KEY: s.serverToken,
+    GOOGLE_GEMINI_BASE_URL: base,
+    GEMINI_API_KEY: s.serverToken,
+    NO_PROXY: local,
+    no_proxy: local,
+  };
+  if (s.proxy) {
+    const u = new URL(s.proxy);
+    u.username = s.agent;
+    u.password = s.serverToken;
+    const proxy = u.href.replace(/\/$/, '');
+    Object.assign(env, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
+  }
+  return env;
 }
 
 /** /etc/fstab with the data disk and the agent's folders on it, in place of any earlier lines for the same places. */
@@ -127,8 +170,12 @@ export function setup({ run, ok = (cmd, args) => { try { return run(cmd, args); 
 
   // The console runs as a node: no hypervisor, its people's sign-ins checked by the server.
   if (existsSync(paths.virtualEnv)) writeFileSync(paths.virtualEnv, withEnv(readFileSync(paths.virtualEnv, 'utf8'), { FBRX_V_ROLES: 'node,ai', FBRX_V_NODE_SETTINGS: paths.settings }));
-  // The core runs the agent its server's chats name, right here.
-  if (existsSync(paths.coreEnv)) writeFileSync(paths.coreEnv, withEnv(readFileSync(paths.coreEnv, 'utf8'), { FBRX_NODE: '1' }));
+  // The core runs the agent its server's chats name, right here, with its apps told where their provider is. The node's
+  // token is in it: root only.
+  if (existsSync(paths.coreEnv)) {
+    writeFileSync(paths.coreEnv, withEnv(readFileSync(paths.coreEnv, 'utf8'), { FBRX_NODE: '1', ...appEnv(s) }), { mode: 0o600 });
+    chmodSync(paths.coreEnv, 0o600);
+  }
 
   // Nobody signs in with a local password or SSH.
   ok('systemctl', ['mask', '--now', 'ssh.service', 'ssh.socket']);

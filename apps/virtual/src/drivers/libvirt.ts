@@ -644,7 +644,7 @@ export class LibvirtHypervisor implements Hypervisor {
     }
   }
 
-  async createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string }): Promise<VirtualNetwork> {
+  async createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string; bridge?: string; dns?: boolean; portsApart?: boolean }): Promise<VirtualNetwork> {
     const plan = planSubnet(p.subnet);
     const existing = await this.networks();
     if (existing.some((n) => n.name === p.name)) throw conflict(`There is already a network called ${p.name}`);
@@ -654,7 +654,9 @@ export class LibvirtHypervisor implements Hypervisor {
       `<network>`,
       `  <name>${esc(p.name)}</name>`,
       p.kind === 'nat' ? `  <forward mode='nat'/>` : '',
-      `  <bridge stp='on' delay='0'/>`,
+      `  <bridge${p.bridge ? ` name='${esc(p.bridge)}'` : ''} stp='on' delay='0'/>`,
+      p.portsApart ? `  <port isolated='yes'/>` : '',
+      p.dns === false ? `  <dns enable='no'/>` : '',
       `  <ip address='${plan.address}' prefix='${plan.prefix}'>`,
       `    <dhcp><range start='${plan.dhcpStart}' end='${plan.dhcpEnd}'/></dhcp>`,
       `  </ip>`,

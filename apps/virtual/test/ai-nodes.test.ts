@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AI_NODE_NETWORK, SERVER_NODE_SYSTEM_GB, type AiNodesView, type ServerAgent, type ServerResources } from '@fbrx/shared';
+import { AI_NODE_NETWORK, DEFAULT_PROVIDERS, SERVER_NODE_SYSTEM_GB, type AiNodesView, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import { loadConfig } from '../src/config';
 import { buildServer, type BuiltVirtual } from '../src/server';
 import { SimulatedHypervisor } from '../src/drivers/simulated';
@@ -34,7 +34,9 @@ describe('An AI Node’s first start', () => {
     expect(u.startsWith('#cloud-config\n')).toBe(true);
     expect(u).toContain('ssh_pwauth: false');
     expect(u).toContain('users: []');
-    expect(u).toContain(`{"agent":"coder","token":"fbrx_node_token","serverToken":"fbrx_nodesrv_token","server":"http://${AI_NODE_NETWORK.gateway}:9445","preset":"supervised"}`);
+    // And where its apps reach their AI provider and the web: this server, on the same address.
+    const g = AI_NODE_NETWORK.gateway;
+    expect(u).toContain(`{"agent":"coder","token":"fbrx_node_token","serverToken":"fbrx_nodesrv_token","server":"http://${g}:9445","preset":"supervised","providers":"http://${g}:9446","proxy":"http://${g}:9447"}`);
     expect(u).toContain('  - path: /etc/fbrx-server-node/node.json');
     expect(u).toContain('  - [ /usr/local/sbin/fbrx-server-node-setup ]');
     // Its console's certificate and key, made by the server, which trusts that certificate alone for this node.
@@ -204,6 +206,45 @@ describe('AI Nodes on FBRX Server', () => {
     expect((await s.ctx.hv.listVms()).some((x) => x.aiNode)).toBe(false);
     expect(await volumes()).toEqual([]);
     expect((await view()).nodes).toEqual([]);
+    expect((await req('DELETE', '/v1/agents/coder')).status).toBe(200);
+  });
+
+  it('knows a node at its gateway by its address and token, with what its preset lets it reach and its app’s provider', async () => {
+    const google = { id: 'gemini-api', type: 'openai-compatible' as const, name: 'Google Gemini', enabled: true, cloud: true, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKeySecret: 'GEMINI_KEY' };
+    const claude = { id: 'claude-2', type: 'anthropic' as const, name: 'Claude, second account', enabled: true, cloud: true, apiKeySecret: 'ANTHROPIC_2' };
+    kernel.settings.update({ ai: { providers: [...DEFAULT_PROVIDERS.map((p) => (p.id === 'anthropic' ? { ...p, enabled: true } : p)), google, claude] } });
+    // Each provider says which apps it can sign in.
+    const agentsView = (await req('GET', '/v1/agents')).body as ServerAgentsView;
+    expect(Object.fromEntries(agentsView.providers.map((p) => [p.id, p.apps]))).toMatchObject({ anthropic: ['claude-code'], 'gemini-api': ['gemini'], 'claude-2': ['claude-code'] });
+    const node = { cores: 1, memoryGb: 1, diskGb: 20, preset: 'supervised' as const };
+    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '' }, node }))).status).toBe(200);
+    await (await s.ctx.aiNodes.start('coder', { username: 'sam', admin: true, from: 'console' })).done;
+    const ip = (await view()).nodes[0]!.ip!;
+    const token = s.ctx.aiNodes.setup('coder')!.serverToken;
+    // Supervised: its provider only; Claude Code signs in with the first Anthropic provider that is on.
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', token)).toEqual({ agentId: 'coder', internet: 'provider', providerId: 'anthropic' });
+    expect(await s.ctx.aiNodes.gatewayWho(`::ffff:${ip}`, 'coder', token)).toMatchObject({ agentId: 'coder' });
+    expect((await view()).nodes[0]).toMatchObject({ runs: 'claude-code', provider: { id: 'anthropic', name: 'Anthropic Claude' } });
+    // Not from its own address, not its token, not its agent: no node.
+    expect(await s.ctx.aiNodes.gatewayWho('10.88.0.250', 'coder', token)).toBeNull();
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', s.ctx.aiNodes.setup('coder')!.token)).toBeNull();
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'other', token)).toBeNull();
+    // Trusted, on the provider chosen for it: any site; a preset's change counts at once.
+    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'claude-code', model: '', providerId: 'claude-2' }, node: { ...node, preset: 'trusted' } }))).status).toBe(200);
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', token)).toEqual({ agentId: 'coder', internet: 'any', providerId: 'claude-2' });
+    // A provider chosen that does not fit the app is not used: Gemini CLI takes Google's, and nothing fits Codex here.
+    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'gemini', model: '', providerId: 'anthropic' }, node: { ...node, preset: 'locked' } }))).status).toBe(200);
+    // (The providers are looked up again after a minute.)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', token)).toEqual({ agentId: 'coder', internet: 'none', providerId: 'gemini-api' });
+    vi.mocked(Date.now).mockRestore();
+    expect((await req('PUT', '/v1/agents/coder', agent({ id: 'coder', name: 'Coder', runs: { kind: 'codex', model: '' }, node }))).status).toBe(200);
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', token)).toMatchObject({ providerId: null });
+    // Stopped: nothing at its address is that node any more.
+    await s.ctx.aiNodes.stop('coder', { username: 'sam' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000);
+    expect(await s.ctx.aiNodes.gatewayWho(ip, 'coder', token)).toBeNull();
+    vi.mocked(Date.now).mockRestore();
     expect((await req('DELETE', '/v1/agents/coder')).status).toBe(200);
   });
 

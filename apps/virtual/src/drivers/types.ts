@@ -38,7 +38,11 @@ export interface Hypervisor {
   refreshPool(pool: string): Promise<void>;
 
   networks(): Promise<VirtualNetwork[]>;
-  createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string }): Promise<VirtualNetwork>;
+  /**
+   * Makes a network. `bridge` names its bridge (else the hypervisor's own name); `dns: false` gives it no DNS (its
+   * DHCP stays); `portsApart` keeps its machines from reaching one another (they reach the host only).
+   */
+  createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string; bridge?: string; dns?: boolean; portsApart?: boolean }): Promise<VirtualNetwork>;
   deleteNetwork(name: string): Promise<void>;
 }
 

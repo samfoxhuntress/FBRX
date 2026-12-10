@@ -23,6 +23,12 @@ const TOOLS: Record<AgentToolLevel, { title: string; description: string }> = {
   all: { title: 'What this server’s policy allows', description: 'Every tool, asking first where the policy says so.' },
 };
 const isApp = (kind: string): kind is NodeAiApp => (NODE_AI_APPS as readonly string[]).includes(kind);
+/** The AI providers each app signs in with (appProviderFits), for when none on this server does yet. */
+const FITS: Record<NodeAiApp, string> = {
+  'claude-code': 'an Anthropic provider',
+  codex: 'an OpenAI provider, or a service that speaks its API',
+  gemini: 'Google’s Gemini API (an OpenAI-compatible provider at generativelanguage.googleapis.com)',
+};
 const WHERE: Array<{ key: 'console' | 'phones' | 'computers'; label: string }> = [
   { key: 'console', label: 'this console' },
   { key: 'phones', label: 'phones and tablets' },
@@ -60,7 +66,10 @@ function runsWords(a: ServerAgent, v: ServerAgentsView): string {
   const model = r.model ? `, ${r.model}` : '';
   const node = a.node ? ` in an AI Node (${a.node.cores} ${a.node.cores === 1 ? 'core' : 'cores'}, ${a.node.memoryGb} GB, ${NODE_PRESET_WORDS[a.node.preset].title})` : '';
   if (r.kind === 'hermes') return `Hermes Agent${r.profile ? `, profile ${r.profile}` : ''}${model}${node}`;
-  if (r.kind !== 'fabrix') return `${NODE_AI_APP_NAMES[r.kind]}${model}${node}`;
+  if (r.kind !== 'fabrix') {
+    const key = r.providerId ? `, with ${v.providers.find((x) => x.id === r.providerId)?.name ?? r.providerId}` : '';
+    return `${NODE_AI_APP_NAMES[r.kind]}${model}${key}${node}`;
+  }
   const p = r.providerId ? (v.providers.find((x) => x.id === r.providerId)?.name ?? r.providerId) : 'this server’s AI';
   return `Fabrix on ${p}${model}${node}`;
 }
@@ -168,7 +177,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
   const problem = agentProblem(a) ?? fit?.never ?? null;
   // The apps run only in a node: choosing one gives the agent its node.
   const runsOn = (v: string) => {
-    const runs: ServerAgent['runs'] = v === 'hermes' ? { kind: 'hermes', profile: '', model: '' } : isApp(v) ? { kind: v, model: '' } : { kind: 'fabrix', providerId: v.slice('fabrix:'.length) || null, model: '' };
+    const runs: ServerAgent['runs'] = v === 'hermes' ? { kind: 'hermes', profile: '', model: '' } : isApp(v) ? { kind: v, model: '', providerId: null } : { kind: 'fabrix', providerId: v.slice('fabrix:'.length) || null, model: '' };
     setA((x) => ({ ...x, runs, node: isApp(v) ? (x.node ?? DEFAULT_AGENT_NODE) : x.node }));
   };
   const save = async () => {
@@ -217,6 +226,7 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
             <Input value={r.profile} maxLength={64} onChange={(e) => set({ runs: { kind: 'hermes', profile: e.target.value.trim(), model: r.model } })} placeholder="default" />
           </Field>
         )}
+        {r.kind !== 'fabrix' && r.kind !== 'hermes' && <AppKey app={r.kind} chosen={r.providerId ?? null} view={view} onChange={(providerId) => set({ runs: { ...r, providerId } })} />}
       </Grid>
       {r.kind === 'hermes' && !a.node && <HermesSetup />}
       {!own && !isApp(r.kind) && (
@@ -329,6 +339,35 @@ function AgentEditor({ start, isNew, view, taken, onClose, onSaved }: { start: S
 }
 
 /** Hermes Agent in the agent editor: whether its own account has it, and how to install it there. */
+/**
+ * Which of the server's AI providers an app in a node signs in with. Its key stays on this server, which adds it as
+ * the app's requests pass through: the node never holds it.
+ */
+function AppKey({ app, chosen, view, onChange }: { app: NodeAiApp; chosen: string | null; view: ServerAgentsView; onChange: (id: string | null) => void }) {
+  const fits = view.providers.filter((p) => p.apps.includes(app));
+  const gone = chosen && !fits.some((p) => p.id === chosen);
+  return (
+    <Field
+      label="Signs in with"
+      help={
+        fits.length
+          ? 'The provider’s key stays on this server: the node’s app reaches the provider through it.'
+          : `No AI provider on this server fits ${NODE_AI_APP_NAMES[app]} yet. Under AI → AI providers, add ${FITS[app]}.`
+      }
+    >
+      <Select
+        value={chosen ?? ''}
+        onChange={(e) => onChange(e.target.value || null)}
+        options={[
+          { value: '', label: fits[0] ? `The first that fits (${fits[0].name})` : 'None fits yet' },
+          ...fits.map((p) => ({ value: p.id, label: p.name })),
+          ...(gone ? [{ value: chosen, label: `${chosen} (off, or not for ${NODE_AI_APP_NAMES[app]})` }] : []),
+        ]}
+      />
+    </Field>
+  );
+}
+
 function HermesSetup() {
   const h = usePoll<HermesServerView>('/v1/hermes', 30000);
   const { run, busy } = useAction();

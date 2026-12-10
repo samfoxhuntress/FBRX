@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
@@ -8,6 +8,7 @@ import { nodeSerial, type NodeSetup } from './ai-node-setup';
 import { badRequest, conflict, errorMessage, forbidden, notFound, VirtualError } from './errors';
 import { nodeAddress, nodeJson, nodeRequest, type NodeAddress } from './node-link';
 import { nodeProblem, nodeProblemAlert, nodeProblemWords } from './node-problems';
+import type { GatewayNode } from './node-gateway';
 
 /**
  * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
@@ -41,8 +42,10 @@ export interface AiNodesOptions {
   agents: ServerAgents;
   image: ServerNodeImage;
   resources: () => Promise<ServerResources>;
-  /** Gets the setup server listening on the nodes' gateway, once their network is there. */
-  setupServer?: () => Promise<void>;
+  /** Once the nodes' network is there: its setup server, the gateway to their providers, and its firewall. */
+  onNetwork?: () => Promise<void>;
+  /** The server's AI providers (the core's settings), for the key an app in a node signs in with. */
+  providers?: () => Promise<ProviderConfig[]>;
   /** Where a node's serial number says its setup is (the gateway; another address in tests). */
   setupBase?: string;
   alert?: (a: { rule: string; subject: string; severity: 'info' | 'warning'; title: string; detail: string }) => void;
@@ -64,6 +67,9 @@ export class AiNodes {
   private alerted = new Map<string, number>();
   /** The start under way for each node (one at a time). */
   private starting = new Map<string, Promise<void>>();
+  /** Each node's address, as last looked up (for the gateway). */
+  private addresses = new Map<string, { ip: string | null; at: number }>();
+  private providerList: { list: ProviderConfig[]; at: number } | null = null;
 
   constructor(private readonly o: AiNodesOptions) {}
 
@@ -124,6 +130,49 @@ export class AiNodes {
     return null;
   }
 
+  /** The server's AI providers: for the gateway, looked up at most once a minute; for the console, each time. */
+  private async providers(fresh = false): Promise<ProviderConfig[]> {
+    if (!fresh && this.providerList && this.now() - this.providerList.at < 60_000) return this.providerList.list;
+    const list = await (this.o.providers?.() ?? Promise.resolve([])).catch(() => this.providerList?.list ?? []);
+    this.providerList = { list, at: this.now() };
+    return list;
+  }
+
+  /**
+   * The AI provider whose key an app in a node signs in with: the one chosen for its agent, if it is on and fits the
+   * app; else the first that does. Null for an agent that is not an app, or when none fits.
+   */
+  private async providerFor(a: ServerAgent): Promise<ProviderConfig | null> {
+    const r = a.runs;
+    if (!isCliAgent(r.kind)) return null;
+    const app = r.kind;
+    const fits = (await this.providers()).filter((p) => p.enabled && appProviderFits(app, p));
+    const chosen = 'providerId' in r && r.providerId ? fits.find((p) => p.id === r.providerId) : undefined;
+    return chosen ?? fits[0] ?? null;
+  }
+
+  /**
+   * Who is calling the nodes' gateway: the node whose token this is, from that node's own address, with what its preset
+   * lets it reach now (null: no node of this server).
+   */
+  async gatewayWho(ip: string, agentId: string, token: string): Promise<GatewayNode | null> {
+    const a = this.nodeAgents().find((x) => x.id === agentId);
+    const k = this.kept()[agentId];
+    if (!a || !k || k.serverToken.length !== token.length || !timingSafeEqual(Buffer.from(k.serverToken), Buffer.from(token))) return null;
+    const from = ip.replace(/^::ffff:/i, '');
+    let known = this.addresses.get(agentId);
+    // Looked up again when it differs (a node gets its address a while after it starts), at most every 5 seconds, and
+    // every 30 seconds anyway.
+    const age = known ? this.now() - known.at : Infinity;
+    if ((known?.ip !== from && age > 5_000) || age > 30_000) {
+      const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+      known = { ip: vm && vm.state === 'running' ? vm.ip : null, at: this.now() };
+      this.addresses.set(agentId, known);
+    }
+    if (!known?.ip || known.ip !== from) return null;
+    return { agentId, internet: NODE_PRESET_RULES[a.node.preset].internet, providerId: (await this.providerFor(a))?.id ?? null };
+  }
+
   /** The token this server calls a node's FBRX core with (the chats it relays, from the next part of 2.8.0). */
   token(agentId: string): string | null {
     return this.kept()[agentId]?.token ?? null;
@@ -132,7 +181,11 @@ export class AiNodes {
   async view(): Promise<AiNodesView> {
     const [vms, nets] = await Promise.all([this.nodeVms(), this.o.hv.networks()]);
     const kept = this.kept();
-    const nodes: AiNodeView[] = this.nodeAgents().map((a) => {
+    const agents = this.nodeAgents();
+    if (agents.some((a) => isCliAgent(a.runs.kind))) await this.providers(true);
+    const providers = new Map(await Promise.all(agents.map(async (a) => [a.id, await this.providerFor(a)] as const)));
+    const nodes: AiNodeView[] = agents.map((a) => {
+      const p = providers.get(a.id);
       const vm = vms.find((v) => v.aiNode === a.id);
       const live = vm ? (vm.state === 'running' || vm.state === 'paused' ? 'running' : vm.state === 'shutting-down' ? 'stopping' : vm.state === 'crashed' ? 'failed' : 'stopped') : 'not-made';
       const state = this.doing.get(a.id) ?? (this.problems.has(a.id) && live !== 'running' ? 'failed' : live);
@@ -149,6 +202,8 @@ export class AiNodes {
         lastUsedAt: kept[a.id]?.lastUsedAt ?? null,
         message: this.problems.get(a.id) ?? null,
         adminStarts: NODE_PRESET_RULES[a.node.preset].start === 'approve',
+        runs: a.runs.kind,
+        provider: p ? { id: p.id, name: p.name } : null,
       };
     });
     return { nodes, image: this.o.image.status(), network: { name: AI_NODE_NETWORK.name, ready: nets.some((n) => n.name === AI_NODE_NETWORK.name) } };
@@ -224,10 +279,18 @@ export class AiNodes {
     if (rules.start === 'alert') this.o.alert?.({ rule: 'ai_node_started', subject: agent.id, severity: 'info', title: `${agent.name}'s AI Node started`, detail: `${who}. ${NODE_PRESET_WORDS[agent.node.preset].title}: an alert on each start.` });
   }
 
-  /** The nodes' isolated network, made the first time; then the setup server on its gateway. */
+  /**
+   * The nodes' isolated network, made the first time: no DNS, and its nodes kept from one another. Then what this
+   * server gives them on its gateway (their setup, their providers, the web proxy), and only that.
+   */
   private async network() {
-    if (!(await this.o.hv.networks()).some((n) => n.name === AI_NODE_NETWORK.name)) await this.o.hv.createNetwork({ name: AI_NODE_NETWORK.name, kind: 'isolated', subnet: AI_NODE_NETWORK.subnet });
-    await this.o.setupServer?.();
+    if (!(await this.o.hv.networks()).some((n) => n.name === AI_NODE_NETWORK.name)) await this.o.hv.createNetwork({ name: AI_NODE_NETWORK.name, kind: 'isolated', subnet: AI_NODE_NETWORK.subnet, bridge: AI_NODE_NETWORK.bridge, dns: false, portsApart: true });
+    await this.o.onNetwork?.();
+  }
+
+  /** As FBRX Virtual starts: when the nodes' network is there already, what it gives them is put back at once. */
+  async prepare(): Promise<void> {
+    if ((await this.o.hv.networks()).some((n) => n.name === AI_NODE_NETWORK.name)) await this.o.onNetwork?.();
   }
 
   /** Stops an agent's node (shut down from inside, as a person would). */
@@ -235,6 +298,7 @@ export class AiNodes {
     const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
     if (!vm || !(vm.state === 'running' || vm.state === 'paused')) return;
     this.doing.set(agentId, 'stopping');
+    this.addresses.delete(agentId);
     try {
       await this.o.hv.power(vm.id, 'shutdown');
       this.o.audit?.(`ai-node.${why === 'idle' ? 'idle-stop' : 'stop'}`, agentId, { by: by.username });
@@ -253,6 +317,7 @@ export class AiNodes {
 
   /** Takes a node's machine away: its system only (Rebuild), or with the agent's data too. */
   private async drop(agentId: string, keepData = false) {
+    this.addresses.delete(agentId);
     const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
     if (vm) {
       if (vm.state === 'running' || vm.state === 'paused') await this.o.hv.power(vm.id, 'stop').catch(() => undefined);
