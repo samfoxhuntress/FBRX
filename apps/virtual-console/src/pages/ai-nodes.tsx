@@ -60,6 +60,7 @@ function whenWords(n: AiNodeView): string | null {
 export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () => void }) {
   const app = useApp();
   const r = usePoll<AiNodeDetail>(`/v1/ai-nodes/${encodeURIComponent(agentId)}`, 5000);
+  const { run, busy } = useAction();
   const d = r.data;
   const back = (
     <Button size="sm" variant="ghost" onClick={onBack}>
@@ -96,6 +97,12 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
           ]}
         />
       </Card>
+      <UpdatesCard
+        n={n}
+        admin={app.can('admin')}
+        busy={busy}
+        act={(what, body, done) => void run(what, () => api('POST', `/v1/ai-nodes/${encodeURIComponent(agentId)}/${what}`, body), done).then(() => void r.reload())}
+      />
       {app.can('admin') &&
         (d.terminal ? (
           <TerminalScreen
@@ -110,6 +117,58 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
           </Card>
         ))}
     </Page>
+  );
+}
+
+/** A node's updates: the image it was made from, what a newer one waits for, and the last update. */
+function UpdatesCard({ n, admin, busy, act }: { n: AiNodeView; admin: boolean; busy: string | null; act: (what: 'install' | 'hold', body: unknown, done: string) => void }) {
+  const u = n.update;
+  const behind = !!u.version && !!u.latest && u.version !== u.latest;
+  const idle = NODE_PRESET_RULES[n.preset].idleStopMinutes;
+  const waiting =
+    u.waiting === 'install'
+      ? `FBRX Server Node ${u.latest} waits for an administrator's Install (${NODE_PRESET_WORDS[n.preset].title}).`
+      : u.waiting === 'stop'
+        ? `FBRX Server Node ${u.latest} is put in place when the node next stops; it stops by itself after ${idle >= 60 ? `${idle / 60} ${idle === 60 ? 'hour' : 'hours'}` : `${idle} minutes`} without a chat.`
+        : u.held && behind
+          ? `Held at ${u.version}: FBRX Server Node ${u.latest} waits until it is let go.`
+          : null;
+  const l = u.last;
+  const last = !l
+    ? null
+    : l.result === 'updated'
+      ? { tone: 'info' as const, words: `Updated from FBRX Server Node ${l.from ?? '—'} to ${l.to} ${timeAgo(l.at)}, with the agent's data kept.` }
+      : l.result === 'back'
+        ? { tone: 'warning' as const, words: `Went back to ${l.from ?? 'the version before'} ${timeAgo(l.at)}: ${l.message ?? `${l.to} did not answer`}. It takes a newer version again when one comes out.` }
+        : { tone: 'info' as const, words: `Went back from ${l.from ?? '—'} to ${l.to} ${timeAgo(l.at)}, asked from its terminal. It takes a newer version again when one comes out.` };
+  return (
+    <Card
+      title="Updates"
+      actions={
+        admin && (
+          <>
+            <Button size="sm" variant={u.waiting === 'install' ? 'primary' : undefined} icon="download" loading={busy === 'install'} disabled={!!busy || !u.latest || (!behind && u.version !== null)} onClick={() => act('install', {}, `${n.agentName}'s AI Node is being made again from FBRX Server Node ${u.latest}`)}>
+              Install {u.latest ?? ''}
+            </Button>
+            <Button size="sm" variant="ghost" loading={busy === 'hold'} disabled={!!busy} onClick={() => act('hold', { hold: !u.held }, u.held ? `${n.agentName}'s AI Node updates again` : `${n.agentName}'s AI Node is held at its version`)}>
+              {u.held ? 'Let it update' : 'Hold at this version'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {last && <Callout tone={last.tone}>{last.words}</Callout>}
+      <KeyValue
+        items={[
+          ['Made from', u.version ? `FBRX Server Node ${u.version}` : n.state === 'not-made' ? 'Made at its next start, from the newest' : 'An image set by hand'],
+          ['Newest here', u.latest ? `FBRX Server Node ${u.latest}` : 'None yet: it is fetched when a node first starts'],
+          ...(waiting ? ([['Waiting', waiting]] as Array<[string, string]>) : []),
+        ]}
+      />
+      <div className="fx-help" style={{ marginTop: 8 }}>
+        Every 6 hours this server looks for the newest FBRX Server Node, and a node is made again from it when no chat is running, with the agent's data kept; a version that does not answer is undone by itself. To go back by hand, run <span className="mono">sudo fbrx-server update rollback</span> in the node's terminal.
+      </div>
+    </Card>
   );
 }
 

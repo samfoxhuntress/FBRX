@@ -702,6 +702,8 @@ export interface AiNodeView {
   runs: ServerAgentRuns['kind'];
   /** The AI provider whose key an app in it signs in with, through this server (null: none that fits yet). */
   provider: { id: string; name: string } | null;
+  /** Its FBRX Server Node version, and its updates. */
+  update: AiNodeUpdate;
 }
 
 /** The FBRX Server Node image the nodes start from: released with FBRX Server, checked by its SHA-256. */
@@ -711,6 +713,26 @@ export interface ServerNodeImageView {
   /** Downloaded so far, 0 to 1, while it downloads. */
   progress: number | null;
   message: string | null;
+}
+
+/**
+ * An AI Node's updates (2.8.0): it is made again from the newest FBRX Server Node image when no chat is running (the
+ * agent's data disk kept), and goes back by itself when the new version does not answer.
+ */
+export interface AiNodeUpdate {
+  /** The image it was made from (null: not made yet, or an image set by hand). */
+  version: string | null;
+  /** The newest image this server has. */
+  latest: string | null;
+  /** An administrator holds it at its version. */
+  held: boolean;
+  /**
+   * What a newer version waits for: an administrator's Install (Locked), the node to stop (it is in use, or about to
+   * stop when idle), or null: none waits (up to date, held, or the newest went back).
+   */
+  waiting: 'install' | 'stop' | null;
+  /** The last update: made from a newer image, back by itself, or back by hand. */
+  last: { at: string; from: string | null; to: string; result: 'updated' | 'back' | 'rolled-back'; message: string | null } | null;
 }
 
 /** One AI Node's page (Virtual machines → FBRX AI Nodes → the node), as the person looking may see it. */

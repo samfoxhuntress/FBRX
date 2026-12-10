@@ -197,7 +197,29 @@ export function setup({ run, ok = (cmd, args) => { try { return run(cmd, args); 
   return done;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/**
+ * Back to the FBRX Server Node before (sudo fbrx-server update rollback, in the node's terminal): asks its server,
+ * which makes the node again from the image before, with the agent's data kept. Resolves with what the server
+ * answered.
+ */
+export async function rollback({ paths = PATHS, fetchImpl = fetch } = {}) {
+  const s = readSettings(readFileSync(paths.settings, 'utf8'));
+  if (!s.providers) throw new Error('This node was set up by a server that does not update its nodes');
+  const r = await fetchImpl(`${s.providers}/a/${s.agent}/rollback`, { method: 'POST', headers: { 'x-api-key': s.serverToken }, signal: AbortSignal.timeout(30_000) });
+  const body = await r.json().catch(() => ({}));
+  if (r.status !== 202) throw new Error(body?.error?.message ?? `Its server answered ${r.status}`);
+  return body;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === 'rollback') {
+  rollback().then(
+    (r) => console.log(`Going back from FBRX Server Node ${r.from} to ${r.to}: this node stops in a moment and is made again from that image, with the agent's data kept.`),
+    (e) => {
+      console.error(`fbrx-server update rollback: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    },
+  );
+} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     setup({ run: (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), log: (m) => console.log(`fbrx-server-node-setup: ${m}`) });
   } catch (e) {

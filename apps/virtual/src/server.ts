@@ -383,6 +383,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
         who: (ip, agentId, token) => ctx.aiNodes.gatewayWho(ip, agentId, token),
         forward: (providerId, path, req, res) => ctx.core.forward(providerId, path, req, res),
         app: (a) => ({ kept: nodeApps.kept(a), message: nodeApps.status(a).message }),
+        rollback: (agentId) => ctx.aiNodes.rollback(agentId),
         audit: (agentId, action, details) => ctx.audit.record('fbrx', action, agentId, 'success', details),
       })
     : null;

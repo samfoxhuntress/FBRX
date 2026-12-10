@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AI_NODE_NETWORK, NODE_PRESET_RULES, type AiNodeDetail, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
+import { AI_NODE_NETWORK, NODE_PRESET_RULES, type AiNodeDetail, type AiNodeUpdate, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
 import type { ServerAgents } from './agents';
@@ -33,7 +33,24 @@ interface Kept {
   tlsKey: string;
   startedAt: string | null;
   lastUsedAt: string | null;
+  /** The FBRX Server Node image it was made from (null: not made, or made from an image set by hand), and its file. */
+  image?: string | null;
+  imagePath?: string | null;
+  /** The version it had before it was made again, until the new one has answered. */
+  from?: string | null;
+  /** An administrator holds it at its version. */
+  hold?: boolean;
+  /** A version it went back from: not taken again until a newer one comes. */
+  skip?: string | null;
+  /** The version it is held to after going back (until a newer one than the one it went back from comes). */
+  pin?: string | null;
+  last?: AiNodeUpdate['last'];
 }
+
+/** How long a node made from a newer image has to answer before it goes back by itself (5 minutes). */
+const VERIFY_MS = 5 * 60_000;
+/** How often the newest FBRX Server Node image is looked for, while any agent has a node (6 hours). */
+const IMAGE_CHECK_MS = 6 * 3600_000;
 
 export const aiNodeVmName = (agentId: string) => `ai-node-${agentId}`;
 
@@ -58,6 +75,8 @@ export interface AiNodesOptions {
   reach?: (agentId: string, ip: string) => NodeAddress;
   /** How long a node that has just started may take before its FBRX answers (3 minutes). */
   readyWaitMs?: number;
+  /** How long a node made from a newer image has to answer before it goes back by itself (5 minutes). */
+  verifyMs?: number;
 }
 
 export class AiNodes {
@@ -70,6 +89,10 @@ export class AiNodes {
   private alerted = new Map<string, number>();
   /** The start under way for each node (one at a time). */
   private starting = new Map<string, Promise<void>>();
+  /** When the newest image was last looked for. */
+  private imageChecked = 0;
+  /** Chats being answered now, by agent (an update waits for none). */
+  private busy = new Map<string, number>();
   /** Each node's address, as last looked up (for the gateway). */
   private addresses = new Map<string, { ip: string | null; at: number }>();
   private providerList: { list: ProviderConfig[]; at: number } | null = null;
@@ -229,6 +252,7 @@ export class AiNodes {
         message: this.problems.get(a.id) ?? null,
         adminStarts: NODE_PRESET_RULES[a.node.preset].start === 'approve',
         runs: a.runs.kind,
+        update: this.updateView(a, kept[a.id], vm ?? null),
         provider: p ? { id: p.id, name: p.name } : null,
       };
     });
@@ -280,11 +304,21 @@ export class AiNodes {
   private async bringUp(agent: ServerAgent & { node: NonNullable<ServerAgent['node']> }, vm: VmSummary | null, by: { username: string; from: 'console' | 'chat' }) {
     await this.network();
     const now = new Date(this.now()).toISOString();
+    let verify: { from: string; to: string } | null = null;
     if (!vm) {
       this.doing.set(agent.id, 'getting-image');
-      const image = await this.o.image.ensure();
+      const before = this.update(agent.id, {});
+      // The newest image; or, after going back, the version it went back to (else the one before the newest).
+      const latest = this.o.image.version();
+      const prev = this.o.image.previous();
+      const pinned = before.pin && before.skip === latest ? this.o.image.pathFor(before.pin) : null;
+      const back = pinned ? { path: pinned, version: before.pin! } : before.skip && before.skip === latest && prev ? prev : null;
+      const image = back ? back.path : await this.o.image.ensure();
+      const version = back ? back.version : this.o.image.version();
       this.doing.set(agent.id, 'starting');
-      const k = this.update(agent.id, {});
+      const k = this.update(agent.id, { image: version, imagePath: image, from: null });
+      // Made from a newer image than it had (not back to an older one): it has to answer, or it goes back.
+      if (before.from && version && before.from !== version && !back) verify = { from: before.from, to: version };
       await this.o.hv.createVm(
         {
           name: aiNodeVmName(agent.id),
@@ -307,6 +341,7 @@ export class AiNodes {
       await this.o.hv.power(vm.id, 'start');
     }
     this.update(agent.id, { startedAt: now, lastUsedAt: now });
+    if (verify) void this.verify(agent, verify);
     const rules = NODE_PRESET_RULES[agent.node.preset];
     const who = by.from === 'chat' ? 'A chat started it' : `${by.username} started it`;
     this.o.audit?.('ai-node.start', agent.id, { by: by.username, from: by.from, preset: agent.node.preset, made: !vm });
@@ -344,7 +379,10 @@ export class AiNodes {
   /** Throws an agent's node's system away: the next start makes it again from the image, with the agent's data. */
   async rebuild(agentId: string, by: { username: string }): Promise<void> {
     if (!this.nodeAgents().some((a) => a.id === agentId)) throw notFound(`No agent ${agentId} runs in an AI Node`);
-    await this.drop(agentId, true);
+    // Its data and what it is told stay (its secrets, a hold, a version it went back from).
+    const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+    if (vm && (vm.state === 'running' || vm.state === 'paused')) await this.o.hv.power(vm.id, 'stop').catch(() => undefined);
+    await this.remake(agentId);
     this.problems.delete(agentId);
     this.o.audit?.('ai-node.rebuild', agentId, { by: by.username });
   }
@@ -452,6 +490,7 @@ export class AiNodes {
       await new Promise((r) => setTimeout(r, 1_000));
     }
     this.touch(agent.id);
+    this.busy.set(agent.id, (this.busy.get(agent.id) ?? 0) + 1);
     try {
       const res = await nodeRequest({ to, cert: k.tlsCert, token: k.token, method: 'POST', path: '/v1/node/chat', body: { agent: this.o.agents.spec(agent), prompt: req.prompt, sessionId: req.sessionId }, signal, timeoutMs: 30_000 });
       if (res.statusCode !== 200) {
@@ -484,6 +523,7 @@ export class AiNodes {
       return fail(signal.aborted ? 'Stopped' : `${agent.name}'s AI Node could not be reached (${errorMessage(e)})`);
     } finally {
       this.touch(agent.id);
+      this.busy.set(agent.id, Math.max(0, (this.busy.get(agent.id) ?? 1) - 1));
     }
     if (!ended) fail(`${agent.name}'s AI Node stopped answering partway`);
   }
@@ -511,9 +551,152 @@ export class AiNodes {
     return { result: { ...r, error: nodeProblemWords(p, agent.name) } };
   }
 
+  /** What its updates are doing, for the console. */
+  private updateView(a: ServerAgent & { node: NonNullable<ServerAgent['node']> }, k: Kept | undefined, vm: VmSummary | null): AiNodeUpdate {
+    const latest = this.o.image.version();
+    const version = k?.image ?? null;
+    const behind = !!version && !!latest && version !== latest && k?.skip !== latest;
+    const waiting = !behind || k?.hold ? null : NODE_PRESET_RULES[a.node.preset].start === 'approve' ? 'install' : vm && vm.state !== 'stopped' ? 'stop' : null;
+    return { version, latest, held: !!k?.hold, waiting, last: k?.last ?? null };
+  }
+
+  /** Throws a node's system away (it is stopped), keeping its data and its secrets: its next start makes it again. */
+  private async remake(agentId: string): Promise<void> {
+    const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+    const k = this.kept()[agentId];
+    if (vm) await this.o.hv.deleteVm(vm.id, 'system');
+    this.update(agentId, { from: k?.image ?? null, image: null, imagePath: null });
+  }
+
+  /** Stops a node now: shut down from inside, then off if it has not stopped within a minute. */
+  private async stopNow(agentId: string): Promise<void> {
+    const find = async () => (await this.nodeVms()).find((v) => v.aiNode === agentId);
+    let vm = await find();
+    if (!vm || vm.state === 'stopped') return;
+    await this.o.hv.power(vm.id, 'shutdown').catch(() => undefined);
+    for (let i = 0; i < 60; i++) {
+      vm = await find();
+      if (!vm || vm.state === 'stopped') return;
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    await this.o.hv.power(vm.id, 'stop');
+  }
+
+  /**
+   * A node made from a newer image has its FBRX answer within 5 minutes; else it goes back to the image before, by
+   * itself, and the administrators are told.
+   */
+  private async verify(agent: { id: string; name: string }, v: { from: string; to: string }): Promise<void> {
+    const until = this.now() + (this.o.verifyMs ?? VERIFY_MS);
+    for (;;) {
+      const link = await this.link(agent.id);
+      if (link && (await nodeJson<{ version?: string }>({ ...link, path: '/v1/node/health', timeoutMs: 5_000 }))) {
+        this.update(agent.id, { last: { at: new Date(this.now()).toISOString(), from: v.from, to: v.to, result: 'updated', message: null } });
+        this.o.audit?.('ai-node.update', agent.id, { from: v.from, to: v.to });
+        this.o.alert?.({ rule: 'ai_node_updated', subject: agent.id, severity: 'info', title: `${agent.name}'s AI Node is on FBRX Server Node ${v.to}`, detail: `It was made again from the newer image (it had ${v.from}), with the agent's data kept.` });
+        return;
+      }
+      if (this.now() > until) break;
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    const message = `FBRX Server Node ${v.to} did not answer within ${Math.round((this.o.verifyMs ?? VERIFY_MS) / 60_000) || 1} minutes`;
+    this.update(agent.id, { skip: v.to, pin: v.from, last: { at: new Date(this.now()).toISOString(), from: v.from, to: v.to, result: 'back', message } });
+    this.o.audit?.('ai-node.update.back', agent.id, { from: v.to, to: v.from, why: message });
+    this.o.alert?.({ rule: 'ai_node_update_back', subject: agent.id, severity: 'warning', title: `${agent.name}'s AI Node went back to its version before`, detail: `${message}: it was made again from the image before, with the agent's data kept. It takes a newer version again when one comes out.` });
+    await this.stopNow(agent.id).catch(() => undefined);
+    await this.remake(agent.id);
+    await (await this.start(agent.id, { username: 'fbrx', admin: true, from: 'console' }).catch(() => ({ done: Promise.resolve() }))).done;
+  }
+
+  /**
+   * Updates, each minute: the newest image is looked for every 6 hours while any agent has a node; a stopped node made
+   * from an older one is made again (its next start takes the newest), a running one waits until it stops (an idle node
+   * stops by itself). Not a held node, one that went back from the newest, or a Locked one: that waits for an
+   * administrator's Install.
+   */
+  private async updates(): Promise<void> {
+    const agents = this.nodeAgents();
+    if (!agents.length) return;
+    if (this.now() - this.imageChecked > IMAGE_CHECK_MS) {
+      this.imageChecked = this.now();
+      await this.o.image.check().catch((e) => this.o.audit?.('ai-node.image.check', 'server-node-image', { error: errorMessage(e).slice(0, 300) }));
+      // An older image goes once no node's disk is a layer over it, or a node is held to it (a node whose image is not
+      // known keeps them all).
+      const kept = this.kept();
+      const used = new Set(Object.values(kept).flatMap((k) => [k.imagePath, k.pin ? this.o.image.pathFor(k.pin) : null].filter((p): p is string => !!p)));
+      if (!(await this.nodeVms()).some((vm) => !kept[vm.aiNode!]?.imagePath)) this.o.image.prune((p) => used.has(p));
+    }
+    const latest = this.o.image.version();
+    if (!latest) return;
+    const kept = this.kept();
+    const vms = await this.nodeVms();
+    for (const a of agents) {
+      let k = kept[a.id];
+      // A newer version than the one it went back from: it is no longer held back.
+      if (k?.skip && k.skip !== latest) k = this.update(a.id, { skip: null, pin: null });
+      if (!k?.image || k.image === latest || k.hold || k.skip === latest) continue;
+      if (NODE_PRESET_RULES[a.node.preset].start === 'approve') continue;
+      const vm = vms.find((v) => v.aiNode === a.id);
+      if (!vm || vm.state !== 'stopped' || this.doing.has(a.id) || this.starting.has(a.id) || (this.busy.get(a.id) ?? 0) > 0) continue;
+      await this.remake(a.id).catch(() => undefined);
+    }
+  }
+
+  /** An administrator's Install: made again from the newest image now (stopped first, and started again if it ran). */
+  async install(agentId: string, by: { username: string }): Promise<void> {
+    const a = this.nodeAgents().find((x) => x.id === agentId);
+    if (!a) throw notFound(`No agent ${agentId} runs in an AI Node`);
+    const latest = this.o.image.version();
+    if (!latest) throw conflict('This server has no FBRX Server Node image yet');
+    const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+    const ran = !!vm && vm.state !== 'stopped';
+    this.update(agentId, { skip: null, pin: null });
+    this.o.audit?.('ai-node.install', agentId, { by: by.username, to: latest });
+    if (!vm) return;
+    await this.stopNow(agentId);
+    await this.remake(agentId);
+    if (ran) await this.start(agentId, { username: by.username, admin: true, from: 'console' });
+  }
+
+  /** Holds a node at its version, or lets it update again. */
+  hold(agentId: string, hold: boolean, by: { username: string }): void {
+    if (!this.nodeAgents().some((x) => x.id === agentId)) throw notFound(`No agent ${agentId} runs in an AI Node`);
+    this.update(agentId, { hold });
+    this.o.audit?.(hold ? 'ai-node.hold' : 'ai-node.unhold', agentId, { by: by.username });
+  }
+
+  /**
+   * Back to the version before, asked from the node's own terminal (sudo fbrx-server update rollback): it is made
+   * again from the image before, the agent's data kept, and takes a newer version again when one comes out.
+   */
+  async rollback(agentId: string): Promise<{ from: string; to: string }> {
+    const a = this.nodeAgents().find((x) => x.id === agentId);
+    const k = this.kept()[agentId];
+    if (!a || !k?.image) throw notFound(`No AI Node for ${agentId} is made`);
+    // The version it had before this one, if this server still keeps it; else the image before the newest.
+    const had = k.last?.result === 'updated' && k.last.to === k.image && k.last.from ? k.last.from : null;
+    const prevImage = this.o.image.previous();
+    const to = had && this.o.image.pathFor(had) ? had : prevImage && prevImage.version !== k.image ? prevImage.version : null;
+    if (!to) throw conflict(`This server keeps no FBRX Server Node before ${k.image}`);
+    const from = k.image;
+    this.update(agentId, { skip: from, pin: to, last: { at: new Date(this.now()).toISOString(), from, to, result: 'rolled-back', message: null } });
+    this.o.audit?.('ai-node.rollback', agentId, { from, to });
+    this.o.alert?.({ rule: 'ai_node_rolled_back', subject: agentId, severity: 'info', title: `${a.name}'s AI Node went back to FBRX Server Node ${to}`, detail: `Asked from its terminal: it is made again from that image (it had ${from}), with the agent's data kept.` });
+    // The node asked: it is answered first, then stopped and made again.
+    setTimeout(() => {
+      void (async () => {
+        await this.stopNow(agentId).catch(() => undefined);
+        await this.remake(agentId);
+        await this.start(agentId, { username: 'fbrx', admin: true, from: 'console' }).catch(() => undefined);
+      })();
+    }, 500).unref?.();
+    return { from, to };
+  }
+
   /** Each minute: a node left idle longer than its preset says stops; the apps in use are looked at every 6 hours. */
   async tick(): Promise<void> {
     this.o.apps?.want(this.appsInUse());
+    await this.updates().catch(() => undefined);
     const agents = new Map(this.nodeAgents().map((a) => [a.id, a]));
     const kept = this.kept();
     for (const vm of await this.nodeVms()) {

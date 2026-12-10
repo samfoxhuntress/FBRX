@@ -31,6 +31,21 @@ export async function aiNodeRoutes(app: FastifyInstance, ctx: VirtualContext) {
     return { ...d, terminal: allows(user.role, 'admin') && d.node.state === 'running' };
   });
 
+  // Updates: an administrator installs the newest FBRX Server Node now (a Locked node waits for this), or holds a node.
+  app.post('/v1/ai-nodes/:id/install', async (req) => {
+    const user = need(req, 'admin');
+    const agentId = id(req.params);
+    return audited(ctx, req, 'ai-node.install', agentId, async () => (await ctx.aiNodes.install(agentId, { username: user.username }), { ok: true }));
+  });
+
+  app.post('/v1/ai-nodes/:id/hold', async (req) => {
+    const user = need(req, 'admin');
+    const agentId = id(req.params);
+    const { hold } = z.object({ hold: z.boolean() }).parse(req.body);
+    ctx.aiNodes.hold(agentId, hold, { username: user.username });
+    return { ok: true };
+  });
+
   const ticketFor = (agentId: string) => `node-terminal:${agentId}`;
 
   app.post('/v1/ai-nodes/:id/terminal', async (req) => {

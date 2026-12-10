@@ -78,6 +78,8 @@ export class NodeGateway {
       forward: (providerId: string, path: string, req: IncomingMessage, res: ServerResponse) => void;
       /** The app as this server keeps it (NodeApps). */
       app?: (app: NodeAiApp) => GatewayApp;
+      /** A node asking to go back to the FBRX Server Node before (from its own terminal). */
+      rollback?: (agentId: string) => Promise<{ from: string; to: string }>;
       audit?: (agentId: string, what: string, details: Record<string, unknown>) => void;
       /** Names to addresses (tests give their own). */
       resolve?: (host: string) => Promise<string[]>;
@@ -134,14 +136,24 @@ export class NodeGateway {
    * itself, for the node to install. A node gets only its own agent's app.
    */
   private async appPackage(req: IncomingMessage, res: ServerResponse, url: URL, deny: (status: number, message: string) => void) {
-    const m = /^\/a\/([a-z0-9-]{1,40})(\/package)?$/.exec(url.pathname);
+    const m = /^\/a\/([a-z0-9-]{1,40})(\/package|\/rollback)?$/.exec(url.pathname);
     const token = tokenOf(req, url);
-    const node = m && token && req.method === 'GET' ? await Promise.resolve(this.o.who(req.socket.remoteAddress ?? '', m[1]!, token)).catch(() => null) : null;
+    const method = m?.[2] === '/rollback' ? 'POST' : 'GET';
+    const node = m && token && req.method === method ? await Promise.resolve(this.o.who(req.socket.remoteAddress ?? '', m[1]!, token)).catch(() => null) : null;
     if (!m || !node) return deny(401, 'Only an AI Node of this server, with its own token, gets its app here');
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
+    // Back to the FBRX Server Node before: the node is answered, then made again from that image.
+    if (m[2] === '/rollback') {
+      req.resume();
+      if (!this.o.rollback) return json(409, { error: { message: 'This server does not update its nodes' } });
+      return void this.o.rollback(node.agentId).then(
+        (r) => json(202, r),
+        (e: unknown) => json(409, { error: { message: errorMessage(e) } }),
+      );
+    }
     if (!node.app) return json(200, { app: null });
     const a = this.o.app?.(node.app) ?? { kept: null, message: null };
     if (!a.kept) return json(503, { app: node.app, message: a.message ?? `This server is getting ${NODE_AI_APP_NAMES[node.app]} from its maker` });

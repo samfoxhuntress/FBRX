@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:net';
+import { createServer as createHttps } from 'node:https';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AI_NODE_NETWORK, DEFAULT_PROVIDERS, SERVER_NODE_SYSTEM_GB, type AiNodesView, type ServerAgent, type ServerAgentsView, type ServerResources } from '@fbrx/shared';
 import { loadConfig } from '../src/config';
@@ -107,6 +108,34 @@ describe('The FBRX Server Node image', () => {
     expect(good.status()).toMatchObject({ state: 'ready', version: '1.7.0' });
     // Kept across restarts.
     expect(new ServerNodeImage({ dir }).path()).toBe(join(dir, 'fbrx-server-node-1.7.0-amd64.qcow2'));
+  });
+
+  it('takes a newer release’s image, keeps the one before, and lets an older one go once no node uses it', async () => {
+    let release = { version: '1.7.0', bundle: 'https://example.test/r/fbrx-server-1.7.0.tar.gz' };
+    const fetchImpl = (async (url: string) => {
+      const body = Buffer.from(`image ${url.replace(/\.sha256$/, '')}`);
+      return url.endsWith('.sha256') ? new Response(`${createHash('sha256').update(body).digest('hex')}  x\n`) : new Response(body);
+    }) as unknown as typeof fetch;
+    const dir = tmp();
+    const img = new ServerNodeImage({ dir, release: async () => release, fetchImpl });
+    expect(await img.check()).toBe('1.7.0');
+    expect([img.version(), img.previous()]).toEqual(['1.7.0', null]);
+    // Nothing newer: nothing fetched again.
+    expect(await img.check()).toBe('1.7.0');
+    release = { version: '1.8.0', bundle: 'https://example.test/r/fbrx-server-1.8.0.tar.gz' };
+    expect(await img.check()).toBe('1.8.0');
+    expect(img.previous()).toEqual({ version: '1.7.0', path: join(dir, 'fbrx-server-node-1.7.0-amd64.qcow2') });
+    expect(img.pathFor('1.8.0')).toBe(join(dir, 'fbrx-server-node-1.8.0-amd64.qcow2'));
+    release = { version: '1.9.0', bundle: 'https://example.test/r/fbrx-server-1.9.0.tar.gz' };
+    await img.check();
+    expect([img.version(), img.previous()?.version]).toEqual(['1.9.0', '1.8.0']);
+    // 1.7.0 is neither: it goes once no node's disk is a layer over it.
+    const old = join(dir, 'fbrx-server-node-1.7.0-amd64.qcow2');
+    img.prune((p) => p === old);
+    expect(existsSync(old)).toBe(true);
+    img.prune(() => false);
+    expect(existsSync(old)).toBe(false);
+    expect(img.pathFor('1.8.0')).not.toBeNull();
   });
 });
 
@@ -249,6 +278,99 @@ describe('AI Nodes on FBRX Server', () => {
     vi.mocked(Date.now).mockRestore();
     expect((await req('DELETE', '/v1/agents/coder')).status).toBe(200);
   });
+
+  it('updates a node by making it again from a newer image when it is not in use, and goes back when one does not answer', async () => {
+    const o = (s.ctx.aiNodes as unknown as { o: { image: ServerNodeImage; reach?: unknown; verifyMs?: number } }).o;
+    const before = { image: o.image, reach: o.reach, verifyMs: o.verifyMs };
+    let release = { version: '1.7.0', bundle: 'https://example.test/r/fbrx-server-1.7.0.tar.gz' };
+    const fetchImpl = (async (url: string) => {
+      const body = Buffer.from(`image ${url.replace(/\.sha256$/, '')}`);
+      return url.endsWith('.sha256') ? new Response(`${createHash('sha256').update(body).digest('hex')}  x\n`) : new Response(body);
+    }) as unknown as typeof fetch;
+    o.image = new ServerNodeImage({ dir: tmp(), release: async () => release, fetchImpl });
+    o.verifyMs = 300;
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const p = (probe.address() as AddressInfo).port;
+        probe.close(() => resolve(p));
+      });
+    });
+    o.reach = () => ({ host: '127.0.0.1', port });
+    const events: Array<{ rule: string }> = [];
+    vi.spyOn(s.ctx.alerts, 'event').mockImplementation((async (e: { rule: string }) => void events.push(e)) as never);
+    const node = async () => (await view()).nodes.find((n) => n.agentId === 'upd')!;
+    const round = async (check = false) => {
+      if (check) (s.ctx.aiNodes as unknown as { imageChecked: number }).imageChecked = 0;
+      await s.ctx.aiNodes.tick();
+    };
+    // The node's FBRX answering, as its server reaches it (with the certificate it made for it).
+    const live: { server: import('node:https').Server | null } = { server: null };
+    const answer = async () => {
+      const n = s.ctx.aiNodes.setup('upd')!;
+      const answering = (live.server = createHttps({ cert: n.tls.cert, key: n.tls.key }, (req, res) => void res.writeHead(req.headers.authorization === `Bearer ${n.token}` ? 200 : 401, { 'content-type': 'application/json' }).end('{"version":"x","ready":true}')));
+      await new Promise<void>((r) => answering.listen(port, '127.0.0.1', () => r()));
+    };
+    try {
+      expect((await req('PUT', '/v1/agents/upd', agent({ id: 'upd', name: 'Upd', runs: { kind: 'claude-code', model: '' }, node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'supervised' } }))).status).toBe(200);
+      await (await s.ctx.aiNodes.start('upd', { username: 'sam', admin: true, from: 'console' })).done;
+      expect((await node()).update).toEqual({ version: '1.7.0', latest: '1.7.0', held: false, waiting: null, last: null });
+
+      // A newer release: the server gets its image on its next look; a running node waits until it stops.
+      release = { version: '1.8.0', bundle: 'https://example.test/r/fbrx-server-1.8.0.tar.gz' };
+      await round(true);
+      expect((await node())).toMatchObject({ state: 'running', update: { version: '1.7.0', latest: '1.8.0', waiting: 'stop' } });
+      await s.ctx.aiNodes.stop('upd', { username: 'sam' });
+      await round();
+      expect(await node()).toMatchObject({ state: 'not-made', update: { version: null } });
+      // Its next start takes the newest, which answers: updated, with the agent's data disk as it was.
+      await answer();
+      await (await s.ctx.aiNodes.start('upd', { username: 'sam', admin: true, from: 'console' })).done;
+      await waitFor(async () => ((await node()).update.last?.result === 'updated' ? true : null));
+      expect((await node()).update).toMatchObject({ version: '1.8.0', latest: '1.8.0', waiting: null, last: { from: '1.7.0', to: '1.8.0', result: 'updated', message: null } });
+      expect(events.map((e) => e.rule)).toContain('ai_node_updated');
+
+      // Back by hand, from the node's terminal: the version it had, which it keeps until a newer one than 1.8.0.
+      expect(await s.ctx.aiNodes.rollback('upd')).toEqual({ from: '1.8.0', to: '1.7.0' });
+      await waitFor(async () => ((await node()).update.version === '1.7.0' && (await node()).state === 'running' ? true : null), 15_000);
+      expect((await node()).update).toMatchObject({ latest: '1.8.0', waiting: null, last: { from: '1.8.0', to: '1.7.0', result: 'rolled-back' } });
+      await round();
+      expect((await node()).update.version).toBe('1.7.0');
+      await expect(s.ctx.aiNodes.rollback('upd')).rejects.toThrow('This server keeps no FBRX Server Node before 1.7.0');
+
+      // Held: a newer release leaves it as it is.
+      s.ctx.aiNodes.hold('upd', true, { username: 'sam' });
+      release = { version: '1.9.0', bundle: 'https://example.test/r/fbrx-server-1.9.0.tar.gz' };
+      await round(true);
+      await s.ctx.aiNodes.stop('upd', { username: 'sam' });
+      await round();
+      expect((await node()).update).toMatchObject({ version: '1.7.0', latest: '1.9.0', held: true, waiting: null });
+
+      // Let go, and 1.9.0 does not answer: back by itself to the version it had, and the administrators are told.
+      s.ctx.aiNodes.hold('upd', false, { username: 'sam' });
+      live.server?.close();
+      await round();
+      expect((await node()).state).toBe('not-made');
+      await (await s.ctx.aiNodes.start('upd', { username: 'sam', admin: true, from: 'console' })).done;
+      await waitFor(async () => ((await node()).update.last?.result === 'back' && (await node()).state === 'running' ? true : null), 20_000);
+      expect((await node()).update).toMatchObject({ version: '1.7.0', latest: '1.9.0', waiting: null, last: { from: '1.7.0', to: '1.9.0', result: 'back', message: expect.stringMatching(/^FBRX Server Node 1\.9\.0 did not answer within/) } });
+      expect(events.map((e) => e.rule)).toContain('ai_node_update_back');
+
+      // A Locked node waits for an administrator's Install, which makes it again from the newest now.
+      expect((await req('PUT', '/v1/agents/upd', agent({ id: 'upd', name: 'Upd', runs: { kind: 'claude-code', model: '' }, node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'locked' } }))).status).toBe(200);
+      release = { version: '1.9.1', bundle: 'https://example.test/r/fbrx-server-1.9.1.tar.gz' };
+      await round(true);
+      expect((await node()).update).toMatchObject({ version: '1.7.0', latest: '1.9.1', waiting: 'install' });
+      await answer();
+      expect((await req('POST', '/v1/ai-nodes/upd/install')).status).toBe(200);
+      await waitFor(async () => ((await node()).update.last?.to === '1.9.1' && (await node()).update.last?.result === 'updated' ? true : null), 15_000);
+      expect((await node()).update).toMatchObject({ version: '1.9.1', waiting: null });
+    } finally {
+      live.server?.close();
+      Object.assign(o, before);
+      vi.mocked(s.ctx.alerts.event).mockRestore();
+      await req('DELETE', '/v1/agents/upd');
+    }
+  }, 60_000);
 
   it('starts a Locked node only from the console, by an administrator, and never one bigger than the server', async () => {
     expect((await req('PUT', '/v1/agents/vault', agent({ id: 'vault', name: 'Vault', node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'locked' } }))).status).toBe(200);

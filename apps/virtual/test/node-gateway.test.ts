@@ -67,6 +67,7 @@ describe('The AI Nodes gateway', () => {
       who,
       forward,
       audit,
+      rollback: async (agentId) => (agentId === 'coder' ? { from: '2.8.1', to: '2.8.0' } : Promise.reject(new Error('This server keeps no FBRX Server Node before 2.8.0'))),
       app: (a) => (a === 'claude-code' ? { kept: { version: '2.1.0', sha256: 'ab'.repeat(32), size: 10, path: join(pkgDir, 'claude-code.tar.gz') }, message: null } : { kept: null, message: null }),
       resolve: async (h) => ({ 'site.example': ['93.184.216.34'], 'office.example': ['93.184.216.34', '10.0.0.5'], 'local.example': ['127.0.0.1'] })[h] ?? [],
       dial: () => connect(upstreamPort, '127.0.0.1'),
@@ -117,6 +118,15 @@ describe('The AI Nodes gateway', () => {
     expect((await ask(ports.providerPort, { path: '/a/coder/package' })).status).toBe(401);
     expect((await ask(ports.providerPort, { method: 'POST', path: '/a/coder', headers: { 'x-api-key': TOKEN } })).status).toBe(401);
     expect((await ask(ports.providerPort, { path: '/a/coder/../x', headers: { 'x-api-key': TOKEN } })).status).toBe(401);
+  });
+
+  it('takes a node’s ask to go back to the FBRX Server Node before, from that node alone', async () => {
+    const ok = await ask(ports.providerPort, { method: 'POST', path: '/a/coder/rollback', headers: { 'x-api-key': TOKEN } });
+    expect([ok.status, JSON.parse(ok.body)]).toEqual([202, { from: '2.8.1', to: '2.8.0' }]);
+    const no = await ask(ports.providerPort, { method: 'POST', path: '/a/web/rollback', headers: { 'x-api-key': TOKEN } });
+    expect([no.status, JSON.parse(no.body).error.message]).toEqual([409, 'This server keeps no FBRX Server Node before 2.8.0']);
+    expect((await ask(ports.providerPort, { method: 'POST', path: '/a/coder/rollback', headers: { 'x-api-key': 'fbrx_nodesrv_wrong' } })).status).toBe(401);
+    expect((await ask(ports.providerPort, { path: '/a/coder/rollback', headers: { 'x-api-key': TOKEN } })).status).toBe(401);
   });
 
   it('turns away a wrong token, an unknown agent, and an agent with no provider', async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script, with no types of its own
-import { ON_DATA, appEnv, readSettings, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
+import { ON_DATA, appEnv, readSettings, rollback, setup, withEnv, withMounts } from '../../../scripts/server/fbrx-server-node-setup.mjs';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -26,6 +26,21 @@ describe('The FBRX Server Node’s first-start setup', () => {
     // An earlier server told its nodes no provider or proxy.
     const { providers: _p, proxy: _x, ...older } = good;
     expect(readSettings(JSON.stringify(older))).toEqual(older);
+  });
+
+  it('asks its server to go back to the version before (sudo fbrx-server update rollback)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fbrx-node-rollback-'));
+    dirs.push(root);
+    const settings = join(root, 'node.json');
+    writeFileSync(settings, JSON.stringify(good));
+    const asked: Array<{ url: string; method: string; key: string }> = [];
+    const fetchImpl = async (url: string, init: { method: string; headers: Record<string, string> }) => {
+      asked.push({ url, method: init.method, key: init.headers['x-api-key']! });
+      return asked.length === 1 ? new Response(JSON.stringify({ from: '2.8.1', to: '2.8.0' }), { status: 202 }) : new Response(JSON.stringify({ error: { message: 'This server keeps no FBRX Server Node before 2.8.0' } }), { status: 409 });
+    };
+    expect(await rollback({ paths: { settings }, fetchImpl })).toEqual({ from: '2.8.1', to: '2.8.0' });
+    expect(asked[0]).toEqual({ url: 'http://10.88.0.1:9446/a/coder/rollback', method: 'POST', key: good.serverToken });
+    await expect(rollback({ paths: { settings }, fetchImpl })).rejects.toThrow('This server keeps no FBRX Server Node before 2.8.0');
   });
 
   it('keeps the agent’s folders and the node’s terminal recordings on the data disk', () => {

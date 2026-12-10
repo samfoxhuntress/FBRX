@@ -103,6 +103,23 @@ restore_previous() {
 update() {
   local sub="${1:-status}"
   [ $# -eq 0 ] || shift
+  # An FBRX Server Node is updated by its server: made again from the newest image when no chat is running, the
+  # agent's data kept. From here it can only ask to go back to the version before.
+  if [ -f /etc/fbrx-server-node/node.json ]; then
+    case "$sub" in
+      rollback)
+        need_root "update rollback"
+        exec "$APP/node/bin/node" "$APP/fbrx-server-node-setup.mjs" rollback
+        ;;
+      *)
+        echo "Installed:  FBRX Server Node $(version_now)"
+        echo "This node's server updates it: it is made again from the newest FBRX Server Node image when no chat is"
+        echo "running, with the agent's data kept. sudo fbrx-server update rollback asks it for the version before."
+        [ "$sub" = status ] || exit 2
+        return 0
+        ;;
+    esac
+  fi
   case "$sub" in
     status)
       echo "Installed:  FBRX Server $(version_now)"
