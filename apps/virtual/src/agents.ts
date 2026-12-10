@@ -49,6 +49,7 @@ export class ServerAgents {
   private timer: NodeJS.Timeout | null = null;
   private soon: NodeJS.Timeout | null = null;
   private pushing: Promise<void> | null = null;
+  private migrating: Promise<boolean> | null = null;
 
   constructor(private readonly o: { db: Db; core: CoreLink; directory: DirectoryService; log?: (msg: string) => void }) {}
 
@@ -79,12 +80,22 @@ export class ServerAgents {
    */
   async migrate(): Promise<boolean> {
     if (this.made()) return true;
+    // One at a time: a second caller waits for the first, which would otherwise save over an agent added meanwhile.
+    this.migrating ??= this.makeList().finally(() => {
+      this.migrating = null;
+    });
+    return this.migrating;
+  }
+
+  private async makeList(): Promise<boolean> {
     let behind: AgentConnection[];
     try {
       behind = (await this.o.core.call<EffectiveSettings>('settings.get', {}, 'agents', 10_000)).settings.ai.agents;
     } catch {
       return false;
     }
+    // Made while the core was asked (never saved over).
+    if (this.made()) return true;
     const kept = this.o.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', HERMES_KEY);
     let policy: AgentAccess | null = null;
     try {

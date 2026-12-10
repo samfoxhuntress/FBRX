@@ -303,4 +303,25 @@ describe('the list made from FBRX Server 2.7’s settings', () => {
     expect(await a.migrate()).toBe(true);
     expect(a.list().map((x) => [x.id, x.on])).toEqual([['fabrix', true], ['hermes', false]]);
   });
+
+  it('is made once however many ask at the same time, never over an agent added meanwhile', async () => {
+    const rows: Record<string, string> = {};
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    // The first ask of the core (as FBRX Virtual starts) answers late; an agent is added before it does.
+    const core = { call: async (method: string) => {
+      if (method !== 'settings.get') return {};
+      if (++asked === 1) await slow;
+      return { settings: { ai: { agents: [{ kind: 'fbrx' }] } } };
+    } } as never;
+    const a = new ServerAgents({ db: settingsDb(rows), core, directory: noDirectory });
+    const first = a.migrate();
+    const added = a.put({ ...DEFAULT_SERVER_AGENT, id: 'coder', name: 'Coder' });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await Promise.all([first, added]);
+    expect(a.list().map((x) => x.id)).toEqual(['fabrix', 'coder']);
+    expect(asked).toBe(1);
+  });
 });
