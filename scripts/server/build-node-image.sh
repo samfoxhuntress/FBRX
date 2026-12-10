@@ -69,8 +69,15 @@ growpart:
   devices: [ "/" ]
 EOF
 
+# The image's /etc/resolv.conf points at systemd-resolved, which does not run while the image is built: this machine's
+# own name servers for the build, and Debian's setting put back at the end.
+DNS="$(awk '/^nameserver/ && $2 !~ /^127\./ { print "nameserver " $2 }' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null | sort -u)"
+printf '%s\n' "${DNS:-nameserver 10.0.2.3}" >"$WORK/resolv.conf"
+
 echo "Installing FBRX Server $VERSION in the node role"
 virt-customize -a "$WORK/node.qcow2" --network \
+  --run-command 'if [ -e /etc/resolv.conf ] || [ -L /etc/resolv.conf ]; then mv /etc/resolv.conf /etc/resolv.conf.fbrx-build; fi' \
+  --upload "$WORK/resolv.conf:/etc/resolv.conf" \
   --copy-in "$BUNDLE:/root" \
   --run-command "cd /root/$(basename "$BUNDLE") && ./install.sh --roles node --yes --no-start" \
   --run-command "rm -rf /root/$(basename "$BUNDLE")" \
@@ -79,6 +86,7 @@ virt-customize -a "$WORK/node.qcow2" --network \
   --hostname fbrx-server-node \
   --run-command 'passwd -l root' \
   --run-command 'apt-get clean' \
+  --run-command 'rm -f /etc/resolv.conf; if [ -e /etc/resolv.conf.fbrx-build ] || [ -L /etc/resolv.conf.fbrx-build ]; then mv /etc/resolv.conf.fbrx-build /etc/resolv.conf; fi' \
   --run-command 'cloud-init clean --logs --machine-id' \
   --run-command 'truncate -s 0 /etc/machine-id'
 
