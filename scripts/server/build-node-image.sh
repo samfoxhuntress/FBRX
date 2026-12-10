@@ -72,12 +72,17 @@ EOF
 # The install, run once inside the image. Its /etc/resolv.conf points at systemd-resolved, which does not run while
 # the image is built: this machine's own name servers stand in for the install, and Debian's link comes back after it
 # (virt-customize puts the link back after each command, so all of this is one command).
-DNS="$(awk '/^nameserver/ && $2 !~ /^127\./ { print "nameserver " $2 }' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null | sort -u)"
+# QEMU's user-mode network answers names on 10.0.2.3; then this machine's own name server, then a public one (three at
+# most are read).
+UPSTREAM="$(awk '/^nameserver/ && $2 !~ /^127\./ { print $2; exit }' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null)"
+DNS="$(printf 'nameserver %s\n' 10.0.2.3 ${UPSTREAM:+"$UPSTREAM"} 1.1.1.1)"
 {
   printf '%s\n' '#!/bin/sh' 'set -e'
   printf '%s\n' 'if [ -e /etc/resolv.conf ] || [ -L /etc/resolv.conf ]; then mv /etc/resolv.conf /etc/resolv.conf.fbrx-build; fi'
   printf 'printf "%%s\\n" %s >/etc/resolv.conf\n' "$(printf '%s\n' "${DNS:-nameserver 10.0.2.3}" | sed "s/.*/'&'/" | tr '\n' ' ')"
   printf '%s\n' "trap 'rm -f /etc/resolv.conf; if [ -e /etc/resolv.conf.fbrx-build ] || [ -L /etc/resolv.conf.fbrx-build ]; then mv /etc/resolv.conf.fbrx-build /etc/resolv.conf; fi' EXIT"
+  # When names do not work in there, say what the image's network looks like before the install gives up.
+  printf '%s\n' 'getent hosts deb.debian.org || { echo "No names inside the image. Its resolv.conf, addresses and routes:"; cat /etc/resolv.conf; ip -4 addr || true; ip route || true; }'
   printf '%s\n' "cd /root/$(basename "$BUNDLE")" './install.sh --roles node --yes --no-start' 'apt-get clean'
 } >"$WORK/install-node.sh"
 
