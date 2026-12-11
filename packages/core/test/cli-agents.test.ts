@@ -105,8 +105,10 @@ process.stdin.on('end', () => {
   const args = process.argv.slice(2);
   const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
   const resumed = args.indexOf('resume');
+  // Ready for Ctrl+C before it says anything (a chat can be stopped on its first line).
+  if (input.includes('wait')) process.on('SIGINT', () => process.exit(130));
   say({ type: 'thread.started', thread_id: resumed >= 0 ? args[resumed + 1] : 'thread-new' });
-  if (input.includes('wait')) { setInterval(() => {}, 1000); process.on('SIGINT', () => process.exit(130)); return; }
+  if (input.includes('wait')) { setInterval(() => {}, 1000); return; }
   say({ type: 'item.started', item: { id: 'i1', type: 'command_execution', command: 'uptime', aggregated_output: '', status: 'in_progress' } });
   say({ type: 'item.completed', item: { id: 'i1', type: 'command_execution', command: 'uptime', aggregated_output: 'up 3 days', exit_code: 0, status: 'completed' } });
   say({ type: 'item.completed', item: { id: 'i2', type: 'agent_message', text: 'You asked: ' + input.trim() } });

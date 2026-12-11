@@ -56,8 +56,10 @@ describe('Hermes Agent through its command line', () => {
       `const args = process.argv.slice(2);
 const q = args[args.indexOf('-q') + 1];
 const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+// Ready for Ctrl+C before it says anything (a chat can be stopped on its first line).
+if (q === 'wait') process.on('SIGINT', () => process.exit(130));
 say({ type: 'system', subtype: 'init', model: 'hermes-4', session_id: args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'new-session', timestamp: 1 });
-if (q === 'wait') { setInterval(() => {}, 1000); process.on('SIGINT', () => process.exit(130)); }
+if (q === 'wait') setInterval(() => {}, 1000);
 else {
   say({ type: 'tool_use', name: 'terminal', input: { command: 'uptime' } });
   say({ type: 'tool_result', name: 'terminal', output: 'up 3 days', duration_ms: 5, is_error: false });
