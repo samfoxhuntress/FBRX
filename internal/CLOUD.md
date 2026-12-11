@@ -6,7 +6,7 @@ until someone with the accounts below sets it up.
 | Piece | What it is | Runs where |
 | --- | --- | --- |
 | **The account server** | FBRX Command in its cloud mode (`FBRX_CP_PUBLIC_SIGNUP=1`): FBRX accounts and their sign-ins, purchases, organizations' FBRX Command tenants, and the license keys computers are signed up to ([ACCOUNTS.md](../docs/ACCOUNTS.md)) | One Linux server you rent, in Docker (`deploy/control-plane`) |
-| **The website** | Home, pricing and the account page: plain files built from the price list (`apps/website`) | Any static host |
+| **The websites** | FBRX's home, pricing and the account page, built from the price list (`apps/website`), and the Fox Huntress Labs home (`apps/labs-website`): plain files | Cloudflare Pages, or any static host |
 | **FBRX Cloud AI** | FBRX's models for FBRX accounts: the account server counts each account's tokens and passes its chats on to a model provider ([CLOUD_AI.md](../docs/CLOUD_AI.md)) | The account server, and a model provider with an OpenAI-compatible API |
 | **Email** | Confirming an account's address and resetting its password | A transactional email service, over SMTP |
 | **Payments** | Cards and wallets on the website and computers; in-app purchases on phones | Stripe, the App Store and Google Play: no card number ever reaches FBRX |
@@ -61,11 +61,26 @@ branch to Cloudflare Pages once these are set in the repository (Settings → Se
 `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_PAGES_PROJECT` (variables) and `CLOUDFLARE_API_TOKEN` (a secret, with the
 *Cloudflare Pages: Edit* permission); the site's own settings are the variables `FBRX_ACCOUNT_SERVER`, `FBRX_SITE_URL`,
 `FBRX_SUPPORT_EMAIL`, `FBRX_STATUS_URL` and `FBRX_INSTALLERS_SIGNED` (`1` once the installers are code-signed). Without
-the Cloudflare settings each run keeps the built site as its artifact, for any other static host. Serve it on the bare
-domain (`<your domain>`), and set on the account server:
+the Cloudflare settings each run keeps the built site as its artifact, for any other static host.
 
-- `FBRX_CP_WEBSITE_ORIGINS=https://<your domain>` (the website may call the account API from the browser)
-- `FBRX_CP_ACCOUNT_URL=https://<your domain>/account.html` (Checkout comes back to it, and the emailed links open on it)
+The domain is `foxhuntresslabs.com`, with a site of its own for each:
+
+| Address | What | Built from | Pages project variable |
+| --- | --- | --- | --- |
+| `foxhuntresslabs.com` | The Fox Huntress Labs home: the lab, and FBRX's lineup and downloads | `apps/labs-website` | `CLOUDFLARE_LABS_PAGES_PROJECT` |
+| `fbrx.foxhuntresslabs.com` | The FBRX website above | `apps/website` | `CLOUDFLARE_PAGES_PROJECT` |
+| `account.foxhuntresslabs.com` | FBRX accounts (FBRX Command, above), once it is hosted | | |
+
+The same workflow builds the Labs home (`npm run build -w @fbrx/labs-website`; one page, the FBRX website's stylesheet,
+its downloads from `release.json` through `apps/website/downloads.mjs`) and publishes it to its own Pages project with
+the same token. Its variables: `LABS_SITE_URL` (default `https://foxhuntresslabs.com`), `LABS_EMAIL` (an address to
+write to; without it, the contact section points at FBRX's support page), and `FBRX_SITE_URL`, where its FBRX links
+go (default `https://fbrx.foxhuntresslabs.com`). Each Pages project gets its address under Custom domains; with the
+domain on Cloudflare, its DNS record is added by itself. Set on the account server:
+
+- `FBRX_CP_WEBSITE_ORIGINS=https://fbrx.foxhuntresslabs.com` (the website may call the account API from the browser)
+- `FBRX_CP_ACCOUNT_URL=https://fbrx.foxhuntresslabs.com/account.html` (Checkout comes back to it, and the emailed links
+  open on it)
 
 The terms of use and privacy policy pages the app stores ask for can live on the website too (`FBRX_TERMS_URL`,
 `FBRX_PRIVACY_URL` for the phone apps, [STORES.md](STORES.md)).

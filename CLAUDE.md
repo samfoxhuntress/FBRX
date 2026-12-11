@@ -1,8 +1,9 @@
 # FBRX OS: working in this repository
 
 An npm workspaces monorepo: `packages/*` (core, shared, ui, gate, dome), `apps/*` (desktop, control-plane,
-admin-console, virtual, website), `plugins/*`. The desktop app (FBRX OS, `apps/desktop`) runs the core
-(`packages/core`) in Electron; FBRX Command is `apps/control-plane` with `apps/admin-console`.
+admin-console, virtual, website, and labs-website: the Fox Huntress Labs home), `plugins/*`. The desktop app (FBRX OS,
+`apps/desktop`) runs the core (`packages/core`) in Electron; FBRX Command is `apps/control-plane` with
+`apps/admin-console`.
 
 ## Checks before a commit
 

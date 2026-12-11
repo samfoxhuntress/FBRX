@@ -11,11 +11,13 @@
  *   FBRX_SUPPORT_EMAIL      where people write for help (otherwise the support page points at the repository's issues)
  *   FBRX_STATUS_URL         a status page, linked from the footer and the support page
  *   FBRX_INSTALLERS_SIGNED  1 once the installers are code-signed: the notes about opening an unsigned app go away
+ *   LABS_SITE_URL           the Fox Huntress Labs home the footer links to (default https://foxhuntresslabs.com)
  */
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editionsDiagram } from './editions-art.mjs';
+import { downloadLinks } from './downloads.mjs';
 import { HOWTO_IMG, readHowtos } from '../../scripts/howtos.mjs';
 import { COMMAND_PLAN, DEFAULT_PRICE_BOOK, EDITION_PLANS, ESSENTIALS_TIPS, PURCHASE_SOURCE_NAMES, STANDARD_TRIAL_DAYS, RELEASE_REPO, SERVER_OFFER, TENANT_DISCOUNT, TIERS, TIER_SHORT, VERTICAL_NAMES, editionPoints, formatPrice, personalPlan } from '@fbrx/shared';
 
@@ -25,6 +27,7 @@ const out = join(here, 'dist');
 const env = (name) => (process.env[name] ?? '').trim();
 const api = env('FBRX_ACCOUNT_SERVER').replace(/\/+$/, '');
 const siteUrl = env('FBRX_SITE_URL').replace(/\/+$/, '');
+const labsUrl = (env('LABS_SITE_URL') || 'https://foxhuntresslabs.com').replace(/\/+$/, '');
 const supportEmail = env('FBRX_SUPPORT_EMAIL');
 const statusUrl = env('FBRX_STATUS_URL');
 const signed = env('FBRX_INSTALLERS_SIGNED') === '1';
@@ -35,30 +38,9 @@ const off = `${Math.round(TENANT_DISCOUNT * 100)}%`;
 const release = JSON.parse(readFileSync(join(root, 'release.json'), 'utf8'));
 const V = release.version;
 const BETA = `FBRX ${V.split('.').slice(0, 2).join('.')} ${release.stage ?? 'Beta'}`;
-const asset = (tag, name) => `${REPO}/releases/download/${tag}/${name}`;
-const os = {
-  windows: asset(`v${V}`, `FBRX-OS-Setup-${V}.exe`),
-  macArm: asset(`v${V}`, `FBRX-OS-${V}-arm64.dmg`),
-  macIntel: asset(`v${V}`, `FBRX-OS-${V}-x64.dmg`),
-  appImage: asset(`v${V}`, `FBRX-OS-${V}-x86_64.AppImage`),
-  deb: asset(`v${V}`, `FBRX-OS-${V}-amd64.deb`),
-};
-const digger = release.digger
-  ? (() => {
-      const d = release.digger.version;
-      const tag = `digger-v${d}`;
-      return { version: d, page: release.digger.page, windows: asset(tag, `FBRX-Digger-Setup-${d}.exe`), macArm: asset(tag, `FBRX-Digger-${d}-arm64.dmg`), macIntel: asset(tag, `FBRX-Digger-${d}-x64.dmg`), appImage: asset(tag, `FBRX-Digger-${d}-x86_64.AppImage`), deb: asset(tag, `FBRX-Digger-${d}-amd64.deb`) };
-    })()
-  : null;
-// FBRX View, the remote desktop app (with FBRX Endpoint Ultra and Black Hole Edition): installers like Digger's.
-const view = release.view
-  ? (() => {
-      const v = release.view.version;
-      const tag = `view-v${v}`;
-      return { version: v, page: release.view.page, windows: asset(tag, `FBRX-View-Setup-${v}.exe`), macArm: asset(tag, `FBRX-View-${v}-arm64.dmg`), macIntel: asset(tag, `FBRX-View-${v}-x64.dmg`), appImage: asset(tag, `FBRX-View-${v}-x86_64.AppImage`), deb: asset(tag, `FBRX-View-${v}-amd64.deb`) };
-    })()
-  : null;
-const server = release.server ? { version: release.server.version, iso: release.server.bundle.replace(/[^/]+$/, `fbrx-server-${release.server.version}-amd64.iso`), bundle: release.server.bundle, page: release.server.page } : null;
+// FBRX OS, and the apps released on their own: FBRX Digger, FBRX View (the remote desktop app, with FBRX Endpoint Ultra
+// and Black Hole Edition) and FBRX Server.
+const { os, digger, view, server } = downloadLinks(release, REPO);
 // Your own copy, built on your computer with your own keys (the self-host page).
 const SELF_HOST_ZIP = `${REPO}/releases/latest/download/FBRX-OS.zip`;
 
@@ -128,7 +110,7 @@ ${body}
     <div><h4>Get FBRX</h4><a href="download.html">Download</a><a href="pricing.html">Pricing</a><a href="account.html">Your account</a><a href="self-host.html">Self-host FBRX</a></div>
     <div><h4>Help</h4><a href="howtos.html">How-tos</a><a href="support.html">Support</a>${statusUrl ? `<a href="${esc(statusUrl)}">Status</a>` : ''}<a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="${REPO}">Source and docs</a></div>
   </div>
-  <div class="foot-maker"><span>FBRX is made by</span>${labsMark}</div>
+  <div class="foot-maker"><span>FBRX is made by</span><a href="${esc(labsUrl)}">${labsMark}</a></div>
 </footer>
 ${scripts.map((s) => `<script src="${s}"></script>`).join('\n')}
 </body>

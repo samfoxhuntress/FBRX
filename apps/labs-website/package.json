@@ -1,0 +1,10 @@
+{
+  "name": "@fbrx/labs-website",
+  "version": "2.7.1",
+  "private": true,
+  "description": "The Fox Huntress Labs home (foxhuntresslabs.com): the lab, and FBRX with its pages and downloads (static)",
+  "type": "module",
+  "scripts": {
+    "build": "node --import tsx build.mjs"
+  }
+}

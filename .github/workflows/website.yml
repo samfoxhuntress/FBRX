@@ -1,13 +1,15 @@
-# Builds the FBRX website (apps/website) on every change to it and, from the default branch, publishes it to
-# Cloudflare Pages once that is set up. Without it, the built site is kept as the run's artifact: download it and
-# upload it to any static host.
+# Builds the FBRX website (apps/website) and the Fox Huntress Labs home (apps/labs-website) on every change to them and,
+# from the default branch, publishes each to its own Cloudflare Pages project once that is set up. Without it, the built
+# sites are kept as the run's artifacts: download them and upload them to any static host.
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
 #   FBRX_ACCOUNT_SERVER          the FBRX account server (https://account.<your domain>, internal/CLOUD.md)
 #   FBRX_SITE_URL                the website's own address (https://<your domain>): canonical links and the sitemap
 #   FBRX_SUPPORT_EMAIL, FBRX_STATUS_URL, FBRX_INSTALLERS_SIGNED   optional, see apps/website/build.mjs
 #   CLOUDFLARE_ACCOUNT_ID        the Cloudflare account the site is published in
-#   CLOUDFLARE_PAGES_PROJECT     the Cloudflare Pages project's name (one made with Direct Upload)
+#   CLOUDFLARE_PAGES_PROJECT     the FBRX website's Cloudflare Pages project (one made with Direct Upload)
+#   CLOUDFLARE_LABS_PAGES_PROJECT  the Fox Huntress Labs home's Pages project (Direct Upload too)
+#   LABS_SITE_URL, LABS_EMAIL    optional, see apps/labs-website/build.mjs
 # Repository secret:
 #   CLOUDFLARE_API_TOKEN         an API token with the "Cloudflare Pages: Edit" permission
 name: Website
@@ -17,6 +19,7 @@ on:
     branches: [main, "claude/**"]
     paths:
       - apps/website/**
+      - apps/labs-website/**
       - packages/shared/src/**
       - docs/assets/**
       - release.json
@@ -53,10 +56,22 @@ jobs:
           FBRX_SUPPORT_EMAIL: ${{ vars.FBRX_SUPPORT_EMAIL }}
           FBRX_STATUS_URL: ${{ vars.FBRX_STATUS_URL }}
           FBRX_INSTALLERS_SIGNED: ${{ vars.FBRX_INSTALLERS_SIGNED }}
+          LABS_SITE_URL: ${{ vars.LABS_SITE_URL }}
+      - name: Build the Fox Huntress Labs home
+        run: npm run build -w @fbrx/labs-website
+        env:
+          LABS_SITE_URL: ${{ vars.LABS_SITE_URL }}
+          FBRX_SITE_URL: ${{ vars.FBRX_SITE_URL }}
+          LABS_EMAIL: ${{ vars.LABS_EMAIL }}
       - uses: actions/upload-artifact@v4
         with:
           name: website
           path: apps/website/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labs-website
+          path: apps/labs-website/dist
           if-no-files-found: error
       - name: Publish to Cloudflare Pages
         if: github.ref_name == github.event.repository.default_branch && vars.CLOUDFLARE_PAGES_PROJECT != '' && env.HAS_PAGES_TOKEN == 'true'
@@ -65,6 +80,13 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy apps/website/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=main --commit-dirty=true
+      - name: Publish the Fox Huntress Labs home to Cloudflare Pages
+        if: github.ref_name == github.event.repository.default_branch && vars.CLOUDFLARE_LABS_PAGES_PROJECT != '' && env.HAS_PAGES_TOKEN == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy apps/labs-website/dist --project-name=${{ vars.CLOUDFLARE_LABS_PAGES_PROJECT }} --branch=main --commit-dirty=true
       - name: Not published
         if: github.ref_name != github.event.repository.default_branch || vars.CLOUDFLARE_PAGES_PROJECT == '' || env.HAS_PAGES_TOKEN != 'true'
         run: echo "The site is built (the website artifact). It is published from the default branch once CLOUDFLARE_PAGES_PROJECT, CLOUDFLARE_ACCOUNT_ID and the CLOUDFLARE_API_TOKEN secret are set."
