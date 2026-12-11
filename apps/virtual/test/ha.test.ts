@@ -177,6 +177,19 @@ describe('an FBRX Server pair', () => {
     expect(B.s.ctx.ha.vmCopySchedule().mode).toBe('continuous');
   });
 
+  it('does not take over when its own process stalls: the time it was not running is not the partner\u2019s silence', async () => {
+    await waitFor('A active, B standby', () => st(A) === 'active' && st(B) === 'standby');
+    const before = B.s.ctx.ha.events().filter((e) => e.kind === 'takeover').length;
+    // A pause of the whole process (a long garbage collection, a blocking call): longer than the takeover time.
+    const end = performance.now() + 1500;
+    while (performance.now() < end) {
+      /* paused */
+    }
+    await sleep(1000);
+    expect([st(A), st(B)]).toEqual(['active', 'standby']);
+    expect(B.s.ctx.ha.events().filter((e) => e.kind === 'takeover')).toHaveLength(before);
+  });
+
   it('takes over when the active one stops answering, then the primary comes back as the standby', async () => {
     const stop = watchBoth();
     const cut = Date.now();
