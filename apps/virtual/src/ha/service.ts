@@ -278,14 +278,6 @@ export class HaService {
   /** Which way each kind of request to the partner went last (for the tests). */
   readonly pathsUsed: Record<string, 'cable' | 'network'> = {};
   private nextTry = 0;
-  /**
-   * How long this process was paused (a long garbage collection, a blocking call) since the partner was last heard.
-   * Its timers then fire late, before what came in meanwhile is read: time it was not running is not the partner's
-   * silence, so it does not count toward taking over. Only toward taking over: the active server still steps down on
-   * real time, as the third vote's lease runs on.
-   */
-  private pausedSinceHeard = 0;
-  private lastTickAt = -Infinity;
   private partnerStandbySince: number | null = null;
   /** Since when both have been the standby (nobody serving). */
   private noneServingSince: number | null = null;
@@ -329,11 +321,6 @@ export class HaService {
     return this.pair?.settings.takeoverMs ?? HA_DEFAULT_SETTINGS.takeoverMs;
   }
 
-  /** How often the pair's state is looked at. */
-  private get tickMs() {
-    return Math.max(20, Math.round(this.heartbeatMs / 2));
-  }
-
   /** How long without a word before the partner is not heard: the takeover time, up to HEAR_MS. */
   private get hearMs() {
     return Math.min(this.takeoverMs, this.o.hearMs ?? HEAR_MS);
@@ -349,8 +336,6 @@ export class HaService {
   async start(): Promise<void> {
     this.pair = this.get<StoredPair>(KEY.pair);
     this.startedAt = mono();
-    this.lastTickAt = -Infinity;
-    this.pausedSinceHeard = 0;
     if (!this.pair) this.o.copy?.off();
     if (this.pair) {
       // Nothing is served until the pair has decided who serves.
@@ -368,7 +353,7 @@ export class HaService {
       this.timers.push(t);
     };
     every(this.heartbeatMs, () => this.beat());
-    every(this.tickMs, () => void this.tick().catch((e) => this.o.log('warn', `High availability: ${(e as Error).message}`)));
+    every(Math.max(20, Math.round(this.heartbeatMs / 2)), () => void this.tick().catch((e) => this.o.log('warn', `High availability: ${(e as Error).message}`)));
   }
 
   stop(): void {
@@ -864,18 +849,25 @@ export class HaService {
     const now = mono();
     h.at = now;
     h.path[b.pa] = now;
-    this.pausedSinceHeard = 0;
+  }
+
+  /**
+   * Still not hearing the partner once what has come in is read. Timers run before the network is read, so after this
+   * process paused (a long garbage collection, a blocking call) a tick finds the partner silent while its heartbeats
+   * wait to be read: that pause is not the partner's silence. Asked before taking over only: the active server still
+   * steps down on time alone, as the third vote's lease runs on.
+   */
+  private async stillUnheard(): Promise<boolean> {
+    await new Promise<void>((r) => setImmediate(r));
+    return !this.hears();
   }
 
   // ------------------------------------------------------------------------------------------- deciding
 
   private async tick(): Promise<void> {
-    const now = mono();
-    // Later than a tick and a half: this process was paused for the rest.
-    if (now - this.lastTickAt > 1.5 * this.tickMs) this.pausedSinceHeard += Number.isFinite(this.lastTickAt) ? now - this.lastTickAt - this.tickMs : 0;
-    this.lastTickAt = now;
     const p = this.pair;
     if (!p || this.busy) return;
+    const now = mono();
     // The network is how the two agree on the cable: the partner has to be heard on it.
     if (p.preference === 'primary' && this.o.cable && now - this.heard.path.network < this.hearMs && now - this.cableLook.at >= Math.min(CABLE_EVERY_MS, 10 * this.hearMs)) {
       this.cableLook.at = now;
@@ -902,7 +894,7 @@ export class HaService {
       case 'starting': {
         if (partnerActive) await this.demote('starting', `${p.partner.name} is active`);
         else if (hears && (p.preference === 'primary' || b?.st === 'stopped' || now - this.startedAt > 3 * this.hearMs)) await this.tryActive('start', `${this.o.name} started and ${p.partner.name} was not serving`);
-        else if (!hears && now - this.startedAt - this.pausedSinceHeard >= this.takeoverMs + this.hearMs / 2) await this.tryActive('takeover', `${p.partner.name} did not answer when ${this.o.name} started`);
+        else if (!hears && now - this.startedAt >= this.takeoverMs + this.hearMs / 2 && (await this.stillUnheard())) await this.tryActive('takeover', `${p.partner.name} did not answer when ${this.o.name} started`);
         break;
       }
       case 'standby': {
@@ -910,7 +902,7 @@ export class HaService {
         const none = this.noneServingSince === null ? 0 : now - this.noneServingSince;
         if (!hears) {
           // Silent for the whole takeover time (which can be minutes, to ride out the active server's restart).
-          if (silent === null || silent - this.pausedSinceHeard >= this.takeoverMs) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${this.linkAddress() ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
+          if ((silent === null || silent >= this.takeoverMs) && (await this.stillUnheard())) await this.tryActive('takeover', `${p.partner.name} stopped answering: nothing heard on ${this.linkAddress() ? 'either path' : 'the network'} for ${seconds(silent ?? this.takeoverMs)}`);
         } else if (b?.st === 'stopped') await this.tryActive('takeover', `${p.partner.name} stopped serving`);
         else if (none > (p.preference === 'primary' ? 2 : 4) * this.hearMs && now >= this.holdUntil) await this.tryActive('start', 'Neither server was serving');
         break;
