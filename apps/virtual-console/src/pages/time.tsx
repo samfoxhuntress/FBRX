@@ -326,7 +326,7 @@ function NodeBackups({ nodes, reload }: { nodes: TimeNodeBackup[]; reload: () =>
             render: (n) => (
               <div className="fx-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                 {app.can('operator') && (
-                  <Button size="sm" icon="play" loading={busy === `run:${n.agentId}`} onClick={() => void run(`run:${n.agentId}`, () => api('POST', `${path(n)}/backup`).then(reload), 'Backup started')}>
+                  <Button size="sm" icon="play" disabled={!n.hasData} title={n.hasData ? undefined : 'Its data is made at its first start'} loading={busy === `run:${n.agentId}`} onClick={() => void run(`run:${n.agentId}`, () => api('POST', `${path(n)}/backup`).then(reload), 'Backup started')}>
                     Back up now
                   </Button>
                 )}

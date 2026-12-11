@@ -842,12 +842,13 @@ export class TimeService {
     return this.nodeSettings(agentId);
   }
 
-  private nodeView(agentId: string, name: string, now = new Date()): TimeNodeBackup {
+  private nodeView({ agentId, name, vm, hasData }: TimeNodeSource, now = new Date()): TimeNodeBackup {
     const k = this.nodeSettings(agentId);
     const kept = this.o.db.all<{ created_at: string }>("SELECT created_at FROM time_images WHERE source = 'node' AND subject = ? ORDER BY created_at DESC", agentId);
     return {
       agentId,
       agentName: name,
+      hasData: !!vm || hasData,
       time: k.time,
       keep: k.keep,
       enabled: k.enabled,
@@ -862,12 +863,12 @@ export class TimeService {
   /** Each AI Node's backups: one for every agent with a node, whether or not it has data yet. */
   async nodeBackups(now = new Date()): Promise<TimeNodeBackup[]> {
     if (!this.o.nodes) return [];
-    return (await this.o.nodes.list()).map((n) => this.nodeView(n.agentId, n.name, now));
+    return (await this.o.nodes.list()).map((n) => this.nodeView(n, now));
   }
 
   async nodeBackup(agentId: string): Promise<TimeNodeBackup> {
     const n = await this.findNode(agentId);
-    return this.nodeView(n.agentId, n.name);
+    return this.nodeView(n);
   }
 
   /** A node's schedule: its time (every day), how many backups it keeps, or paused. */
@@ -877,7 +878,7 @@ export class TimeService {
     if (p.keep !== undefined && (!Number.isInteger(p.keep) || p.keep < 1 || p.keep > 365)) throw badRequest('Keep between 1 and 365 backups');
     this.updateNode(agentId, { ...(p.time !== undefined ? { time: p.time } : {}), ...(p.keep !== undefined ? { keep: p.keep } : {}), ...(p.enabled !== undefined ? { enabled: p.enabled } : {}) });
     if (p.keep !== undefined) this.prune('node', agentId, p.keep);
-    return this.nodeView(n.agentId, n.name);
+    return this.nodeView(n);
   }
 
   private async findNode(agentId: string): Promise<TimeNodeSource> {

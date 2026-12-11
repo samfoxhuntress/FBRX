@@ -750,7 +750,7 @@ export interface AiNodeDetail {
   /** The person looking may open its terminal: an administrator, while the node runs. */
   terminal: boolean;
   /** Its backups in FBRX Time (null: this server has no FBRX Time). */
-  backups: { time: string; keep: number; enabled: boolean; lastRunAt: string | null; lastOk: boolean | null; nextRunAt: string | null; images: number; newestAt: string | null } | null;
+  backups: { hasData: boolean; time: string; keep: number; enabled: boolean; lastRunAt: string | null; lastOk: boolean | null; nextRunAt: string | null; images: number; newestAt: string | null } | null;
 }
 
 export interface AiNodesView {

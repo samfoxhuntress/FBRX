@@ -383,7 +383,7 @@ describe('AI Nodes on FBRX Server', () => {
     try {
       expect((await req('PUT', '/v1/agents/bak', agent({ id: 'bak', name: 'Bak', runs: { kind: 'claude-code', model: '' }, node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'locked' } }))).status).toBe(200);
       // Not made yet: no data, nothing to back up; its schedule counts from now.
-      expect(await time.nodeBackups()).toEqual([{ agentId: 'bak', agentName: 'Bak', time: '03:00', keep: 14, enabled: true, lastRunAt: null, lastOk: null, nextRunAt: expect.any(String), images: 0, newestAt: null }]);
+      expect(await time.nodeBackups()).toEqual([{ agentId: 'bak', agentName: 'Bak', hasData: false, time: '03:00', keep: 14, enabled: true, lastRunAt: null, lastOk: null, nextRunAt: expect.any(String), images: 0, newestAt: null }]);
       await expect(time.backupNode('bak')).resolves.toBeTruthy();
       expect((await settle())[0]).toMatchObject({ kind: 'backup', subject: "Bak's AI Node", state: 'failed', detail: "Bak's AI Node has no data yet: it is made at its first start" });
       await time.tick(new Date());
@@ -396,7 +396,7 @@ describe('AI Nodes on FBRX Server', () => {
       await settle();
       const first = time.images('bak');
       expect(first).toEqual([expect.objectContaining({ source: 'node', subject: 'bak', label: "Bak's AI Node", os: 'linux', disks: [expect.objectContaining({ target: 'vdb', file: 'vdb.qcow2' })], check: expect.objectContaining({ state: 'none' }) })]);
-      expect((await time.nodeBackup('bak')).lastOk).toBe(true);
+      expect(await time.nodeBackup('bak')).toMatchObject({ lastOk: true, hasData: true });
       // Not started to check it: it is data, not a machine.
       expect(() => time.check(first[0]!.id)).toThrow(/nothing to start/);
       // Stopped, by hand: copied as it is.

@@ -109,6 +109,8 @@ export interface TimeImage {
 export interface TimeNodeBackup {
   agentId: string;
   agentName: string;
+  /** Its node has data to back up (false until its first start makes it). */
+  hasData: boolean;
   /** 24-hour local time ("03:00"), every day. */
   time: string;
   keep: number;

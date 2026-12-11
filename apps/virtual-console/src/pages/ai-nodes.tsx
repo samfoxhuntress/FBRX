@@ -104,7 +104,6 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
         act={(what, body, done) => void run(what, () => api('POST', `/v1/ai-nodes/${encodeURIComponent(agentId)}/${what}`, body), done).then(() => void r.reload())}
       />
       <BackupsCard
-        n={n}
         b={d.backups}
         admin={app.can('admin')}
         operator={app.can('operator')}
@@ -129,7 +128,7 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
 }
 
 /** A node's backups in FBRX Time: its data, every day; changed, and put back, in FBRX Time. */
-function BackupsCard({ n, b, admin, operator, busy, backUp }: { n: AiNodeView; b: AiNodeDetail['backups']; admin: boolean; operator: boolean; busy: string | null; backUp: () => void }) {
+function BackupsCard({ b, admin, operator, busy, backUp }: { b: AiNodeDetail['backups']; admin: boolean; operator: boolean; busy: string | null; backUp: () => void }) {
   const [, go] = useRoute();
   if (!b)
     return (
@@ -143,7 +142,7 @@ function BackupsCard({ n, b, admin, operator, busy, backUp }: { n: AiNodeView; b
       actions={
         <>
           {operator && (
-            <Button size="sm" icon="download" loading={busy === 'backup'} disabled={!!busy || n.state === 'not-made'} onClick={backUp}>
+            <Button size="sm" icon="download" loading={busy === 'backup'} disabled={!!busy || !b.hasData} onClick={backUp}>
               Back up now
             </Button>
           )}
@@ -157,7 +156,7 @@ function BackupsCard({ n, b, admin, operator, busy, backUp }: { n: AiNodeView; b
       <KeyValue
         items={[
           ['When', b.enabled ? `${describeSchedule('daily', b.time, 0).replace(/^e/, 'E')}, the newest ${b.keep} kept` : `Paused (the newest ${b.keep} kept)`],
-          ['Kept now', b.images ? `${b.images} ${b.images === 1 ? 'backup' : 'backups'}, the newest ${timeAgo(b.newestAt!)}` : n.state === 'not-made' ? 'None yet: its data is made at its first start' : 'None yet'],
+          ['Kept now', b.images ? `${b.images} ${b.images === 1 ? 'backup' : 'backups'}, the newest ${timeAgo(b.newestAt!)}` : b.hasData ? 'None yet' : 'None yet: its data is made at its first start'],
           ...(b.enabled && b.nextRunAt ? ([['Next', formatDate(b.nextRunAt)]] as Array<[string, string]>) : []),
         ]}
       />
