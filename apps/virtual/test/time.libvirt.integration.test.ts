@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -29,7 +29,9 @@ describe.skipIf(!enabled)('FBRX Time with libvirt (real hypervisor)', () => {
   let hv: LibvirtHypervisor;
   const name = `fbrx-time-test-${process.pid}`;
   const restored = `${name}-restored`;
+  const node = `${name}-node`;
   let id = '';
+  let nodeId = '';
   const facts = { cpus: 1, memoryMb: 256 };
   const driver = new LibvirtTimeDriver({ uri, facts: () => facts });
   const images: TimeImage[] = [];
@@ -60,10 +62,12 @@ describe.skipIf(!enabled)('FBRX Time with libvirt (real hypervisor)', () => {
     await hv.prepare();
     const vm = await hv.createVm({ name, os: 'linux', cpus: 1, memoryMb: 256, diskGb: 1, network: { kind: 'network', source: 'default' }, firmware: 'bios' }, null);
     id = vm.id;
+    // Made like an AI Node: a system disk and a data disk of its own.
+    nodeId = (await hv.createVm({ name: node, os: 'linux', cpus: 1, memoryMb: 256, diskGb: 1, dataDiskGb: 1, network: { kind: 'network', source: 'default' }, firmware: 'bios' }, null)).id;
   }, 120_000);
 
   afterAll(async () => {
-    for (const n of [name, restored, `fbrx-time-check-00000001`, `fbrx-time-check-00000002`]) {
+    for (const n of [name, restored, node, `fbrx-time-check-00000001`, `fbrx-time-check-00000002`]) {
       virsh('destroy', n);
       virsh('undefine', n, '--nvram', '--snapshots-metadata', '--remove-all-storage');
     }
@@ -99,6 +103,28 @@ describe.skipIf(!enabled)('FBRX Time with libvirt (real hypervisor)', () => {
     expect(readdirSync(join(dir, 'images')).filter((f) => f.includes('.fbrx-time-'))).toEqual([]);
     images.push(image(2, r.disks, r.consistency));
     await hv.power(id, 'stop');
+  }, 180_000);
+
+  it("backs up an AI Node's data disk alone, while it runs and when it is stopped", async () => {
+    await hv.power(nodeId, 'start');
+    const before = virsh('domblklist', node);
+    const out = join(dir, 'repo', 'node-live');
+    const r = await driver.backupVm(await hv.getVm(nodeId), out, () => undefined, { only: ['vdb'] });
+    expect(r.disks.map((d) => d.target)).toEqual(['vdb']);
+    expect(readdirSync(out).filter((f) => f.endsWith('.qcow2'))).toEqual([r.disks[0]!.file]);
+    // Both disks back as they were, with no overlay left on either.
+    expect(virsh('domblklist', node)).toBe(before);
+    expect(readdirSync(join(dir, 'images')).filter((f) => f.includes('.fbrx-time-'))).toEqual([]);
+    await hv.power(nodeId, 'stop');
+    const data = (await hv.getVm(nodeId)).disks.find((d) => d.target === 'vdb')!;
+    const copy = join(dir, 'repo', 'node-off', 'vdb.qcow2');
+    mkdirSync(join(dir, 'repo', 'node-off'), { recursive: true });
+    const c = await driver.copyDisk(data.path!, copy, () => undefined);
+    expect(c.virtualBytes).toBe(1024 ** 3);
+    expect(readdirSync(join(dir, 'repo', 'node-off'))).toEqual(['vdb.qcow2']);
+    // And back in place, as a restore does.
+    await driver.copyDisk(copy, data.path!, () => undefined);
+    expect((await driver.inspect(data.path!)).virtualBytes).toBe(1024 ** 3);
   }, 180_000);
 
   it('opens an image as a throwaway machine with no network, looks at it, and deletes it', async () => {
