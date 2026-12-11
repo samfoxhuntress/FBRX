@@ -65,6 +65,23 @@ export async function timeRoutes(app: FastifyInstance, ctx: VirtualContext) {
     return audited(ctx, req, 'time.job.run', job.name, async () => ({ task: await time().runJob(job.id) }));
   });
 
+  // The AI Nodes' backups (2.8.0): each agent's data, every night by default; their time, how many to keep, or paused.
+  app.get('/v1/time/nodes', async (req) => {
+    need(req, 'viewer');
+    return { nodes: await time().nodeBackups() };
+  });
+
+  app.put<{ Params: { id: string } }>('/v1/time/nodes/:id', async (req) => {
+    need(req, 'admin');
+    const body = z.object({ time: z.string().max(5), keep: z.number().int(), enabled: z.boolean() }).partial().strict().parse(req.body);
+    return audited(ctx, req, 'time.node.update', req.params.id, async () => ({ node: await time().setNodeBackup(req.params.id, body) }), body);
+  });
+
+  app.post<{ Params: { id: string } }>('/v1/time/nodes/:id/backup', async (req) => {
+    need(req, 'operator');
+    return audited(ctx, req, 'time.node.backup', req.params.id, async () => ({ task: await time().backupNode(req.params.id) }));
+  });
+
   /** Backs up one virtual machine now, without a job. */
   app.post('/v1/time/backup', async (req) => {
     need(req, 'operator');

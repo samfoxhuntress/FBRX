@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { BootCheck, TimeDiskFile, TimeImage, VmDetail } from '@fbrx/shared';
 import { VirtualError, badRequest } from '../errors';
 import { esc } from '../drivers/xml';
@@ -19,7 +19,13 @@ export interface TimeDriver {
   readonly kind: 'libvirt' | 'simulated';
   /** Images can be opened here (a hypervisor is installed). */
   canBoot(): Promise<boolean>;
-  backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void): Promise<{ disks: TimeDiskFile[]; consistency: TimeImage['consistency']; domainXml: string | null }>;
+  /** A machine's disks (`only`: just these, by target: an AI Node's data disk), at one moment even while it runs. */
+  backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void, o?: { only?: string[] }): Promise<{ disks: TimeDiskFile[]; consistency: TimeImage['consistency']; domainXml: string | null }>;
+  /**
+   * A disk file copied as it is, into `to` (qcow2): an AI Node's data disk while it has no machine, or a backup put
+   * back in its place (written beside it, then moved over it, so a copy that fails leaves the disk as it was).
+   */
+  copyDisk(from: string, to: string, progress: (pct: number) => void): Promise<{ bytes: number; virtualBytes: number | null }>;
   bootCheck(image: TimeImage, dir: string, scratch: string, seconds: number, signal?: AbortSignal, o?: { network: boolean }): Promise<BootCheck>;
   restore(image: TimeImage, dir: string, name: string, imagesDir: string): Promise<{ vmName: string }>;
   /** Format and size of a disk file that arrived from a computer. */
@@ -225,8 +231,21 @@ export class LibvirtTimeDriver implements TimeDriver {
     }
   }
 
-  async backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void) {
-    const disks = vm.disks.filter((d) => d.device === 'disk' && d.path);
+  async copyDisk(from: string, to: string, progress: (pct: number) => void) {
+    const part = `${to}.fbrx-part`;
+    try {
+      await qemuImg(['convert', '-p', '-O', 'qcow2', from, part], progress);
+      renameSync(part, to);
+    } finally {
+      rmSync(part, { force: true });
+    }
+    return { bytes: statSync(to).size, virtualBytes: (await this.inspect(to)).virtualBytes };
+  }
+
+  async backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void, o: { only?: string[] } = {}) {
+    const disks = vm.disks.filter((d) => d.device === 'disk' && d.path && (!o.only || o.only.includes(d.target)));
+    // The disks not copied are left out of the moment (no overlay on them).
+    const left = o.only ? vm.disks.filter((d) => d.device === 'disk' && d.path && !o.only!.includes(d.target)) : [];
     if (!disks.length) throw badRequest(`${vm.name} has no disks to back up`);
     mkdirSync(dir, { recursive: true });
     const domainXml = await this.virsh(['dumpxml', vm.id, '--inactive']).catch(() => null);
@@ -237,7 +256,7 @@ export class LibvirtTimeDriver implements TimeDriver {
     const overlays = disks.map((d) => ({ target: d.target, path: `${d.path}.${snap}` }));
     if (live) {
       // A moment in time: new writes go to an overlay while the disks underneath are copied, then they are merged back.
-      const spec = overlays.flatMap((o) => ['--diskspec', `${o.target},snapshot=external,file=${o.path}`]);
+      const spec = [...overlays.flatMap((o) => ['--diskspec', `${o.target},snapshot=external,file=${o.path}`]), ...left.flatMap((d) => ['--diskspec', `${d.target},snapshot=no`])];
       const base = ['snapshot-create-as', vm.id, snap, '--disk-only', '--atomic', '--no-metadata'];
       await held(async () => {
         try {
@@ -404,9 +423,21 @@ export class SimulatedTimeDriver implements TimeDriver {
     return { format: lower.endsWith('.vhdx') ? 'vhdx' : lower.endsWith('.qcow2') ? 'qcow2' : 'raw', virtualBytes: statSync(file).size * 1024 };
   }
 
-  async backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void) {
+  async copyDisk(from: string, to: string, progress: (pct: number) => void) {
+    await sleep(this.opts.delayMs ?? 0);
+    progress(100);
+    // The simulated hypervisor's disks are not files: what goes back to one is only pretended.
+    if (to.startsWith('/simulated/')) return { bytes: 0, virtualBytes: null };
+    mkdirSync(dirname(to), { recursive: true });
+    if (existsSync(from)) copyFileSync(from, `${to}.fbrx-part`);
+    else writeFileSync(`${to}.fbrx-part`, `FBRX Time simulated copy of ${from} ${new Date().toISOString()}\n`.repeat(64));
+    renameSync(`${to}.fbrx-part`, to);
+    return { bytes: statSync(to).size, virtualBytes: null };
+  }
+
+  async backupVm(vm: VmDetail, dir: string, progress: (pct: number) => void, o: { only?: string[] } = {}) {
     mkdirSync(dir, { recursive: true });
-    const disks = vm.disks.filter((d) => d.device === 'disk');
+    const disks = vm.disks.filter((d) => d.device === 'disk' && (!o.only || o.only.includes(d.target)));
     const list = disks.length ? disks : [{ target: vm.os === 'windows' ? 'sda' : 'vda', bus: vm.os === 'windows' ? 'sata' : 'virtio', sizeGb: vm.diskGb }];
     const out: TimeDiskFile[] = [];
     for (let i = 0; i < list.length; i++) {

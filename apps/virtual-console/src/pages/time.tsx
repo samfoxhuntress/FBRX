@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { describeSchedule, WEEKDAYS, type BootCheckState, type TimeCopyOut, type TimeDrive, type TimeImage, type TimeJob, type TimeStatus, type TimeTask, type VmSummary } from '@fbrx/shared';
+import { describeSchedule, WEEKDAYS, type BootCheckState, type TimeCopyOut, type TimeDrive, type TimeImage, type TimeJob, type TimeNodeBackup, type TimeStatus, type TimeTask, type VmSummary } from '@fbrx/shared';
 import { Button, Callout, Card, CopyText, Empty, Field, formatBytes, formatDate, Grid, Input, KeyValue, Modal, Page, Select, StatTile, Status, Table, Tabs, timeAgo, Toggle, useAction, useConfirm, useToast, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll, useRoute } from '../state';
@@ -60,7 +60,7 @@ export function TimePage({ tab }: { tab?: string }) {
             ]}
           />
           {active === 'overview' && <Overview s={s} reload={st.reload} />}
-          {active === 'jobs' && <Jobs />}
+          {active === 'jobs' && <Jobs s={s} reload={st.reload} />}
           {active === 'images' && <Images copies={!!s.copyOut} />}
           {active === 'computers' && <Computers s={s} reload={st.reload} />}
           {active === 'settings' && app.can('admin') && <Settings s={s} reload={st.reload} />}
@@ -97,7 +97,9 @@ function Overview({ s, reload }: { s: TimeStatus; reload: () => Promise<void> })
   const list = images.data?.images ?? [];
   const checked = list.filter((i) => i.check.state === 'passed').length;
   const bad = list.filter((i) => i.check.state === 'failed' || i.check.state === 'warning').length;
-  const next = (jobs.data?.jobs ?? []).filter((j) => j.nextRunAt).sort((a, b) => a.nextRunAt!.localeCompare(b.nextRunAt!))[0];
+  const next = [...(jobs.data?.jobs ?? []).map((j) => ({ at: j.nextRunAt, what: j.vmName })), ...s.nodes.map((n) => ({ at: n.enabled ? n.nextRunAt : null, what: `${n.agentName}'s AI Node` }))]
+    .filter((j) => j.at)
+    .sort((a, b) => a.at!.localeCompare(b.at!))[0];
   const live = s.tasks.filter((t) => t.state === 'running' || t.state === 'queued');
   const done = s.tasks.filter((t) => t.state === 'done' || t.state === 'failed').slice(0, 8);
   const checking = live.find((t) => t.state === 'running' && t.kind === 'check');
@@ -106,7 +108,7 @@ function Overview({ s, reload }: { s: TimeStatus; reload: () => Promise<void> })
       <Grid cols={4}>
         <StatTile label="Images" value={list.length} foot={list[0] ? `newest ${timeAgo(list[0].createdAt)}` : 'none yet'} />
         <StatTile label="Start when checked" value={`${checked} of ${list.length}`} foot={bad ? `${bad} to look at` : 'every checked one started'} />
-        <StatTile label="Next backup" value={next ? new Date(next.nextRunAt!).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '—'} foot={next ? next.vmName : 'no job scheduled'} />
+        <StatTile label="Next backup" value={next ? new Date(next.at!).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '—'} foot={next ? next.what : 'no job scheduled'} />
         <StatTile label="Space" value={formatBytes(s.usedBytes)} foot={s.freeBytes !== null ? `${formatBytes(s.freeBytes)} free in ${s.repository}` : s.repository} />
       </Grid>
       <Card
@@ -210,7 +212,7 @@ function JobDialog({ job, vms, onClose, onSaved }: { job: TimeJob | null; vms: V
   );
 }
 
-function Jobs() {
+function Jobs({ s, reload }: { s: TimeStatus; reload: () => Promise<void> }) {
   const app = useApp();
   const jobs = usePoll<{ jobs: TimeJob[] }>('/v1/time/jobs', 5000);
   const vms = usePoll<{ vms: VmSummary[] }>('/v1/vms', 30000);
@@ -219,7 +221,8 @@ function Jobs() {
   const { run, busy } = useAction();
   const { confirm, dialog } = useConfirm();
   const list = jobs.data?.jobs ?? [];
-  const machines = vms.data?.vms ?? [];
+  // An AI Node is backed up as a node (below), not as a machine.
+  const machines = (vms.data?.vms ?? []).filter((v) => !v.aiNode);
   return (
     <>
       <Card
@@ -289,9 +292,97 @@ function Jobs() {
           </div>
         </Card>
       )}
+      {s.nodes.length > 0 && <NodeBackups nodes={s.nodes} reload={reload} />}
       {editing && <JobDialog job={editing === 'new' ? null : editing} vms={machines} onClose={() => setEditing(null)} onSaved={() => void jobs.reload()} />}
       {dialog}
     </>
+  );
+}
+
+/**
+ * The AI Nodes' backups: each node's data, with its agent's settings beside it, every night by default. They follow
+ * the agent, not its machine, so an update or a Rebuild never breaks them.
+ */
+function NodeBackups({ nodes, reload }: { nodes: TimeNodeBackup[]; reload: () => Promise<void> }) {
+  const app = useApp();
+  const [editing, setEditing] = useState<TimeNodeBackup | null>(null);
+  const { run, busy } = useAction();
+  const path = (n: TimeNodeBackup) => `/v1/time/nodes/${encodeURIComponent(n.agentId)}`;
+  return (
+    <Card title="AI Nodes" subtitle="Each AI Node's data, with its agent's settings, backed up every day. A restore puts the data back under the same node, and keeps its data from just before as a backup of its own." flush>
+      <Table<TimeNodeBackup>
+        rows={nodes}
+        rowKey={(n) => n.agentId}
+        columns={[
+          { key: 'n', header: 'Node', render: (n) => <span className="time-job-name"><b>{n.agentName}'s AI Node</b><small className="fx-muted">its data</small></span> },
+          { key: 's', header: 'When', render: (n) => (n.enabled ? describeSchedule('daily', n.time, 0) : 'paused') },
+          { key: 'k', header: 'Keeps', render: (n) => n.keep },
+          { key: 'l', header: 'Last run', render: (n) => (n.lastRunAt ? <span title={formatDate(n.lastRunAt)}>{n.lastOk === false ? <Status tone="critical">failed</Status> : n.lastOk ? <Status tone="good">done</Status> : null} {timeAgo(n.lastRunAt)}</span> : 'not yet') },
+          { key: 'x', header: 'Next', render: (n) => (n.enabled && n.nextRunAt ? new Date(n.nextRunAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—') },
+          {
+            key: 'a',
+            header: '',
+            width: 240,
+            render: (n) => (
+              <div className="fx-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                {app.can('operator') && (
+                  <Button size="sm" icon="play" loading={busy === `run:${n.agentId}`} onClick={() => void run(`run:${n.agentId}`, () => api('POST', `${path(n)}/backup`).then(reload), 'Backup started')}>
+                    Back up now
+                  </Button>
+                )}
+                {app.can('admin') && (
+                  <>
+                    <Button size="sm" variant="ghost" icon="edit" aria-label={`Change ${n.agentName}'s AI Node's backups`} onClick={() => setEditing(n)} />
+                    <Button size="sm" variant="ghost" icon={n.enabled ? 'stop' : 'play'} aria-label={n.enabled ? 'Pause' : 'Resume'} title={n.enabled ? 'Pause its backups' : 'Resume its backups'} onClick={() => void run(`p:${n.agentId}`, () => api('PUT', path(n), { enabled: !n.enabled }).then(reload))} />
+                  </>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+      {editing && <NodeBackupDialog node={editing} onClose={() => setEditing(null)} onSaved={() => void reload()} />}
+    </Card>
+  );
+}
+
+function NodeBackupDialog({ node, onClose, onSaved }: { node: TimeNodeBackup; onClose: () => void; onSaved: () => void }) {
+  const [time, setTime] = useState(node.time);
+  const [keep, setKeep] = useState(node.keep);
+  const { run, busy } = useAction();
+  const save = () =>
+    void run(
+      'save',
+      async () => {
+        await api('PUT', `/v1/time/nodes/${encodeURIComponent(node.agentId)}`, { time, keep });
+        onSaved();
+        onClose();
+      },
+      'Saved',
+    );
+  return (
+    <Modal
+      title={`${node.agentName}'s AI Node's backups`}
+      description="Its data disk, every day. A node that runs keeps running: it is copied from a moment-in-time snapshot."
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={busy === 'save'} onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="fx-form">
+        <Field label="Every day at">
+          <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} style={{ width: 140 }} />
+        </Field>
+        <Field label="Backups to keep" help="After a new one is made, older ones beyond this many are deleted.">
+          <Input type="number" min={1} max={365} value={keep} onChange={(e) => setKeep(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} style={{ width: 120 }} />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
@@ -359,6 +450,24 @@ function RestoreDialog({ image, onClose }: { image: TimeImage; onClose: () => vo
   const [name, setName] = useState(`${image.subject}-restored`.slice(0, 63));
   const { run, busy } = useAction();
   const vm = image.source === 'vm';
+  if (image.source === 'node')
+    return (
+      <Modal
+        title={`Restore ${image.label ?? image.subject}`}
+        description={`The backup of ${formatDate(image.createdAt)}`}
+        onClose={onClose}
+        footer={
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" loading={busy === 'r'} onClick={() => void run('r', () => api('POST', `/v1/time/images/${image.id}/restore`, {}).then(onClose), 'Putting its data back')}>
+              Put it back
+            </Button>
+          </>
+        }
+      >
+        <p style={{ marginTop: 0 }}>Its data goes back as it was then, under the same node. The node is stopped first and its data as it is now is backed up, so this can be undone; it starts again if it was running.</p>
+      </Modal>
+    );
   return (
     <Modal
       title={`Restore ${image.subject}`}
@@ -391,7 +500,7 @@ function Images({ copies }: { copies: boolean }) {
   const { run, busy } = useAction();
   const { confirm, dialog } = useConfirm();
   const all = images.data?.images ?? [];
-  const subjects = useMemo(() => [...new Set(all.map((i) => i.subject))].sort(), [all]);
+  const subjects = useMemo(() => [...new Map(all.map((i) => [i.subject, i.label ?? i.subject])).entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)), [all]);
   const list = subject ? all.filter((i) => i.subject === subject) : all;
   return (
     <Card
@@ -408,13 +517,18 @@ function Images({ copies }: { copies: boolean }) {
         rows={list}
         rowKey={(i) => i.id}
         columns={[
-          { key: 's', header: 'Machine', render: (i) => <span className="time-job-name"><b>{i.subject}</b><small className="fx-muted">{i.source === 'vm' ? 'virtual machine' : 'computer'} · {i.os === 'windows' ? 'Windows' : i.os === 'linux' ? 'Linux' : 'other'}</small></span> },
+          { key: 's', header: 'Machine', render: (i) => <span className="time-job-name"><b>{i.label ?? i.subject}</b><small className="fx-muted">{i.source === 'node' ? 'its data' : `${i.source === 'vm' ? 'virtual machine' : 'computer'} · ${i.os === 'windows' ? 'Windows' : i.os === 'linux' ? 'Linux' : 'other'}`}</small></span> },
           { key: 'w', header: 'Made', render: (i) => <span title={formatDate(i.createdAt)}>{timeAgo(i.createdAt)}</span> },
           { key: 'b', header: 'Size', render: (i) => <span title={CONSISTENCY[i.consistency]}>{formatBytes(i.bytes)}</span> },
           {
             key: 'c',
             header: 'Boot check',
-            render: (i) => (
+            render: (i) =>
+              i.source === 'node' ? (
+                <span className="fx-muted" title="An AI Node's backup is its data, not a machine: there is nothing to start">
+                  Data, not checked
+                </span>
+              ) : (
               <span className="time-check" title={i.check.detail}>
                 <Status tone={CHECK_TONE[i.check.state]}>{CHECK_WORDS[i.check.state]}</Status>
                 {i.check.at && (
@@ -438,7 +552,7 @@ function Images({ copies }: { copies: boolean }) {
                     Details
                   </Button>
                 )}
-                {app.can('operator') && (
+                {app.can('operator') && i.source !== 'node' && (
                   <Button size="sm" icon="play" disabled={i.check.state === 'queued' || i.check.state === 'running'} loading={busy === `c:${i.id}`} onClick={() => void run(`c:${i.id}`, () => api('POST', `/v1/time/images/${i.id}/check`).then(() => images.reload()), 'Boot check started')}>
                     Check
                   </Button>
@@ -459,7 +573,7 @@ function Images({ copies }: { copies: boolean }) {
                       icon="trash"
                       aria-label="Delete the image"
                       onClick={async () => {
-                        if (await confirm({ title: `Delete this image of ${i.subject}?`, body: `Made ${formatDate(i.createdAt)}, ${formatBytes(i.bytes)}. It cannot be brought back.`, confirmLabel: 'Delete it', danger: true })) void run(`d:${i.id}`, () => api('DELETE', `/v1/time/images/${i.id}`).then(() => images.reload()), 'Image deleted');
+                        if (await confirm({ title: `Delete this image of ${i.label ?? i.subject}?`, body: `Made ${formatDate(i.createdAt)}, ${formatBytes(i.bytes)}. It cannot be brought back.`, confirmLabel: 'Delete it', danger: true })) void run(`d:${i.id}`, () => api('DELETE', `/v1/time/images/${i.id}`).then(() => images.reload()), 'Image deleted');
                       }}
                     />
                   </>

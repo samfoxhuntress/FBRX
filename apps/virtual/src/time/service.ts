@@ -10,6 +10,7 @@ import {
   nfsPath,
   smbPath,
   SCHEDULE_TIME_PATTERN,
+  NODE_BACKUP_DEFAULTS,
   TIME_DEFAULT_SETTINGS,
   type BootCheck,
   type TimeComputer,
@@ -19,6 +20,7 @@ import {
   type TimeImage,
   type TimeJob,
   type TimeJobInput,
+  type TimeNodeBackup,
   type TimeSettings,
   type TimeStatus,
   type TimeTask,
@@ -43,7 +45,43 @@ import type { TimeCopier } from './copy-out';
  *   <repository>/lab/                            scratch disks of a boot check, deleted when it ends
  */
 
+/** An agent's AI Node, as FBRX Time backs it up: its data disk, and its agent's settings kept beside it. */
+export interface TimeNodeSource {
+  agentId: string;
+  name: string;
+  /** Its agent's settings (no secrets), kept beside each backup. */
+  settings: unknown;
+  /** Its machine now (null: none: it is made again at its next start, its data disk kept). */
+  vm: VmDetail | null;
+  /** Its data disk's file, its place in the machine, and whether it is there yet (made at its first start). */
+  dataDisk: string;
+  dataTarget: string;
+  hasData: boolean;
+}
+
+/** What FBRX Time asks of the AI Nodes (2.8.0). */
+export interface TimeNodes {
+  list: () => Promise<TimeNodeSource[]>;
+  /** Stops the node when it runs, runs `fn`, then starts it again if it ran. */
+  whileStopped: <T>(agentId: string, fn: () => Promise<T>) => Promise<T>;
+}
+
+/** What FBRX Time keeps of each node's backups: its schedule, and how the last scheduled one went. */
+interface NodeKept {
+  time: string;
+  keep: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  lastOk: boolean | null;
+  /** When FBRX Time first saw the node (its first scheduled backup counts from then). */
+  since: string | null;
+}
+
+const nodeLabel = (name: string) => `${name}'s AI Node`;
+
 export interface TimeServiceOptions {
+  /** The AI Nodes, backed up as nodes: their data, kept per agent (2.8.0). */
+  nodes?: TimeNodes;
   /** Told when a task has finished or failed (for the server's alerts). */
   onTask?: (t: TimeTask) => void;
   db: Db;
@@ -115,6 +153,9 @@ const json = <T>(s: unknown, fallback: T): T => {
     return fallback;
   }
 };
+
+/** AI Nodes are backed up as nodes (their data, per agent), never as machines: an update makes a new machine. */
+const AI_NODE_AS_MACHINE = 'An AI Node is backed up as a node, with its agent: its data, every night (FBRX Time → Backup jobs → AI Nodes)';
 
 const NO_CHECK: BootCheck = { state: 'none', at: null, seconds: null, detail: '', screenshot: null, agent: null };
 
@@ -303,6 +344,7 @@ export class TimeService {
   async createJob(i: TimeJobInput): Promise<TimeJob> {
     this.checkJob(i);
     const vm = await this.o.hv.getVm(i.vmId);
+    if (vm.aiNode) throw badRequest(AI_NODE_AS_MACHINE);
     const id = randomUUID();
     this.o.db.run(
       'INSERT INTO time_jobs (id, name, vm_id, vm_name, schedule, time, day, verify, keep, enabled, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -341,8 +383,9 @@ export class TimeService {
   private rowToImage(r: Record<string, unknown>): TimeImage {
     return {
       id: String(r.id),
-      source: r.source === 'computer' ? 'computer' : 'vm',
+      source: r.source === 'computer' ? 'computer' : r.source === 'node' ? 'node' : 'vm',
       subject: String(r.subject),
+      ...(r.source === 'node' ? { label: nodeLabel(json<{ name?: string }>(r.facts, {}).name ?? String(r.subject)) } : {}),
       jobId: (r.job_id as string) ?? null,
       createdAt: String(r.created_at),
       bytes: Number(r.bytes),
@@ -416,7 +459,7 @@ export class TimeService {
     this.o.db.run('DELETE FROM time_images WHERE id = ?', img.id);
   }
 
-  private addImage(i: Omit<TimeImage, 'id'> & { id?: string; dir: string; facts?: Partial<ImageFacts> & { key?: string } }): TimeImage {
+  private addImage(i: Omit<TimeImage, 'id'> & { id?: string; dir: string; facts?: Partial<ImageFacts> & { key?: string; name?: string } }): TimeImage {
     const id = i.id ?? randomUUID();
     this.o.db.run(
       'INSERT INTO time_images (id, source, subject, job_id, created_at, dir, bytes, disks, os, firmware, consistency, check_json, note, facts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -540,6 +583,7 @@ export class TimeService {
   /** Backs up a virtual machine now (for a job, or once). `at` is when a job's run counts from. */
   async backupVm(vmId: string, jobId: string | null = null, at = new Date()): Promise<TimeTask> {
     const vm = await this.o.hv.getVm(vmId);
+    if (vm.aiNode) throw badRequest(AI_NODE_AS_MACHINE);
     if (this.pendingFor(vm.name, 'backup')) throw conflict(`${vm.name} is already being backed up`);
     if (jobId) this.o.db.run('UPDATE time_jobs SET last_run_at = ? WHERE id = ?', at.toISOString(), jobId);
     return this.enqueue(this.newTask('backup', vm.name), (task) => this.runBackup(vm.id, jobId, task));
@@ -604,6 +648,7 @@ export class TimeService {
   /** Opens the image as a throwaway machine, confirms it starts, then shuts it down and deletes it. */
   check(imageId: string): TimeTask {
     const img = this.image(imageId);
+    if (img.source === 'node') throw conflict('An AI Node’s backup is its data, not a machine: there is nothing to start to check it');
     if (this.current?.task.imageId === imageId && this.current.task.kind === 'check') throw conflict('This image is being checked now');
     if (this.queue.some((p) => p.task.imageId === imageId && p.task.kind === 'check')) throw conflict('This image is already waiting for its check');
     this.saveCheck(img.id, { ...img.check, state: 'queued' });
@@ -641,6 +686,7 @@ export class TimeService {
    */
   restore(imageId: string, name: string): TimeTask {
     const img = this.image(imageId);
+    if (img.source === 'node') return this.restoreNode(img);
     if (img.source === 'vm' && !VM_NAME_RE.test(name)) throw badRequest('Use letters, digits, dot, dash and underscore for the new machine’s name');
     return this.enqueue(this.newTask('restore', img.subject, img.id), async () => {
       const dir = this.imageDir(img.id);
@@ -774,7 +820,161 @@ export class TimeService {
         this.o.log('warn', `FBRX Time: ${j.name} did not start: ${errorMessage(e)}`);
       });
     }
+    await this.nodeRound(now);
     if (now.getTime() - this.lastScan >= 5 * 60_000) await this.scanComputers(now.getTime());
+  }
+
+  // ------------------------------------------------------------------------------------------- AI Nodes
+
+  private nodeKept(): Record<string, Partial<NodeKept>> {
+    const r = this.o.db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'time.nodes'");
+    return json<Record<string, Partial<NodeKept>>>(r?.value, {});
+  }
+
+  private nodeSettings(agentId: string): NodeKept {
+    return { ...NODE_BACKUP_DEFAULTS, lastRunAt: null, lastOk: null, since: null, ...this.nodeKept()[agentId] };
+  }
+
+  private updateNode(agentId: string, patch: Partial<NodeKept>): NodeKept {
+    const all = this.nodeKept();
+    all[agentId] = { ...this.nodeSettings(agentId), ...patch };
+    this.o.db.run("INSERT INTO settings (key, value) VALUES ('time.nodes', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(all));
+    return this.nodeSettings(agentId);
+  }
+
+  private nodeView(agentId: string, name: string, now = new Date()): TimeNodeBackup {
+    const k = this.nodeSettings(agentId);
+    const kept = this.o.db.all<{ created_at: string }>("SELECT created_at FROM time_images WHERE source = 'node' AND subject = ? ORDER BY created_at DESC", agentId);
+    return {
+      agentId,
+      agentName: name,
+      time: k.time,
+      keep: k.keep,
+      enabled: k.enabled,
+      lastRunAt: k.lastRunAt,
+      lastOk: k.lastOk,
+      nextRunAt: k.enabled ? (nextDue('daily', k.time, 0, now)?.toISOString() ?? null) : null,
+      images: kept.length,
+      newestAt: kept[0]?.created_at ?? null,
+    };
+  }
+
+  /** Each AI Node's backups: one for every agent with a node, whether or not it has data yet. */
+  async nodeBackups(now = new Date()): Promise<TimeNodeBackup[]> {
+    if (!this.o.nodes) return [];
+    return (await this.o.nodes.list()).map((n) => this.nodeView(n.agentId, n.name, now));
+  }
+
+  async nodeBackup(agentId: string): Promise<TimeNodeBackup> {
+    const n = await this.findNode(agentId);
+    return this.nodeView(n.agentId, n.name);
+  }
+
+  /** A node's schedule: its time (every day), how many backups it keeps, or paused. */
+  async setNodeBackup(agentId: string, p: { time?: string; keep?: number; enabled?: boolean }): Promise<TimeNodeBackup> {
+    const n = await this.findNode(agentId);
+    if (p.time !== undefined && !SCHEDULE_TIME_PATTERN.test(p.time)) throw badRequest('Pick a time like 03:00');
+    if (p.keep !== undefined && (!Number.isInteger(p.keep) || p.keep < 1 || p.keep > 365)) throw badRequest('Keep between 1 and 365 backups');
+    this.updateNode(agentId, { ...(p.time !== undefined ? { time: p.time } : {}), ...(p.keep !== undefined ? { keep: p.keep } : {}), ...(p.enabled !== undefined ? { enabled: p.enabled } : {}) });
+    if (p.keep !== undefined) this.prune('node', agentId, p.keep);
+    return this.nodeView(n.agentId, n.name);
+  }
+
+  private async findNode(agentId: string): Promise<TimeNodeSource> {
+    const n = (await this.o.nodes?.list())?.find((x) => x.agentId === agentId);
+    if (!n) throw notFound(`No agent ${agentId} runs in an AI Node`);
+    return n;
+  }
+
+  /** Backs up a node now: its data disk, at one moment even while it runs, with its agent's settings beside it. */
+  async backupNode(agentId: string, o: { scheduled?: boolean; at?: Date } = {}): Promise<TimeTask> {
+    const n = await this.findNode(agentId);
+    const label = nodeLabel(n.name);
+    if (this.pendingFor(label, 'backup')) throw conflict(`${label} is already being backed up`);
+    if (o.scheduled) this.updateNode(agentId, { lastRunAt: (o.at ?? new Date()).toISOString() });
+    return this.enqueue(this.newTask('backup', label), (task) => this.runNodeBackup(agentId, task, { note: o.scheduled ? '' : 'Backed up by hand', scheduled: !!o.scheduled }));
+  }
+
+  private async runNodeBackup(agentId: string, task: TimeTask, o: { note: string; scheduled?: boolean; prune?: boolean }): Promise<string> {
+    const n = await this.findNode(agentId);
+    const created = new Date();
+    const id = randomUUID();
+    const dir = join(this.o.dir, 'images', `node-${slug(agentId)}`, `${stamp(created)}-${id.slice(0, 8)}`);
+    try {
+      let disks: TimeDiskFile[];
+      let consistency: TimeImage['consistency'];
+      const live = !!n.vm && (n.vm.state === 'running' || n.vm.state === 'paused');
+      if (live) {
+        const r = await this.o.driver.backupVm(n.vm!, dir, (pct) => (task.progress = pct), { only: [n.dataTarget] });
+        disks = r.disks;
+        consistency = r.consistency;
+      } else if (n.hasData) {
+        mkdirSync(dir, { recursive: true });
+        const r = await this.o.driver.copyDisk(n.dataDisk, join(dir, `${n.dataTarget}.qcow2`), (pct) => (task.progress = pct));
+        disks = [{ target: n.dataTarget, file: `${n.dataTarget}.qcow2`, format: 'qcow2', bus: 'virtio', bytes: r.bytes, virtualBytes: r.virtualBytes }];
+        consistency = 'offline';
+      } else {
+        throw conflict(`${nodeLabel(n.name)} has no data yet: it is made at its first start`);
+      }
+      writeFileSync(join(dir, 'agent.json'), `${JSON.stringify(n.settings, null, 2)}\n`);
+      const image = this.addImage({ id, source: 'node', subject: agentId, jobId: null, createdAt: created.toISOString(), dir, bytes: disks.reduce((a, d) => a + d.bytes, 0), disks, os: 'linux', firmware: 'bios', consistency, check: NO_CHECK, note: o.note, facts: { name: n.name } });
+      task.imageId = image.id;
+      if (o.scheduled) this.updateNode(agentId, { lastOk: true });
+      if (o.prune !== false) this.prune('node', agentId, this.nodeSettings(agentId).keep);
+      this.copyLater(image);
+      return `${nodeLabel(n.name)}: its data, ${size(image.bytes)} (${consistency === 'offline' ? 'the node was stopped' : consistency === 'quiesced' ? 'consistent: the guest agent paused writes' : 'copied while it ran'})`;
+    } catch (e) {
+      rmSync(dir, { recursive: true, force: true });
+      if (o.scheduled) this.updateNode(agentId, { lastOk: false });
+      throw e;
+    }
+  }
+
+  /**
+   * A node's backup put back under the same node: it is stopped, its data now is backed up first (so the restore can
+   * be undone), then the backup goes back in its place, and it starts again if it ran.
+   */
+  private restoreNode(img: TimeImage): TimeTask {
+    const label = img.label ?? nodeLabel(img.subject);
+    return this.enqueue(this.newTask('restore', label, img.id), async (task) => {
+      const hooks = this.o.nodes;
+      if (!hooks) throw conflict('This server has no AI Nodes to put a backup back under');
+      const n = (await hooks.list()).find((x) => x.agentId === img.subject);
+      if (!n) throw conflict(`${img.subject} has no AI Node now: give the agent its node again under AI → Agents, then restore`);
+      const disk = img.disks[0];
+      if (!disk) throw conflict('This backup holds no data disk');
+      const from = join(this.imageDir(img.id), disk.file);
+      return hooks.whileStopped(n.agentId, async () => {
+        if (n.hasData) {
+          await this.runNodeBackup(n.agentId, task, { note: `Its data before the restore of the backup of ${img.createdAt}`, prune: false });
+          task.imageId = img.id;
+        }
+        await this.o.driver.copyDisk(from, n.dataDisk, (pct) => (task.progress = pct));
+        await this.o.hv.refreshPool(IMAGES_POOL).catch(() => undefined);
+        return `${nodeLabel(n.name)}: its data is back as it was on ${img.createdAt}; its data from just before is kept as a backup of its own`;
+      });
+    });
+  }
+
+  /** Each minute: the nodes due a backup get one (every day at their time, from when FBRX Time first saw them). */
+  private async nodeRound(now: Date): Promise<void> {
+    if (!this.o.nodes) return;
+    const list = await this.o.nodes.list().catch(() => [] as TimeNodeSource[]);
+    for (const n of list) {
+      let k = this.nodeSettings(n.agentId);
+      if (!k.since) k = this.updateNode(n.agentId, { since: now.toISOString() });
+      if (!k.enabled || !isDue('daily', k.time, 0, k.lastRunAt ?? k.since, now)) continue;
+      if (this.pendingFor(nodeLabel(n.name), 'backup')) continue;
+      // Not made yet, with no data: nothing to keep until its first start.
+      if (!n.vm && !n.hasData) {
+        this.updateNode(n.agentId, { lastRunAt: now.toISOString() });
+        continue;
+      }
+      await this.backupNode(n.agentId, { scheduled: true, at: now }).catch((e) => {
+        this.updateNode(n.agentId, { lastRunAt: now.toISOString(), lastOk: false });
+        this.o.log('warn', `FBRX Time: ${nodeLabel(n.name)}'s backup did not start: ${errorMessage(e)}`);
+      });
+    }
   }
 
   // ------------------------------------------------------------------------------------------- status
@@ -816,6 +1016,7 @@ export class TimeService {
       tasks: this.tasks(),
       canBoot: await this.o.driver.canBoot(),
       copyOut: this.copyOut(),
+      nodes: await this.nodeBackups().catch(() => []),
     };
   }
 }

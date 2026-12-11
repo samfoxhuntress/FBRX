@@ -28,7 +28,8 @@ export async function aiNodeRoutes(app: FastifyInstance, ctx: VirtualContext) {
     // Operators see every node; anyone else, the nodes of the agents given to them here.
     if (!allows(user.role, 'operator') && !ctx.agents.forPerson(user.username, user.role, 'console').some((a) => a.id === agentId)) throw forbidden('This agent is not given to you');
     const d = await ctx.aiNodes.detail(agentId);
-    return { ...d, terminal: allows(user.role, 'admin') && d.node.state === 'running' };
+    const backups = ctx.time ? await ctx.time.nodeBackup(agentId).catch(() => null) : null;
+    return { ...d, terminal: allows(user.role, 'admin') && d.node.state === 'running', backups };
   });
 
   // Updates: an administrator installs the newest FBRX Server Node now (a Locked node waits for this), or holds a node.

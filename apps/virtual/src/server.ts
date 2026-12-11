@@ -398,6 +398,7 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
     agents: ctx.agents,
     image: new ServerNodeImage({ dir: join(config.dataDir, 'server-node'), local: process.env.FBRX_V_SERVER_NODE_IMAGE || null }),
     resources: () => serverResources(ctx),
+    imagesDir: config.imagesDir,
     ...(libvirt ? { onNetwork: onNodeNetwork } : {}),
     providers: () => ctx.core.call<EffectiveSettings>('settings.get', {}, 'ai-nodes', 15_000).then((e) => e.settings.ai.providers),
     apps: nodeApps,
@@ -526,6 +527,8 @@ export async function buildServer(config: VirtualConfig, opts: BuildOptions = {}
       dir: config.time.dir,
       shareFile: config.time.shareFile,
       imagesDir: config.imagesDir,
+      // The AI Nodes, backed up as nodes: each agent's data, every night (2.8.0).
+      nodes: ctx.aiNodes.timeNodes(),
       log: (level, msg) => app.log[level](msg),
       // With the ai role, this server's AI looks at checks that fail or warn.
       advise: config.roles.includes('ai') ? (prompt) => ctx.core.call<{ answer: string; model: string }>('ai.quick', { reqId: randomUUID(), prompt }, 'fbrx-time', 120_000) : undefined,

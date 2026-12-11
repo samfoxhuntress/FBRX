@@ -12,6 +12,8 @@ import { SimulatedHypervisor } from '../src/drivers/simulated';
 import { buildDomainXml, parseDomainXml } from '../src/drivers/xml';
 import { ServerNodeImage, serverNodeImageUrl } from '../src/server-node-image';
 import { NodeSetupServer, nodeMetaData, nodeSerial, nodeUserData } from '../src/ai-node-setup';
+import { TimeService } from '../src/time/service';
+import { SimulatedTimeDriver } from '../src/time/driver';
 import { makeKernel, waitFor } from '../../../packages/core/test/helpers';
 import type { Kernel } from '../../../packages/core/src/kernel';
 
@@ -371,6 +373,60 @@ describe('AI Nodes on FBRX Server', () => {
       await req('DELETE', '/v1/agents/upd');
     }
   }, 60_000);
+
+  it('is backed up by FBRX Time as a node: its data every night, by hand, and put back in place', async () => {
+    const time = new TimeService({ db: s.ctx.db, hv: s.ctx.hv, driver: new SimulatedTimeDriver({ delayMs: 0 }), dir: tmp(), shareFile: join(tmp(), 'none.env'), imagesDir: tmp(), log: () => undefined, nodes: s.ctx.aiNodes.timeNodes() });
+    const settle = async () => {
+      for (let i = 0; i < 200 && time.tasks().some((t) => t.state === 'queued' || t.state === 'running'); i++) await new Promise((r) => setTimeout(r, 20));
+      return time.tasks();
+    };
+    try {
+      expect((await req('PUT', '/v1/agents/bak', agent({ id: 'bak', name: 'Bak', runs: { kind: 'claude-code', model: '' }, node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'locked' } }))).status).toBe(200);
+      // Not made yet: no data, nothing to back up; its schedule counts from now.
+      expect(await time.nodeBackups()).toEqual([{ agentId: 'bak', agentName: 'Bak', time: '03:00', keep: 14, enabled: true, lastRunAt: null, lastOk: null, nextRunAt: expect.any(String), images: 0, newestAt: null }]);
+      await expect(time.backupNode('bak')).resolves.toBeTruthy();
+      expect((await settle())[0]).toMatchObject({ kind: 'backup', subject: "Bak's AI Node", state: 'failed', detail: "Bak's AI Node has no data yet: it is made at its first start" });
+      await time.tick(new Date());
+      // Made and running (a Locked node too: its data is kept until wiping after each task is built).
+      await (await s.ctx.aiNodes.start('bak', { username: 'sam', admin: true, from: 'console' })).done;
+      // Night comes: its data disk alone, with its agent's settings beside it.
+      const night = new Date(Date.now() + 26 * 3600_000);
+      night.setHours(3, 1, 0, 0);
+      await time.tick(night);
+      await settle();
+      const first = time.images('bak');
+      expect(first).toEqual([expect.objectContaining({ source: 'node', subject: 'bak', label: "Bak's AI Node", os: 'linux', disks: [expect.objectContaining({ target: 'vdb', file: 'vdb.qcow2' })], check: expect.objectContaining({ state: 'none' }) })]);
+      expect((await time.nodeBackup('bak')).lastOk).toBe(true);
+      // Not started to check it: it is data, not a machine.
+      expect(() => time.check(first[0]!.id)).toThrow(/nothing to start/);
+      // Stopped, by hand: copied as it is.
+      await s.ctx.aiNodes.stop('bak', { username: 'sam' });
+      await time.backupNode('bak');
+      await settle();
+      expect(time.images('bak')).toHaveLength(2);
+      expect(time.images('bak')[0]).toMatchObject({ consistency: 'offline', note: 'Backed up by hand' });
+      // Put back in place: its data now is kept first, and it starts again as it was (stopped here).
+      time.restore(first[0]!.id, '');
+      const tasks = await settle();
+      expect(tasks[0]).toMatchObject({ kind: 'restore', state: 'done', detail: expect.stringMatching(/^Bak's AI Node: its data is back as it was on/) });
+      expect(time.images('bak')).toHaveLength(3);
+      expect(time.images('bak')[0]!.note).toMatch(/^Its data before the restore of the backup of/);
+      expect((await view()).nodes.find((n) => n.agentId === 'bak')!.state).toBe('stopped');
+      // Kept: the newest, as many as it is told.
+      await time.setNodeBackup('bak', { keep: 1, time: '02:30' });
+      expect(time.images('bak')).toHaveLength(1);
+      expect(await time.nodeBackup('bak')).toMatchObject({ keep: 1, time: '02:30', images: 1 });
+      // FBRX Time's machine backups leave AI Nodes alone.
+      const vm = (await s.ctx.hv.listVms()).find((v) => v.aiNode === 'bak')!;
+      await expect(time.backupVm(vm.id)).rejects.toThrow(/backed up as a node/);
+      await expect(time.createJob({ vmId: vm.id, schedule: 'daily', time: '01:00', day: 0, verify: false, keep: 3 })).rejects.toThrow(/backed up as a node/);
+      // The node's page, on a server without FBRX Time: no backups to show.
+      expect((await req('GET', '/v1/ai-nodes/bak')).body.backups).toBeNull();
+    } finally {
+      time.stop();
+      await req('DELETE', '/v1/agents/bak');
+    }
+  }, 30_000);
 
   it('starts a Locked node only from the console, by an administrator, and never one bigger than the server', async () => {
     expect((await req('PUT', '/v1/agents/vault', agent({ id: 'vault', name: 'Vault', node: { cores: 1, memoryGb: 1, diskGb: 20, preset: 'locked' } }))).status).toBe(200);

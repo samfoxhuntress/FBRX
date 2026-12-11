@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { join } from 'node:path';
 import { AI_NODE_NETWORK, NODE_PRESET_RULES, type AiNodeDetail, type AiNodeUpdate, NODE_PRESET_WORDS, SERVER_NODE_SYSTEM_GB, appProviderFits, isCliAgent, nodeFit, type AiNodeState, type AiNodeView, type AiNodesView, type NodeRelayLine, type NodeRelayRequest, type NodeAiApp, type ProviderConfig, type ServerAgent, type ServerResources, type VmSummary } from '@fbrx/shared';
 import { createSelfSignedCertificate, type Db } from '@fbrx/shared/node';
 import { IMAGES_POOL, type Hypervisor } from './drivers/types';
@@ -10,6 +11,7 @@ import { nodeAddress, nodeJson, nodeRequest, type NodeAddress } from './node-lin
 import { nodeProblem, nodeProblemAlert, nodeProblemWords } from './node-problems';
 import type { GatewayNode } from './node-gateway';
 import type { NodeApps } from './node-apps';
+import type { TimeNodes, TimeNodeSource } from './time/service';
 
 /**
  * The AI Nodes (2.8.0): each agent set to run in a node of its own gets a small virtual machine on this server, running
@@ -60,6 +62,8 @@ export interface AiNodesOptions {
   agents: ServerAgents;
   image: ServerNodeImage;
   resources: () => Promise<ServerResources>;
+  /** Where the hypervisor keeps disks (a node's data disk, when it has no machine and no volume yet). */
+  imagesDir?: string;
   /** Once the nodes' network is there: its setup server, the gateway to their providers, and its firewall. */
   onNetwork?: () => Promise<void>;
   /** The server's AI providers (the core's settings), for the key an app in a node signs in with. */
@@ -212,7 +216,7 @@ export class AiNodes {
   }
 
   /** One node's page: as this server sees it, with what the node itself says when it runs and answers. */
-  async detail(agentId: string): Promise<Omit<AiNodeDetail, 'terminal'>> {
+  async detail(agentId: string): Promise<Omit<AiNodeDetail, 'terminal' | 'backups'>> {
     const v = await this.view();
     const node = v.nodes.find((n) => n.agentId === agentId);
     if (!node) throw notFound(`No agent ${agentId} runs in an AI Node`);
@@ -220,6 +224,41 @@ export class AiNodes {
     const health = link ? await nodeJson<{ version?: string; app?: NonNullable<AiNodeDetail['live']>['app']; doing?: string | null }>({ ...link, path: '/v1/node/health', timeoutMs: 4_000 }) : null;
     const live = health ? { version: typeof health.version === 'string' ? health.version : null, app: health.app ?? null, doing: typeof health.doing === 'string' ? health.doing : null } : null;
     return { node, live, app: isCliAgent(node.runs) ? (v.apps.find((a) => a.app === node.runs) ?? null) : null };
+  }
+
+  /**
+   * The nodes as FBRX Time backs them up (2.8.0): each agent's data disk, wherever its machine is (or none), with the
+   * agent's settings to keep beside it; and a node stopped for a restore, started again if it ran.
+   */
+  timeNodes(): TimeNodes {
+    return {
+      list: async () => {
+        const [vms, volumes] = await Promise.all([this.nodeVms(), this.o.hv.volumes(IMAGES_POOL).catch(() => [])]);
+        const out: TimeNodeSource[] = [];
+        for (const a of this.nodeAgents()) {
+          const summary = vms.find((v) => v.aiNode === a.id);
+          const vm = summary ? await this.o.hv.getVm(summary.id).catch(() => null) : null;
+          const file = `${aiNodeVmName(a.id)}-data.qcow2`;
+          const inVm = vm?.disks.find((d) => d.device === 'disk' && d.path?.endsWith(`/${file}`));
+          const vol = volumes.find((v) => v.name === file);
+          const dataDisk = inVm?.path ?? vol?.path ?? join(this.o.imagesDir ?? '/var/lib/libvirt/images', file);
+          out.push({ agentId: a.id, name: a.name, settings: a, vm, dataDisk, dataTarget: inVm?.target ?? 'vdb', hasData: !!inVm || !!vol });
+        }
+        return out;
+      },
+      whileStopped: async (agentId, fn) => {
+        const vm = (await this.nodeVms()).find((v) => v.aiNode === agentId);
+        const ran = !!vm && vm.state !== 'stopped';
+        this.doing.set(agentId, 'stopping');
+        try {
+          await this.stopNow(agentId);
+          return await fn();
+        } finally {
+          this.doing.delete(agentId);
+          if (ran) await this.start(agentId, { username: 'fbrx', admin: true, from: 'console' }).catch(() => undefined);
+        }
+      },
+    };
   }
 
   /** The token this server calls a node's FBRX core with (the chats it relays, from the next part of 2.8.0). */

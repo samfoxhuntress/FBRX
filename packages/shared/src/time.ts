@@ -9,7 +9,8 @@ import type { Schedule } from './schedule';
 
 // ------------------------------------------------------------------------------------------- the server
 
-export type TimeImageSource = 'vm' | 'computer';
+/** A virtual machine's disks, a computer's own image, or an AI Node's data (2.8.0). */
+export type TimeImageSource = 'vm' | 'computer' | 'node';
 export type BootCheckState = 'none' | 'queued' | 'running' | 'passed' | 'warning' | 'failed';
 
 /** A backup job on the server: one virtual machine, on a schedule. */
@@ -97,7 +98,30 @@ export interface TimeImage {
   consistency: 'offline' | 'quiesced' | 'crash' | 'computer';
   check: BootCheck;
   note: string;
+  /** What it is of, in words (an AI Node's: "Coder's AI Node"; its subject is the agent's id). */
+  label?: string;
 }
+
+/**
+ * An AI Node's backups (2.8.0): its data disk, with its agent's settings beside it, every night by default, kept 14
+ * days. They follow the agent, not its machine, so an update or a Rebuild never breaks them.
+ */
+export interface TimeNodeBackup {
+  agentId: string;
+  agentName: string;
+  /** 24-hour local time ("03:00"), every day. */
+  time: string;
+  keep: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  lastOk: boolean | null;
+  nextRunAt: string | null;
+  /** Its backups kept now, and the newest. */
+  images: number;
+  newestAt: string | null;
+}
+
+export const NODE_BACKUP_DEFAULTS = { time: '03:00', keep: 14, enabled: true } as const;
 
 export type TimeTaskKind = 'backup' | 'check' | 'restore' | 'import' | 'copy';
 
@@ -193,6 +217,8 @@ export interface TimeStatus {
   canBoot: boolean;
   /** Where each new image is also copied, off the server (null: kept on the server only). */
   copyOut: TimeCopyOut | null;
+  /** The AI Nodes' backups, one for each agent with a node. */
+  nodes: TimeNodeBackup[];
 }
 
 export const TIME_DEFAULT_SETTINGS: TimeSettings = { verifyComputers: true, checkSeconds: 180, keepComputer: 7, checkNetwork: true, aiAdvice: true };

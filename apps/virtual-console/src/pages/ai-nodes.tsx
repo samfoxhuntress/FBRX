@@ -1,7 +1,7 @@
-import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, isCliAgent, type AiNodeDetail, type AiNodeState, type AiNodeView, type AiNodesView, type NodeAppView, type ServerResources } from '@fbrx/shared';
-import { Button, Callout, Card, Empty, KeyValue, Meter, Page, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
+import { AI_NODE_NETWORK, NODE_AI_APP_NAMES, NODE_PRESET_RULES, NODE_PRESET_WORDS, describeSchedule, isCliAgent, type AiNodeDetail, type AiNodeState, type AiNodeView, type AiNodesView, type NodeAppView, type ServerResources } from '@fbrx/shared';
+import { Button, Callout, Card, Empty, formatDate, KeyValue, Meter, Page, Status, timeAgo, useAction, useConfirm, type StatusTone } from '@fbrx/ui';
 import { api } from '../api';
-import { useApp, usePoll } from '../state';
+import { useApp, usePoll, useRoute } from '../state';
 import { TerminalScreen } from './terminal';
 
 /**
@@ -103,6 +103,14 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
         busy={busy}
         act={(what, body, done) => void run(what, () => api('POST', `/v1/ai-nodes/${encodeURIComponent(agentId)}/${what}`, body), done).then(() => void r.reload())}
       />
+      <BackupsCard
+        n={n}
+        b={d.backups}
+        admin={app.can('admin')}
+        operator={app.can('operator')}
+        busy={busy}
+        backUp={() => void run('backup', () => api('POST', `/v1/time/nodes/${encodeURIComponent(agentId)}/backup`), `${n.agentName}'s AI Node is being backed up`).then(() => void r.reload())}
+      />
       {app.can('admin') &&
         (d.terminal ? (
           <TerminalScreen
@@ -117,6 +125,46 @@ export function AiNodePage({ agentId, onBack }: { agentId: string; onBack: () =>
           </Card>
         ))}
     </Page>
+  );
+}
+
+/** A node's backups in FBRX Time: its data, every day; changed, and put back, in FBRX Time. */
+function BackupsCard({ n, b, admin, operator, busy, backUp }: { n: AiNodeView; b: AiNodeDetail['backups']; admin: boolean; operator: boolean; busy: string | null; backUp: () => void }) {
+  const [, go] = useRoute();
+  if (!b)
+    return (
+      <Card title="Backups" actions={admin && <Button size="sm" icon="layers" onClick={() => go('roles')}>Add it in Roles</Button>}>
+        <Empty title="Backups need FBRX Time on this server">With it, the node's data is backed up every night and can be put back under the same node.</Empty>
+      </Card>
+    );
+  return (
+    <Card
+      title="Backups"
+      actions={
+        <>
+          {operator && (
+            <Button size="sm" icon="download" loading={busy === 'backup'} disabled={!!busy || n.state === 'not-made'} onClick={backUp}>
+              Back up now
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" icon="history" onClick={() => go('time', 'images')}>
+            In FBRX Time
+          </Button>
+        </>
+      }
+    >
+      {b.lastOk === false && <Callout tone="critical">The last backup did not finish ({b.lastRunAt ? timeAgo(b.lastRunAt) : ''}): what went wrong is in FBRX Time.</Callout>}
+      <KeyValue
+        items={[
+          ['When', b.enabled ? `${describeSchedule('daily', b.time, 0).replace(/^e/, 'E')}, the newest ${b.keep} kept` : `Paused (the newest ${b.keep} kept)`],
+          ['Kept now', b.images ? `${b.images} ${b.images === 1 ? 'backup' : 'backups'}, the newest ${timeAgo(b.newestAt!)}` : n.state === 'not-made' ? 'None yet: its data is made at its first start' : 'None yet'],
+          ...(b.enabled && b.nextRunAt ? ([['Next', formatDate(b.nextRunAt)]] as Array<[string, string]>) : []),
+        ]}
+      />
+      <div className="fx-help" style={{ marginTop: 8 }}>
+        Its data disk, with its agent's settings beside it; a node that runs keeps running. Its time, how many are kept, and restores are in FBRX Time.
+      </div>
+    </Card>
   );
 }
 
