@@ -112,6 +112,14 @@ describe.skipIf(!enabled)('libvirt driver (real hypervisor)', () => {
     expect(n).toMatchObject({ name: net, kind: 'isolated', active: true, subnet: '10.231.7.0/24', managed: true });
     await hv.deleteNetwork(net);
     expect((await hv.networks()).some((x) => x.name === net)).toBe(false);
+    // As the AI Nodes' network is made: its bridge named, no DNS (DHCP stays), and its machines kept apart.
+    const nodes = await hv.createNetwork({ name: `${net}-n`, kind: 'isolated', subnet: '10.231.8.0/24', bridge: `fbrx-t${process.pid % 10000}`, dns: false, portsApart: true });
+    expect(nodes).toMatchObject({ active: true, bridge: `fbrx-t${process.pid % 10000}` });
+    const xml = execFileSync('virsh', ['-c', uri, 'net-dumpxml', `${net}-n`], { encoding: 'utf8' });
+    expect(xml).toMatch(/<port isolated=['"]yes['"]\/>/);
+    expect(xml).toMatch(/<dns enable=['"]no['"]\/>/);
+    expect(xml).toMatch(/<dhcp>/);
+    await hv.deleteNetwork(`${net}-n`);
   }, 60_000);
 
   it('deletes the machine and its disk', async () => {

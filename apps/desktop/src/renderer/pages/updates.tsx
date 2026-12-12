@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Button, Callout, Card, Empty, Grid, Page, Spinner, StatTile, Status, Tabs, useAction, useToast, Table } from '@fbrx/ui';
 import { call, onEvent } from '../client';
 import { newReqId, useCore } from '../hooks';
-import { IS_WINDOWS, navigate } from '../app';
+import { IS_WINDOWS, routeArg } from '../app';
+import { FbrxUpdates } from './settings';
 import { useRelease } from '../release';
 import { displayVersion } from '@fbrx/shared';
 import { AskButton } from '../widgets';
 
-type Tab = 'apps' | 'windows' | 'drivers' | 'history';
+type Tab = 'fbrx' | 'apps' | 'windows' | 'drivers' | 'history';
 
 function Apps() {
   const apps = useCore('winupdates.apps');
@@ -162,7 +163,8 @@ function History() {
 }
 
 export function UpdatesPage() {
-  const [tab, setTab] = useState<Tab>('apps');
+  // FBRX's own updates are here too since 2.7.1 (updates/fbrx), beside the computer's.
+  const [tab, setTab] = useState<Tab>(() => (routeArg() === 'fbrx' ? 'fbrx' : 'apps'));
   const fbrx = useRelease().data;
   const fbrxTile = (
     <StatTile
@@ -170,13 +172,13 @@ export function UpdatesPage() {
       value={fbrx ? displayVersion(fbrx.currentVersion) : '…'}
       foot={
         fbrx?.state === 'available' && fbrx.latest ? (
-          <Button size="sm" variant="primary" icon="download" onClick={() => navigate('settings/updates')}>
+          <Button size="sm" variant="primary" icon="download" onClick={() => setTab('fbrx')}>
             {fbrx.latest.version} available
           </Button>
         ) : fbrx?.state === 'current' ? (
           'Up to date'
         ) : (
-          <Button size="sm" onClick={() => navigate('settings/updates')}>
+          <Button size="sm" onClick={() => setTab('fbrx')}>
             Check for a new version
           </Button>
         )
@@ -185,9 +187,8 @@ export function UpdatesPage() {
   );
   if (!IS_WINDOWS) {
     return (
-      <Page title="Updates" description="Keep your apps, drivers and Windows itself up to date.">
-        <Grid cols={3}>{fbrxTile}</Grid>
-        <Callout tone="info">App, driver and Windows updates are managed here on Windows.</Callout>
+      <Page title="Updates" description="Keep FBRX up to date. On Windows, your apps, drivers and Windows itself too.">
+        <FbrxUpdates />
       </Page>
     );
   }
@@ -198,6 +199,7 @@ export function UpdatesPage() {
       </Grid>
       <Tabs
         tabs={[
+          { id: 'fbrx', label: 'FBRX' },
           { id: 'apps', label: 'Apps' },
           { id: 'windows', label: 'Windows' },
           { id: 'drivers', label: 'Drivers' },
@@ -206,6 +208,7 @@ export function UpdatesPage() {
         active={tab}
         onChange={setTab}
       />
+      {tab === 'fbrx' && <FbrxUpdates />}
       {tab === 'apps' && <Apps />}
       {tab === 'windows' && <WindowsUpdate />}
       {tab === 'drivers' && <Drivers />}

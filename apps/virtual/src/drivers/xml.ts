@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import type { VmDisk, VmFirmware, VmNic, VmOs, VmCreateSpec } from '@fbrx/shared';
+import { NODE_DATA_DISK_SERIAL, type VmDisk, type VmFirmware, type VmNic, type VmOs, type VmCreateSpec } from '@fbrx/shared';
 
 /**
  * libvirt domain XML for FBRX Virtual: what a new virtual machine looks like, and reading one back (FBRX's own and ones
@@ -15,6 +15,8 @@ export interface DomainBuild {
   /** "kvm" with hardware acceleration, "qemu" (software emulation) without. */
   domainType: 'kvm' | 'qemu';
   diskPath: string;
+  /** An AI Node's data disk (its own serial number, so the node finds it whatever its device name). */
+  dataDiskPath?: string | null;
   isoPath: string | null;
   /** A software TPM is installed (swtpm). */
   tpmAvailable: boolean;
@@ -32,12 +34,15 @@ export function buildDomainXml(b: DomainBuild): string {
   const cdDev = win ? 'sdb' : 'sda';
   const nicModel = win ? 'e1000e' : 'virtio';
   const nicSource = spec.network.kind === 'bridge' ? `<source bridge='${esc(spec.network.source)}'/>` : `<source network='${esc(spec.network.source)}'/>`;
+  // UEFI from flash with the machine's own settings (NVRAM): otherwise libvirt may pick a stateless build, such as the
+  // AMD SEV firmware on Ubuntu 26.04, which keeps no settings and which libvirt's AppArmor helper refuses to load.
   const firmware = uefi
     ? `
     <firmware>
       <feature enabled='${secure ? 'yes' : 'no'}' name='secure-boot'/>
       <feature enabled='${secure ? 'yes' : 'no'}' name='enrolled-keys'/>
-    </firmware>`
+    </firmware>
+    <loader type='pflash'/>`
     : '';
   const lines = [
     `<domain type='${b.domainType}'>`,
@@ -47,13 +52,17 @@ export function buildDomainXml(b: DomainBuild): string {
     `    <fbrx:vm xmlns:fbrx='${FBRX_NS}'>`,
     `      <fbrx:os>${spec.os}</fbrx:os>`,
     `      <fbrx:created>${esc(b.createdAt)}</fbrx:created>`,
+    spec.aiNode ? `      <fbrx:aiNode>${esc(spec.aiNode)}</fbrx:aiNode>` : '',
     `    </fbrx:vm>`,
     `  </metadata>`,
     `  <memory unit='MiB'>${spec.memoryMb}</memory>`,
     `  <currentMemory unit='MiB'>${spec.memoryMb}</currentMemory>`,
     `  <vcpu placement='static'>${spec.cpus}</vcpu>`,
+    // An AI Node's first-start setup reads where to fetch it from its serial number (cloud-init, NoCloud).
+    spec.smbiosSerial ? `  <sysinfo type='smbios'><system><entry name='serial'>${esc(spec.smbiosSerial)}</entry></system></sysinfo>` : '',
     `  <os${uefi ? " firmware='efi'" : ''}>`,
     `    <type arch='x86_64' machine='q35'>hvm</type>${firmware}`,
+    spec.smbiosSerial ? `    <smbios mode='sysinfo'/>` : '',
     `    <boot dev='hd'/>`,
     `    <boot dev='cdrom'/>`,
     `  </os>`,
@@ -70,10 +79,21 @@ export function buildDomainXml(b: DomainBuild): string {
     `  <on_crash>destroy</on_crash>`,
     `  <devices>`,
     `    <disk type='file' device='disk'>`,
-    `      <driver name='qemu' type='qcow2' discard='unmap'/>`,
+    // A thin disk gives space back when the guest frees it; a thick one keeps all of it.
+    `      <driver name='qemu' type='qcow2'${spec.provisioning === 'thick' ? '' : " discard='unmap'"}/>`,
     `      <source file='${esc(b.diskPath)}'/>`,
     `      <target dev='${diskDev}' bus='${diskBus}'/>`,
     `    </disk>`,
+    b.dataDiskPath
+      ? [
+          `    <disk type='file' device='disk'>`,
+          `      <driver name='qemu' type='qcow2' discard='unmap'/>`,
+          `      <source file='${esc(b.dataDiskPath)}'/>`,
+          `      <target dev='vdb' bus='virtio'/>`,
+          `      <serial>${NODE_DATA_DISK_SERIAL}</serial>`,
+          `    </disk>`,
+        ].join('\n')
+      : '',
     `    <disk type='file' device='cdrom'>`,
     `      <driver name='qemu' type='raw'/>`,
     b.isoPath ? `      <source file='${esc(b.isoPath)}'/>` : '',
@@ -83,6 +103,8 @@ export function buildDomainXml(b: DomainBuild): string {
     `    <interface type='${spec.network.kind}'>`,
     `      ${nicSource}`,
     `      <model type='${nicModel}'/>`,
+    // An AI Node cannot pass for another machine on the nodes' network (no other MAC or IP address, no false ARP).
+    spec.aiNode ? `      <filterref filter='clean-traffic'/>` : '',
     `    </interface>`,
     `    <controller type='usb' model='qemu-xhci'/>`,
     `    <input type='tablet' bus='usb'/>`,
@@ -99,6 +121,8 @@ export function buildDomainXml(b: DomainBuild): string {
 }
 
 export interface ParsedDomain {
+  startOrder: number | null;
+  startDelaySec: number;
   uuid: string;
   name: string;
   description: string;
@@ -110,11 +134,13 @@ export interface ParsedDomain {
   secureBoot: boolean;
   tpm: boolean;
   machine: string;
-  disks: Array<Omit<VmDisk, 'sizeGb' | 'allocatedGb'>>;
+  disks: Array<Omit<VmDisk, 'sizeGb' | 'allocatedGb'> & { serial: string | null }>;
   nics: Array<Omit<VmNic, 'ip'>>;
   vncPort: number | null;
   hostdevs: string[];
   createdAt: string | null;
+  /** The agent whose AI Node this is (FBRX's own note), or null. */
+  aiNode: string | null;
 }
 
 const parser = new XMLParser({
@@ -166,6 +192,7 @@ export function parseDomainXml(xml: string): ParsedDomain {
       device: x['@device'] === 'cdrom' ? 'cdrom' : 'disk',
       path: x.source?.['@file'] ?? x.source?.['@dev'] ?? null,
       bus: String(x.target?.['@bus'] ?? ''),
+      serial: x.serial == null ? null : String(x.serial),
     })) as ParsedDomain['disks'],
     nics: arr(devices.interface).map((x: any) => ({
       mac: String(x.mac?.['@address'] ?? ''),
@@ -182,6 +209,11 @@ export function parseDomainXml(xml: string): ParsedDomain {
       .filter((h: any) => h['@type'] === 'pci' && h.source?.address)
       .map((h: any) => pciAddress(h.source.address)),
     createdAt: text(meta.created) || null,
+    aiNode: text(meta.aiNode) || null,
+    ...(() => {
+      const o = startOrderOf(xml);
+      return { startOrder: o.order, startDelaySec: o.delaySec };
+    })(),
   };
 }
 
@@ -210,8 +242,12 @@ export function setNicSource(xml: string, network: { kind: 'network' | 'bridge';
   return xml.slice(0, m.index) + nic + xml.slice(m.index + m[0].length);
 }
 
-export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number; description?: string; cpuset?: string | null }): string {
+export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number; description?: string; cpuset?: string | null; startOrder?: number | null; startDelaySec?: number }): string {
   let out = xml;
+  if (c.startOrder !== undefined || c.startDelaySec !== undefined) {
+    const was = startOrderOf(out);
+    out = withStartOrder(out, c.startOrder === undefined ? was.order : c.startOrder, c.startDelaySec ?? was.delaySec);
+  }
   if (c.cpus !== undefined || c.cpuset !== undefined) {
     out = out.replace(/<vcpu\b([^>]*)>(\d+)<\/vcpu>/, (_m, attrs: string, n: string) => {
       const count = c.cpus ?? Number(n);
@@ -232,3 +268,21 @@ export function editDomainXml(xml: string, c: { cpus?: number; memoryMb?: number
 
 /** Host CPU lists like "0-3,8-11". */
 export const CPUSET_RE = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
+
+/** A machine's place in the start order (from FBRX's notes in its definition), and how long to wait after it. */
+export function startOrderOf(xml: string): { order: number | null; delaySec: number } {
+  const order = Number(/<(?:\w+:)?startOrder>\s*(\d+)\s*</.exec(xml)?.[1] ?? NaN);
+  const delay = Number(/<(?:\w+:)?startDelay>\s*(\d+)\s*</.exec(xml)?.[1] ?? 0);
+  return { order: Number.isFinite(order) && order > 0 ? order : null, delaySec: Number.isFinite(delay) ? Math.min(delay, 600) : 0 };
+}
+
+/** Sets FBRX's start order in a definition (null: none). */
+export function withStartOrder(xml: string, order: number | null, delaySec: number): string {
+  let out = xml.replace(/\s*<(\w+:)?startOrder>[^<]*<\/\1?startOrder>/g, '').replace(/\s*<(\w+:)?startDelay>[^<]*<\/\1?startDelay>/g, '');
+  if (order === null) return out;
+  const notes = `<fbrx:startOrder>${order}</fbrx:startOrder><fbrx:startDelay>${Math.max(0, Math.min(600, Math.round(delaySec)))}</fbrx:startDelay>`;
+  if (/<fbrx:vm\b[^>]*>/.test(out)) return out.replace(/(<fbrx:vm\b[^>]*>)/, `$1${notes}`);
+  if (/<metadata>/.test(out)) return out.replace('<metadata>', `<metadata><fbrx:vm xmlns:fbrx='${FBRX_NS}'>${notes}</fbrx:vm>`);
+  out = out.replace(/(<\/name>)/, `$1<metadata><fbrx:vm xmlns:fbrx='${FBRX_NS}'>${notes}</fbrx:vm></metadata>`);
+  return out;
+}

@@ -44,7 +44,7 @@ export class HelpdeskAssistHost {
 
   async handle(p: AssistPayload): Promise<unknown> {
     const mode = this.d.mode();
-    if (mode === 'off') throw new CoreError('FORBIDDEN', 'This computer does not let the help desk work on it (its Settings → Messages → Help desk)');
+    if (mode === 'off') throw new CoreError('FORBIDDEN', 'This computer does not let the help desk work on it (its Messages → Settings → Help desk)');
     if (mode === 'ask' && !(await this.allowed(p))) throw new CoreError('FORBIDDEN', 'The person at the computer said no');
     const actor = `helpdesk:${p.helper}`;
     const ticket = `ticket #${p.ticketNumber}`;

@@ -95,6 +95,11 @@ const attempts = {
   loaderHooks: () => require('module').registerHooks({ resolve: (s, c, next) => next(s, c) }),
   childProcess: () => require('child_process').execSync('echo hi'),
   dns: () => import('node:dns/promises'),
+  // Node's own modules under the public ones made requests past a list of refused modules (red-team review, 2.7.1).
+  httpClient: () => new (require('_http_client').ClientRequest)({ host: '127.0.0.1', port: 9, path: '/' }),
+  tlsWrap: () => require('_tls_wrap').connect(9, '127.0.0.1'),
+  httpAgentBuiltin: () => process.getBuiltinModule('_http_agent'),
+  ttySocket: () => { const S = Object.getPrototypeOf(require('tty').ReadStream.prototype).constructor; return new S().connect(9, '127.0.0.1'); },
 };
 export default {
   tools: [{ name: 'probe', title: 'probe', description: 'd', risk: 'read', inputSchema: { type: 'object', properties: {} },
@@ -114,7 +119,7 @@ export default {
       expect(r.status).toBe('succeeded');
       const results = r.data as Record<string, string>;
       for (const [attempt, outcome] of Object.entries(results)) expect([attempt, outcome]).not.toEqual([attempt, 'ALLOWED']);
-      expect(Object.keys(results)).toHaveLength(11);
+      expect(Object.keys(results)).toHaveLength(15);
     } finally {
       await cleanup();
     }

@@ -1,0 +1,103 @@
+/* The Fox Huntress Labs home: the FBRX website's stylesheet (styles.css), and these few additions. */
+.labs-brand {
+  display: flex;
+  align-items: center;
+}
+.labs-mark.labs-top {
+  width: 168px;
+}
+.labs-mark.labs-bottom {
+  width: 150px;
+}
+#fbrx,
+#get-fbrx,
+#lab,
+#contact {
+  scroll-margin-top: 84px;
+}
+.labs-product {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 8px 0 24px;
+}
+.labs-product h2 {
+  margin: 0 0 6px;
+}
+.labs-product .lead {
+  margin: 0;
+  max-width: 720px;
+}
+.labs-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-fill);
+  color: #1c1b19;
+}
+.labs-logo svg {
+  width: 34px;
+  height: 34px;
+}
+.labs-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 18px 0 0;
+}
+.labs-links a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+.labs-links a:hover {
+  text-decoration: underline;
+}
+#get-fbrx h2 {
+  margin: 8px 0 6px;
+}
+#get-fbrx .downloads {
+  margin-top: 18px;
+}
+.labs-next {
+  text-align: center;
+}
+.labs-next h3 {
+  margin-top: 0;
+}
+.labs-next p {
+  margin-bottom: 0;
+}
+.labs-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.labs-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 20px;
+}
+.labs-foot nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.labs-foot nav a:hover {
+  color: var(--text);
+}
+.labs-foot p {
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .labs-mark.labs-top {
+    width: 132px;
+  }
+  .labs-product {
+    flex-direction: column;
+  }
+}

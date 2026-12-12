@@ -1,8 +1,13 @@
 import { useState } from 'react';
 import type { Snippet } from '@fbrx/shared';
-import { Button, Card, Empty, Field, Grid, Input, Modal, Page, Select, TextArea, useAction, useConfirm, useToast } from '@fbrx/ui';
+import { Button, Card, Empty, Field, Grid, Input, Modal, Page, Select, Tabs, TextArea, useAction, useConfirm, useToast } from '@fbrx/ui';
+import { routeArg } from '../app';
 import { call } from '../client';
 import { useCore } from '../hooks';
+import { MacroSettings } from './settings-macros';
+import { SnippetSettings } from './settings-snippets';
+
+type SnippetsTab = 'library' | 'quick' | 'macros';
 
 const LANGUAGES = ['', 'text', 'powershell', 'bash', 'cmd', 'python', 'javascript', 'typescript', 'json', 'yaml', 'sql', 'html', 'css', 'csharp', 'go', 'rust', 'markdown', 'email'];
 
@@ -68,7 +73,12 @@ function SnippetEditor({ snippet, projects, onClose }: { snippet: Partial<Snippe
   );
 }
 
+/**
+ * Snippets, all in one place (2.7.1): the library (commands and text to copy), quick snippets (typed with /) and macros
+ * (keyboard shortcuts), which were in Settings before.
+ */
 export function SnippetsPage() {
+  const [tab, setTab] = useState<SnippetsTab>(() => (['quick', 'macros'].includes(routeArg() ?? '') ? (routeArg() as SnippetsTab) : 'library'));
   const [query, setQuery] = useState('');
   const snippets = useCore('snippets.list', query ? { query } : undefined, ['workspace.changed']);
   const projects = useCore('projects.list', undefined, ['workspace.changed']);
@@ -81,9 +91,9 @@ export function SnippetsPage() {
   return (
     <Page
       title="Snippets"
-      description="Reusable commands, code and text. Search them from Spotlight and press Enter to copy."
+      description="Reusable commands, code and text: a library to copy from, quick snippets you type with /, and macros on a keyboard shortcut."
       actions={
-        <>
+        tab === 'library' && <>
           <div style={{ width: 240 }}>
             <Input placeholder="Search snippets" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search snippets" />
           </div>
@@ -93,7 +103,16 @@ export function SnippetsPage() {
         </>
       }
     >
-      {snippets.data?.length ? (
+      <Tabs
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'library', label: 'Library' },
+          { id: 'quick', label: 'Quick snippets' },
+          { id: 'macros', label: 'Macros' },
+        ]}
+      />
+      {tab === 'quick' ? <SnippetSettings /> : tab === 'macros' ? <MacroSettings /> : snippets.data?.length ? (
         <Grid cols={2}>
           {snippets.data.map((s) => (
             <Card

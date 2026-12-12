@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessagesOverview, ThreadMessage } from '@fbrx/shared';
-import { makeKernel, waitFor, USER } from './helpers';
+import { freePort, makeKernel, waitFor, USER } from './helpers';
 import type { Kernel } from '../src/kernel';
 
 async function meshKernel(port: number) {
@@ -21,17 +21,19 @@ const thread = (k: Kernel, id: string) => k.call('messages.thread', { id }, USER
 
 describe('Messages on the mesh', () => {
   it('talks to one computer or everyone, waits for a computer that is off, and respects Messages being off', async () => {
-    const A = await meshKernel(47871);
-    const B = await meshKernel(47872);
+    // Free ports picked now: a fixed one can be taken by another test's connection running alongside.
+    const [portA, portB] = [await freePort(), await freePort()];
+    const A = await meshKernel(portA);
+    const B = await meshKernel(portB);
     const ka = A.kernel;
     const kb = B.kernel;
     try {
-      const { aOnB, bOnA } = await pairUp(ka, kb, 47871);
+      const { aOnB, bOnA } = await pairUp(ka, kb, portA);
       const o = await overview(kb);
       expect(o.mesh).toMatchObject({ on: true, devices: 1, note: null });
       expect(o.threads.map((t) => [t.id, t.title, t.kind])).toEqual([
         ['mesh:all', 'Everyone on my mesh', 'group'],
-        [`mesh:${aOnB}`, 'pc-47871', 'direct'],
+        [`mesh:${aOnB}`, `pc-${portA}`, 'direct'],
       ]);
 
       // Just the two of them: it lands in A's conversation with B, unread, with a pop-up that opens it.
@@ -39,8 +41,8 @@ describe('Messages on the mesh', () => {
       ka.events.on('notification', (n) => n.source === 'messages' && notes.push(n));
       const sent = (await kb.call('messages.send', { id: `mesh:${aOnB}`, text: 'Lunch at noon?' }, USER)) as ThreadMessage;
       expect(sent).toMatchObject({ mine: true, state: 'sent', threadId: `mesh:${aOnB}` });
-      expect((await thread(ka, `mesh:${bOnA}`)).map((m) => [m.fromName, m.mine, m.text])).toEqual([['pc-47872', false, 'Lunch at noon?']]);
-      expect(notes).toEqual([expect.objectContaining({ title: 'Message from pc-47872', open: `messages/mesh:${bOnA}` })]);
+      expect((await thread(ka, `mesh:${bOnA}`)).map((m) => [m.fromName, m.mine, m.text])).toEqual([[`pc-${portB}`, false, 'Lunch at noon?']]);
+      expect(notes).toEqual([expect.objectContaining({ title: `Message from pc-${portB}`, open: `messages/mesh:${bOnA}` })]);
       expect((await overview(ka)).threads.find((t) => t.id === `mesh:${bOnA}`)).toMatchObject({ unread: 1, last: { text: 'Lunch at noon?', mine: false } });
       await ka.call('messages.read', { id: `mesh:${bOnA}` }, USER);
       expect(((await ka.call('messages.unread', undefined, USER)) as { unread: number }).unread).toBe(0);

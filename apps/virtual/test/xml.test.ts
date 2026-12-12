@@ -5,16 +5,24 @@ import { buildDomainXml, editDomainXml, hostdevXml, parseDomainXml, setNicSource
 const linux: VmCreateSpec = { name: 'web-01', os: 'linux', cpus: 2, memoryMb: 2048, diskGb: 20, network: { kind: 'network', source: 'default' }, firmware: 'bios', description: 'Web & <proxy>' };
 
 describe('domain XML', () => {
+  it('lets a thin disk give freed space back, and keeps a thick one whole', () => {
+    const build = (provisioning?: 'thin' | 'thick') => buildDomainXml({ spec: { ...linux, provisioning }, domainType: 'kvm', diskPath: '/i/web-01.qcow2', isoPath: null, tpmAvailable: false, createdAt: '2026-11-23T00:00:00.000Z' });
+    expect(build()).toContain("<driver name='qemu' type='qcow2' discard='unmap'/>");
+    expect(build('thin')).toContain("discard='unmap'");
+    expect(build('thick')).toContain("<driver name='qemu' type='qcow2'/>");
+  });
+
   it('builds a Linux machine and reads it back', () => {
     const xml = buildDomainXml({ spec: linux, domainType: 'kvm', diskPath: '/var/lib/fbrx-virtual/images/web-01.qcow2', isoPath: '/isos/debian.iso', tpmAvailable: false, createdAt: '2026-10-06T00:00:00.000Z' });
     expect(xml).toContain("<domain type='kvm'>");
     expect(xml).toContain("host-passthrough");
     expect(xml).toContain('Web &amp; &lt;proxy&gt;');
+    expect(xml).not.toContain('filterref');
     const p = parseDomainXml(xml.replace('<name>', '<uuid>1b4e28ba-2fa1-11d2-883f-0016d3cca427</uuid>\n  <name>'));
     expect(p).toMatchObject({ uuid: '1b4e28ba-2fa1-11d2-883f-0016d3cca427', name: 'web-01', description: 'Web & <proxy>', os: 'linux', memoryMb: 2048, cpus: 2, firmware: 'bios', secureBoot: false, tpm: false, machine: 'q35', createdAt: '2026-10-06T00:00:00.000Z', vncPort: null });
     expect(p.disks).toEqual([
-      { target: 'vda', device: 'disk', path: '/var/lib/fbrx-virtual/images/web-01.qcow2', bus: 'virtio' },
-      { target: 'sda', device: 'cdrom', path: '/isos/debian.iso', bus: 'sata' },
+      { target: 'vda', device: 'disk', path: '/var/lib/fbrx-virtual/images/web-01.qcow2', bus: 'virtio', serial: null },
+      { target: 'sda', device: 'cdrom', path: '/isos/debian.iso', bus: 'sata', serial: null },
     ]);
     expect(p.nics).toEqual([{ mac: '', kind: 'network', source: 'default', model: 'virtio' }]);
   });
@@ -31,6 +39,8 @@ describe('domain XML', () => {
     expect(xml).not.toContain('host-passthrough');
     expect(xml).toContain("<os firmware='efi'>");
     expect(xml).toContain("<feature enabled='yes' name='secure-boot'/>");
+    // Flash firmware with the machine's own settings, never a stateless build (AMD SEV, Intel TDX).
+    expect(xml).toContain("<loader type='pflash'/>");
     expect(xml).toContain("<smm state='on'/>");
     expect(xml).toContain("<model type='e1000e'/>");
     expect(xml).toContain("<source bridge='br0'/>");

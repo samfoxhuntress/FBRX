@@ -16,11 +16,11 @@ const SCOPES: Array<{ value: Macro['scope']; label: string }> = [
 ];
 
 const BUILTINS: Array<[string, string]> = [
-  ['/snip', 'Lists the snippets in your library (Workspace → Snippets); keep typing to search (“/snip dns”)'],
+  ['/snip', 'Lists the snippets in your Library (the first tab here); keep typing to search (“/snip dns”)'],
   ['/clip', 'Pastes what is on the clipboard'],
   ['/date, /time, /now', 'Today’s date, the time, or both'],
   ['/snippets', 'Opens this page'],
-  ['/macros', 'Opens Settings → Macros (keyboard shortcuts)'],
+  ['/macros', 'Opens Snippets → Macros (keyboard shortcuts)'],
 ];
 
 function problem(m: Macro, all: Macro[]): string | null {
@@ -33,7 +33,7 @@ function problem(m: Macro, all: Macro[]): string | null {
 
 /**
  * Snippets: text you paste often. Quick snippets come out of the / menu (with placeholders filled in); the library on
- * the Snippets page is one /snip away. Macros, by contrast, are keyboard shortcuts (Settings → Macros).
+ * the Snippets page is one /snip away. Macros, by contrast, are keyboard shortcuts (Snippets → Macros).
  */
 export function SnippetSettings() {
   const s = useCore('settings.get', undefined, ['settings.changed']);

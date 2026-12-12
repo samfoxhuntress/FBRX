@@ -13,7 +13,7 @@ one click away and committed like any other change.
 ## Install
 
 ```bash
-sudo bash fbrx-server-0.1.0/install.sh --roles gate,minidome,ai --gate-wan eno1 --gate-lan eno2
+sudo bash fbrx-server-1.5.1/install.sh --roles gate,minidome,ai --gate-wan eno1 --gate-lan eno2
 ```
 
 MiniDome needs the gate role. The installer adds `conntrack` (to follow new connections) and rotates the gate's question
@@ -51,7 +51,7 @@ One finding per device and subject (a domain, an address), counted, with the lat
 **Looking into it** marks it as yours; **Resolve** closes it (it opens again if it happens again); **Mute** keeps
 counting it but never raises it again.
 
-* **Explain with AI**: this server's AI (the ai role, *Mesh & AI*) explains the finding in plain words, how worried to
+* **Explain with AI**: this server's AI (the ai role, *AI*) explains the finding in plain words, how worried to
   be, and what to do next. The finding and its evidence go to the AI provider set up there.
 * **Block on the gate**: for a domain, adds it to the gate's blocking, waiting in *Changes* for a commit.
 
@@ -95,14 +95,3 @@ Under `/v1` on the console's port:
 | `POST /dome/findings/:id/block` | Block its domain on the gate (administrators; into the candidate) |
 | `GET /dome/devices` | Devices seen, with FBRX computers' protection |
 | `PUT /dome/settings` `{ settings }`, `POST /dome/feeds/refresh` | Settings and threat lists (administrators) |
-
-## Development
-
-```bash
-FBRX_V_ROLES=gate,minidome FBRX_V_GATE=simulated npm run dev:virtual   # a pretend household with a few things to find
-npx vitest run packages/dome apps/virtual/test/dome.test.ts packages/core/test/mesh-dome.test.ts
-```
-
-The code is in `packages/dome` (what it hears, the detectors, threat lists; the sensors, findings store and engine in
-`src/node`), `apps/virtual/src/routes/dome.ts` and the console's `pages/dome.tsx`. The real-network check is in
-`packages/gate/test/netns.integration.test.ts`.

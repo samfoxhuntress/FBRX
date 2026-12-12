@@ -19,7 +19,14 @@ export function GateTrafficPage() {
   const [, go] = useRoute();
   const admin = app.can('admin');
   return (
-    <GatePage title="Traffic & Prefer Mesh" description="Share the internet line fairly, and put traffic between FBRX computers first: when their AI helps each other, it should not wait behind a backup or a download.">
+    <GatePage
+      title="Traffic & Prefer Mesh"
+      description={
+        <>
+          Share the internet line fairly, and put traffic between FBRX computers first: when their AI helps each other, it should not wait behind a backup or a download. The gate honors the mark; this server’s own mesh traffic is marked in <a href="#/mesh/network">Mesh → Prefer Mesh</a>.
+        </>
+      }
+    >
       {(info) => <Traffic config={info.state.candidate} admin={admin} onNetworks={() => go('gate-networks')} marked={Object.entries(g.live?.counters ?? {}).filter(([k]) => k.startsWith('mesh:')).reduce((n, [, v]) => ({ packets: n.packets + v.packets, bytes: n.bytes + v.bytes }), { packets: 0, bytes: 0 })} />}
     </GatePage>
   );

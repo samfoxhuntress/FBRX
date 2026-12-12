@@ -61,7 +61,7 @@ export function ApprovalsPage() {
                 <Button variant="danger" loading={busy === `${a.id}:denyfalse`} onClick={() => void decide(a, 'deny')}>
                   Deny
                 </Button>
-                {policy.data?.policy.approvals.allowRemember && !a.findings.length && (
+                {policy.data?.policy.approvals.allowRemember && !a.findings.length && !a.server && (
                   <Button loading={busy === `${a.id}:approvetrue`} onClick={() => void decide(a, 'approve', true)} title="Approve and stop asking for this tool">
                     Always allow
                   </Button>

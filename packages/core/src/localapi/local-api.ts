@@ -1,11 +1,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { AGENT_SCOPE_METHODS, PRODUCT_NAME, type CoreMethod, type LocalApiInfo } from '@fbrx/shared';
+import { AGENT_SCOPE_METHODS, ATTACHMENT_MAX_BYTES, PRODUCT_NAME, type CoreMethod, type LocalApiInfo } from '@fbrx/shared';
 import { safeEqual } from '@fbrx/shared/node';
 import { CoreError, toCoreError } from '../errors';
 import type { EventBus } from '../events';
 import type { Logger } from '../logger';
 import type { SettingsService } from '../settings/settings-service';
 import type { CallContext } from '../api/core-api';
+
+/** The largest request: an attached file (FBRX Server's console sends them here), as base64, with room to spare. */
+const MAX_BODY = Math.ceil((ATTACHMENT_MAX_BYTES * 4) / 3) + 1024 * 1024;
 
 export interface LocalApiDeps {
   call: (method: string, params: unknown, ctx: CallContext) => Promise<unknown>;
@@ -14,6 +17,11 @@ export interface LocalApiDeps {
   settings: SettingsService;
   log: Logger;
   appVersion: string;
+  /**
+   * FBRX Server (2.8.0): an AI Node's app reaching its AI provider, through FBRX Virtual (the console's token only).
+   * The provider's key is added there; the answer streams back.
+   */
+  forward?: (o: { providerId: string; path: string; req: IncomingMessage; res: ServerResponse; signal: AbortSignal }) => Promise<void>;
 }
 
 /**
@@ -114,7 +122,7 @@ export class LocalApiServer {
     if (!this.sseClients.size) return;
     const data = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const c of this.sseClients) {
-      if ((c as ServerResponse & { fbrxScope?: Scope }).fbrxScope === 'agent' && !['agent', 'approval.requested', 'approval.resolved'].includes(event)) continue;
+      if ((c as ServerResponse & { fbrxScope?: Scope }).fbrxScope === 'agent' && !['agent', 'agent.runs', 'approval.requested', 'approval.resolved'].includes(event)) continue;
       c.write(data);
     }
   }
@@ -158,7 +166,7 @@ export class LocalApiServer {
     let size = 0;
     for await (const chunk of req) {
       size += (chunk as Buffer).length;
-      if (size > 2 * 1024 * 1024) throw new CoreError('INVALID_ARGUMENT', 'Request body too large');
+      if (size > MAX_BODY) throw new CoreError('INVALID_ARGUMENT', 'Request body too large');
       chunks.push(chunk as Buffer);
     }
     if (!size) return {};
@@ -184,7 +192,12 @@ export class LocalApiServer {
     if (!scope) return this.json(res, 401, { error: { code: 'UNAUTHENTICATED', message: 'Missing or invalid token' } });
     // The console names the person signed in to it (for the audit log).
     const who = String(req.headers['x-fbrx-actor'] ?? '').replace(/[^\w.@-]/g, '').slice(0, 64) || 'admin';
-    const ctx: CallContext = scope === 'console' ? { origin: 'user', actor: `console:${who}` } : { origin: 'api', actor: `localapi:${scope}` };
+    // The caller hanging up before the answer (an AI app that cancelled or gave up) stops the work it asked for.
+    const hangUp = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) hangUp.abort();
+    });
+    const ctx: CallContext = scope === 'console' ? { origin: 'user', actor: `console:${who}`, signal: hangUp.signal } : { origin: 'api', actor: `localapi:${scope}`, signal: hangUp.signal };
     try {
       if (req.method === 'GET' && url.pathname === '/v1/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -198,18 +211,27 @@ export class LocalApiServer {
         });
         return;
       }
+      const fwd = /^\/v1\/forward\/([a-z0-9][a-z0-9-_]{0,63})(\/.*)$/.exec(url.pathname);
+      if (fwd) {
+        if (scope !== 'console' || !this.d.forward) throw new CoreError('FORBIDDEN', 'Only FBRX Server’s console forwards to AI providers');
+        return await this.d.forward({ providerId: fwd[1]!, path: `${fwd[2]}${url.search}`, req, res, signal: hangUp.signal });
+      }
       if (req.method !== 'POST') return this.json(res, 405, { error: { code: 'INVALID_ARGUMENT', message: 'Method not allowed' } });
       const body = await this.body(req);
-      if (url.pathname === '/v1/rpc') {
-        const method = String(body.method ?? '') as CoreMethod;
-        if (scope === 'agent' && !AGENT_SCOPE_METHODS.includes(method)) throw new CoreError('FORBIDDEN', `Token scope does not allow ${method}`);
+      // One check for every endpoint: the agent token reaches only its methods, the console never the vault's secrets.
+      const may = <M extends string>(method: M): M => {
+        if (scope === 'agent' && method !== 'agent.runToCompletion' && !AGENT_SCOPE_METHODS.includes(method as unknown as CoreMethod)) throw new CoreError('FORBIDDEN', `Token scope does not allow ${method}`);
         if (scope === 'console' && CONSOLE_DENIED.has(method)) throw new CoreError('FORBIDDEN', `The console may not call ${method}`);
+        return method;
+      };
+      if (url.pathname === '/v1/rpc') {
+        const method = may(String(body.method ?? ''));
         const result = await this.d.call(method, body.params ?? {}, ctx);
         return this.json(res, 200, { result });
       }
       if (url.pathname === '/v1/agent/run') {
         const result = await this.d.call(
-          'agent.runToCompletion',
+          may('agent.runToCompletion'),
           { message: String(body.prompt ?? body.message ?? ''), providerId: body.providerId, model: body.model, conversationId: body.conversationId },
           ctx,
         );
@@ -217,7 +239,7 @@ export class LocalApiServer {
       }
       const tool = /^\/v1\/tools\/([A-Za-z0-9_.-]+)$/.exec(url.pathname);
       if (tool) {
-        const result = await this.d.call('tools.invoke', { name: tool[1], input: body.input ?? {} }, ctx);
+        const result = await this.d.call(may('tools.invoke'), { name: tool[1], input: body.input ?? {} }, ctx);
         return this.json(res, 200, result);
       }
       return this.json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } });

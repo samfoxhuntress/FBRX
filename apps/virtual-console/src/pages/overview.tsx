@@ -1,6 +1,7 @@
-import type { HostInfo, StoragePool, VmSummary } from '@fbrx/shared';
+import type { HostInfo, ServerResources, StoragePool, VmSummary } from '@fbrx/shared';
 import { Callout, Card, Empty, formatDuration, Grid, KeyValue, Meter, StatTile, Table, Button } from '@fbrx/ui';
 import { usePoll, useRoute } from '../state';
+import { AskAiButton, describeFor } from '../ask-ai';
 import { gb, mb, osName, Pct, PowerButtons, VmStateBadge } from './common';
 
 export function OverviewPage() {
@@ -8,12 +9,12 @@ export function OverviewPage() {
   const host = usePoll<HostInfo>('/v1/host', 5000);
   const vms = usePoll<{ vms: VmSummary[] }>('/v1/vms', 5000);
   const pools = usePoll<{ pools: StoragePool[] }>('/v1/storage/pools', 30000);
+  // What running machines hold, counted on the server (the same count the agents' AI Nodes fit into).
+  const res = usePoll<ServerResources>('/v1/resources', 5000).data;
   const h = host.data;
   const list = vms.data?.vms ?? [];
   const running = list.filter((v) => v.state === 'running').length;
   const images = pools.data?.pools.find((p) => p.role === 'images');
-  const vcpus = list.filter((v) => v.state === 'running').reduce((n, v) => n + v.cpus, 0);
-  const vmem = list.filter((v) => v.state === 'running').reduce((n, v) => n + v.memoryMb, 0);
   return (
     <div className="fx-page">
       <div className="fx-page-header">
@@ -28,14 +29,18 @@ export function OverviewPage() {
         </div>
       </div>
       {h?.warnings.map((w) => (
-        <Callout key={w} tone={w.startsWith('Simulated') ? 'info' : 'warning'}>
+        <Callout
+          key={w}
+          tone={w.startsWith('Simulated') ? 'info' : 'warning'}
+          actions={!w.startsWith('Simulated') && <AskAiButton what="this warning" question="This server shows the warning below. What does it mean for my virtual machines, and how do I fix it, step by step?" details={() => describeFor({ warning: w, server: `${h.vendor ?? ''} ${h.model ?? ''}`.trim(), processor: h.cpu.model, os: h.os, kernel: h.kernel, hypervisor: h.hypervisor })} />}
+        >
           {w}
         </Callout>
       ))}
       <Grid cols={4}>
         <StatTile label="Virtual machines running" value={vms.data ? String(running) : '—'} foot={`${list.length} on this server`} hero />
-        <StatTile label="Processor" value={h ? `${h.cpuPct.toFixed(0)}%` : '—'} foot={h ? `${vcpus} of ${h.cpu.threads} threads given to running machines` : ''} />
-        <StatTile label="Memory" value={h ? mb(h.memory.usedMb) : '—'} foot={h ? `of ${mb(h.memory.totalMb)} · ${mb(vmem)} given to machines` : ''} />
+        <StatTile label="Processor" value={h ? `${h.cpuPct.toFixed(0)}%` : '—'} foot={h && res ? `${res.held.cores} of ${res.host.threads} threads held by running machines` : ''} />
+        <StatTile label="Memory" value={h ? mb(h.memory.usedMb) : '—'} foot={h && res ? `of ${mb(h.memory.totalMb)} · ${mb(res.held.memoryMb)} held by machines, ${mb(res.free.memoryMb)} free for more` : ''} />
         <StatTile label="Disk space for machines" value={images ? gb(images.availableGb) : '—'} foot={images ? `free of ${gb(images.capacityGb)}` : ''} />
       </Grid>
       <Grid cols={2}>

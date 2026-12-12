@@ -1,54 +1,74 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { HostInfo, IsoImage, VirtualNetwork, VmCreateSpec, VmDetail, VmSummary } from '@fbrx/shared';
-import { Button, Callout, Card, ChoiceCards, Empty, Field, formatDuration, Grid, Input, Modal, Page, Select, Table, TextArea, Toggle, useAction, useToast } from '@fbrx/ui';
+import { Button, Callout, Card, ChoiceCards, Empty, Field, formatDuration, Grid, Input, Modal, Page, Select, Table, Tabs, TextArea, Toggle, useAction, useToast } from '@fbrx/ui';
 import { api } from '../api';
 import { useApp, usePoll, useRoute } from '../state';
+import { AiNodePage, AiNodesTab } from './ai-nodes';
 import { gb, mb, networkOptions, osName, Pct, PowerButtons, VmStateBadge } from './common';
 
+/** FBRX Virtual's own machines, and (2.8.0, for operators) the AI Nodes this server makes for its agents. */
 export function VmsPage() {
   const app = useApp();
   const [route, go] = useRoute();
   const vms = usePoll<{ vms: VmSummary[] }>('/v1/vms', 4000);
   const [filter, setFilter] = useState('');
+  const nodes = app.can('operator') && route.id === 'nodes';
   const creating = route.id === 'new';
-  const list = (vms.data?.vms ?? []).filter((v) => !filter || `${v.name} ${v.description} ${v.ip ?? ''}`.toLowerCase().includes(filter.toLowerCase()));
+  // One AI Node's page: open to its agent's people too (the server decides).
+  if (route.id === 'nodes' && route.tab) return <AiNodePage agentId={route.tab} onBack={() => go('vms', 'nodes')} />;
+  // The AI Nodes' machines are on their own tab.
+  const list = (vms.data?.vms ?? []).filter((v) => !v.aiNode && (!filter || `${v.name} ${v.description} ${v.ip ?? ''}`.toLowerCase().includes(filter.toLowerCase())));
+  const vmList = (
+    <Card flush>
+      <div style={{ padding: 12 }}>
+        <Input placeholder="Find by name, description or address" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Find" />
+      </div>
+      <Table
+        rows={list}
+        rowKey={(v) => v.id}
+        onRowClick={(v) => go('vm', v.id)}
+        empty={
+          <Empty title={vms.data ? 'No virtual machines yet' : 'Loading…'}>
+            {vms.data && 'Make one from an ISO in the library (Storage & ISOs).'}
+          </Empty>
+        }
+        columns={[
+          { key: 'name', header: 'Name', render: (v) => <div><div className="fx-cell-title">{v.name}{v.autostart && <span className="fx-badge" style={{ marginLeft: 6 }} title="Starts with the server">auto</span>}</div><div className="fx-cell-sub">{v.description || osName(v.os)}</div></div> },
+          { key: 'state', header: 'State', render: (v) => <VmStateBadge state={v.state} /> },
+          { key: 'size', header: 'Size', render: (v) => <span>{v.cpus} CPU · {mb(v.memoryMb)} · {gb(v.diskGb)}</span> },
+          { key: 'cpu', header: 'Processor', render: (v) => <Pct value={v.cpuPct} /> },
+          { key: 'mem', header: 'Memory used', render: (v) => (v.memoryUsedMb == null ? '—' : mb(v.memoryUsedMb)) },
+          { key: 'ip', header: 'Address', render: (v) => <span className="mono">{v.ip ?? '—'}</span> },
+          { key: 'up', header: 'Up for', render: (v) => (v.uptimeSeconds == null ? '—' : formatDuration(v.uptimeSeconds)) },
+          { key: 'power', header: '', render: (v) => <PowerButtons vm={v} size="sm" onDone={() => void vms.reload()} /> },
+        ]}
+      />
+    </Card>
+  );
   return (
     <Page
       title="Virtual machines"
-      description="Every machine on this server. Click one for its screen, snapshots and settings."
+      description={nodes ? 'The machines this server makes for agents that run in a node of their own.' : 'Every machine on this server. Click one for its screen, snapshots and settings.'}
       actions={
-        app.can('operator') && (
+        app.can('operator') &&
+        !nodes && (
           <Button variant="primary" icon="plus" onClick={() => go('vms', 'new')}>
             New virtual machine
           </Button>
         )
       }
     >
-      <Card flush>
-        <div style={{ padding: 12 }}>
-          <Input placeholder="Find by name, description or address" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Find" />
-        </div>
-        <Table
-          rows={list}
-          rowKey={(v) => v.id}
-          onRowClick={(v) => go('vm', v.id)}
-          empty={
-            <Empty title={vms.data ? 'No virtual machines yet' : 'Loading…'}>
-              {vms.data && 'Make one from an ISO in the library (Storage & ISOs).'}
-            </Empty>
-          }
-          columns={[
-            { key: 'name', header: 'Name', render: (v) => <div><div className="fx-cell-title">{v.name}{v.autostart && <span className="fx-badge" style={{ marginLeft: 6 }} title="Starts with the server">auto</span>}</div><div className="fx-cell-sub">{v.description || osName(v.os)}</div></div> },
-            { key: 'state', header: 'State', render: (v) => <VmStateBadge state={v.state} /> },
-            { key: 'size', header: 'Size', render: (v) => <span>{v.cpus} CPU · {mb(v.memoryMb)} · {gb(v.diskGb)}</span> },
-            { key: 'cpu', header: 'Processor', render: (v) => <Pct value={v.cpuPct} /> },
-            { key: 'mem', header: 'Memory used', render: (v) => (v.memoryUsedMb == null ? '—' : mb(v.memoryUsedMb)) },
-            { key: 'ip', header: 'Address', render: (v) => <span className="mono">{v.ip ?? '—'}</span> },
-            { key: 'up', header: 'Up for', render: (v) => (v.uptimeSeconds == null ? '—' : formatDuration(v.uptimeSeconds)) },
-            { key: 'power', header: '', render: (v) => <PowerButtons vm={v} size="sm" onDone={() => void vms.reload()} /> },
+      {app.can('operator') && (
+        <Tabs
+          active={nodes ? 'nodes' : 'virtual'}
+          onChange={(t) => go('vms', t === 'nodes' ? 'nodes' : undefined)}
+          tabs={[
+            { id: 'virtual', label: 'FBRX Virtual' },
+            { id: 'nodes', label: 'FBRX AI Nodes' },
           ]}
         />
-      </Card>
+      )}
+      {nodes ? <AiNodesTab onAgents={() => go('ai', 'agents')} onOpen={(id) => go('vms', 'nodes', id)} /> : vmList}
       {creating && (
         <NewVmModal
           onClose={() => go('vms')}
@@ -80,6 +100,7 @@ function NewVmModal({ onClose, onCreated }: { onClose: () => void; onCreated: (v
   const [cpus, setCpus] = useState(2);
   const [memoryGb, setMemoryGb] = useState(2);
   const [diskGb, setDiskGb] = useState(20);
+  const [provisioning, setProvisioning] = useState<'thin' | 'thick'>('thin');
   const [iso, setIso] = useState('');
   const [firmware, setFirmware] = useState<'uefi' | 'bios'>('uefi');
   const [secureBoot, setSecureBoot] = useState(false);
@@ -106,7 +127,7 @@ function NewVmModal({ onClose, onCreated }: { onClose: () => void; onCreated: (v
   const create = () =>
     run('create', async () => {
       const [kind, source] = network.split(':') as ['network' | 'bridge', string];
-      const spec: VmCreateSpec = { name, os, cpus, memoryMb: Math.round(memoryGb * 1024), diskGb, iso: iso || null, network: { kind, source }, firmware, secureBoot: firmware === 'uefi' && secureBoot, tpm, startNow, autostart, description: description.trim() || undefined };
+      const spec: VmCreateSpec = { name, os, cpus, memoryMb: Math.round(memoryGb * 1024), diskGb, provisioning, iso: iso || null, network: { kind, source }, firmware, secureBoot: firmware === 'uefi' && secureBoot, tpm, startNow, autostart, description: description.trim() || undefined };
       const vm = await api<VmDetail>('POST', '/v1/vms', spec);
       toast.success(`${vm.name} is ready`, startNow ? 'Open its screen to install the operating system.' : undefined);
       onCreated(vm);
@@ -153,10 +174,16 @@ function NewVmModal({ onClose, onCreated }: { onClose: () => void; onCreated: (v
           <Field label="Memory (GB)" help={freeGb !== null ? `About ${freeGb} GB free now.` : undefined}>
             <Input type="number" min={0.25} step={0.25} value={memoryGb} onChange={(e) => setMemoryGb(Number(e.target.value))} />
           </Field>
-          <Field label="Disk (GB)" help="Grows as it fills (thin).">
+          <Field label="Disk (GB)">
             <Input type="number" min={1} value={diskGb} onChange={(e) => setDiskGb(Math.max(1, Math.round(Number(e.target.value))))} />
           </Field>
         </Grid>
+        <Field
+          label="Disk provisioning"
+          help={provisioning === 'thin' ? 'Uses space only as the VM writes data, up to the size above. Saves space; the storage can run out if many VMs fill up at once.' : `Allocates all ${diskGb} GB on the server now, so the space is guaranteed and the disk never has to grow.`}
+        >
+          <Select value={provisioning} onChange={(e) => setProvisioning(e.target.value as 'thin' | 'thick')} options={[{ value: 'thin', label: 'Thin provisioned (dynamically expanding)' }, { value: 'thick', label: 'Thick provisioned (fixed size)' }]} />
+        </Field>
         <Grid cols={2}>
           <Field label="Install from" help={(isos.data?.isos.length ?? 0) === 0 ? 'The ISO library is empty: add installers in Storage & ISOs.' : 'Put in the virtual CD drive.'}>
             <Select value={iso} onChange={(e) => setIso(e.target.value)} options={[{ value: '', label: 'Nothing (empty CD drive)' }, ...(isos.data?.isos ?? []).map((i) => ({ value: i.name, label: i.name }))]} />

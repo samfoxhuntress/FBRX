@@ -1,113 +1,81 @@
 import { useState } from 'react';
-import type { VirtualAuditEntry, VirtualRole, VirtualUser } from '@fbrx/shared';
-import { Button, Card, Empty, Field, formatDate, Grid, Input, Modal, Page, Select, Status, Table, Tabs, timeAgo, useAction, useConfirm } from '@fbrx/ui';
+import type { VirtualAuditEntry } from '@fbrx/shared';
+import { Button, Card, Empty, Field, formatDate, Grid, Input, Page, Status, Table, Tabs, timeAgo, useAction, useConfirm } from '@fbrx/ui';
 import { api } from '../api';
-import { useApp, usePoll } from '../state';
+import { usePoll, useRoute } from '../state';
 
-const ROLE_WORDS: Record<VirtualRole, string> = { admin: 'Administrator: everything, including the server, BIOS and users', operator: 'Operator: runs virtual machines (create, start, screens, snapshots, ISOs)', viewer: 'Viewer: looks only' };
-
+/**
+ * Audit & apps (Users & audit before 2.7.1): everything people did here, the apps that may look, and your own
+ * password. People and what each may do here are in Directory, everyone's one account: Who may use this console says
+ * so, with the way there.
+ */
 export function AccessPage() {
-  const [tab, setTab] = useState<'users' | 'audit' | 'me'>('users');
+  const [, go] = useRoute();
+  const [tab, setTab] = useState<'audit' | 'apps' | 'me'>('audit');
   return (
-    <Page title="Users & audit" description="Who can sign in to FBRX Virtual, and everything they did.">
-      <Tabs active={tab} onChange={setTab} tabs={[{ id: 'users', label: 'Users' }, { id: 'audit', label: 'Audit log' }, { id: 'me', label: 'My password' }]} />
-      {tab === 'users' && <Users />}
+    <Page
+      title="Audit & apps"
+      description="Everything people did on this server, the apps that may look at it, and your password. People and what each may do here are in Directory."
+      actions={
+        <Button icon="users" onClick={() => go('directory')}>
+          People are in Directory
+        </Button>
+      }
+    >
+      <Tabs active={tab} onChange={setTab} tabs={[{ id: 'audit', label: 'Audit log' }, { id: 'apps', label: 'Apps with access' }, { id: 'me', label: 'My password' }]} />
       {tab === 'audit' && <Audit />}
+      {tab === 'apps' && <Apps />}
       {tab === 'me' && <MyPassword />}
     </Page>
   );
 }
 
-function Users() {
-  const app = useApp();
+interface AppToken {
+  id: string;
+  name: string;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/**
+ * Apps with access: Fabrix on a computer that was let look at this server (FBRX OS → FBRX Server → Let Fabrix look), to
+ * troubleshoot the network. Each can only look (a viewer), never change; revoke one and it is locked out at once.
+ */
+function Apps() {
   const { busy, run } = useAction();
   const { confirm, dialog } = useConfirm();
-  const users = usePoll<{ users: VirtualUser[] }>('/v1/users', 30000);
-  const [editing, setEditing] = useState<VirtualUser | 'new' | null>(null);
+  const apps = usePoll<{ tokens: AppToken[] }>('/v1/auth/app-tokens', 30000);
+  if (!apps.data) return <Empty title="Loading…" />;
+  if (!apps.data.tokens.length) return <Empty title="No app has access">Fabrix on a computer gets a look at this server when someone lets it (FBRX OS → FBRX Server → Let Fabrix look).</Empty>;
   return (
-    <Card title="Users" actions={<Button variant="primary" icon="plus" onClick={() => setEditing('new')}>Add user</Button>} flush>
+    <Card title="Apps with access" subtitle="They can look at this server, its gate and MiniDome, but never change anything." flush>
       <Table
-        rows={users.data?.users ?? []}
-        rowKey={(u) => u.id}
-        empty={<Empty title="Loading…" />}
+        rows={apps.data.tokens}
+        rowKey={(t) => t.id}
         columns={[
-          { key: 'u', header: 'User', render: (u) => <div><div className="fx-cell-title">{u.name}</div><div className="fx-cell-sub mono">{u.username}</div></div> },
-          { key: 'r', header: 'Role', render: (u) => <span className="fx-badge">{u.role}</span> },
-          { key: 'l', header: 'Last signed in', render: (u) => (u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never') },
+          { key: 'n', header: 'App', render: (t) => <div><div className="fx-cell-title">{t.name}</div><div className="fx-cell-sub">Let in by {t.createdBy} {timeAgo(t.createdAt)}</div></div> },
+          { key: 'l', header: 'Last looked', render: (t) => (t.lastUsedAt ? timeAgo(t.lastUsedAt) : 'Not yet') },
           {
             key: 'x',
             header: '',
-            render: (u) => (
-              <span className="fx-row" style={{ gap: 6 }}>
-                <Button size="sm" icon="edit" onClick={() => setEditing(u)}>
-                  Edit
-                </Button>
-                {u.id !== app.me.user.id && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    icon="trash"
-                    aria-label={`Delete ${u.username}`}
-                    loading={busy === u.id}
-                    onClick={async () => {
-                      if (await confirm({ title: `Delete ${u.username}?`, body: 'They are signed out and cannot sign in again.', confirmLabel: 'Delete', danger: true })) await run(u.id, async () => { await api('DELETE', `/v1/users/${u.id}`); await users.reload(); });
-                    }}
-                  />
-                )}
-              </span>
+            render: (t) => (
+              <Button
+                size="sm"
+                variant="danger"
+                loading={busy === t.id}
+                onClick={async () => {
+                  if (await confirm({ title: `Revoke ${t.name}?`, body: 'It can no longer look at this server.', confirmLabel: 'Revoke', danger: true })) await run(t.id, async () => { await api('DELETE', `/v1/auth/app-tokens/${t.id}`); await apps.reload(); });
+                }}
+              >
+                Revoke
+              </Button>
             ),
           },
         ]}
       />
-      {editing && <UserModal user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onDone={() => void users.reload()} />}
       {dialog}
     </Card>
-  );
-}
-
-function UserModal({ user, onClose, onDone }: { user: VirtualUser | null; onClose: () => void; onDone: () => void }) {
-  const { busy, run } = useAction();
-  const [username, setUsername] = useState(user?.username ?? '');
-  const [name, setName] = useState(user?.name ?? '');
-  const [role, setRole] = useState<VirtualRole>(user?.role ?? 'operator');
-  const [password, setPassword] = useState('');
-  const save = () =>
-    run('save', async () => {
-      if (user) await api('PATCH', `/v1/users/${user.id}`, { name, role, ...(password ? { password } : {}) });
-      else await api('POST', '/v1/users', { username, name, role, password });
-      onDone();
-      onClose();
-    }, user ? 'Saved' : `${username} added`);
-  return (
-    <Modal
-      title={user ? `Edit ${user.username}` : 'Add a user'}
-      onClose={onClose}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy === 'save'} disabled={(!user && (!username || password.length < 10)) || (!!password && password.length < 10)} onClick={() => void save()}>
-            {user ? 'Save' : 'Add user'}
-          </Button>
-        </>
-      }
-    >
-      <div className="fx-form">
-        {!user && (
-          <Field label="Username">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
-          </Field>
-        )}
-        <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Role">
-          <Select value={role} onChange={(e) => setRole(e.target.value as VirtualRole)} options={(['admin', 'operator', 'viewer'] as const).map((r) => ({ value: r, label: ROLE_WORDS[r] }))} />
-        </Field>
-        <Field label={user ? 'New password (leave empty to keep)' : 'Password'} help="At least 10 characters. Changing it signs them out everywhere.">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-        </Field>
-      </div>
-    </Modal>
   );
 }
 

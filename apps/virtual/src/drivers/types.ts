@@ -15,7 +15,8 @@ export interface Hypervisor {
   createVm(spec: VmCreateSpec, isoPath: string | null): Promise<VmDetail>;
   updateVm(id: string, changes: VmChanges, isoPath: string | null | undefined): Promise<VmDetail>;
   power(id: string, action: VmPowerAction): Promise<void>;
-  deleteVm(id: string, deleteDisks: boolean): Promise<void>;
+  /** With its disks, or 'system': all of them but an AI Node's data disk (Rebuild keeps the agent's data). */
+  deleteVm(id: string, deleteDisks: boolean | 'system'): Promise<void>;
 
   snapshots(id: string): Promise<VmSnapshot[]>;
   createSnapshot(id: string, name: string, description: string): Promise<void>;
@@ -37,7 +38,11 @@ export interface Hypervisor {
   refreshPool(pool: string): Promise<void>;
 
   networks(): Promise<VirtualNetwork[]>;
-  createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string }): Promise<VirtualNetwork>;
+  /**
+   * Makes a network. `bridge` names its bridge (else the hypervisor's own name); `dns: false` gives it no DNS (its
+   * DHCP stays); `portsApart` keeps its machines from reaching one another (they reach the host only).
+   */
+  createNetwork(p: { name: string; kind: 'nat' | 'isolated'; subnet: string; bridge?: string; dns?: boolean; portsApart?: boolean }): Promise<VirtualNetwork>;
   deleteNetwork(name: string): Promise<void>;
 }
 
