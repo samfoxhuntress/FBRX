@@ -76,7 +76,14 @@ its downloads from `release.json` through `apps/website/downloads.mjs`) and publ
 the same token. Its variables: `LABS_SITE_URL` (default `https://foxhuntresslabs.com`), `LABS_EMAIL` (an address to
 write to; without it, the contact section points at FBRX's support page), and `FBRX_SITE_URL`, where its FBRX links
 go (default `https://fbrx.foxhuntresslabs.com`). Each Pages project gets its address under Custom domains; with the
-domain on Cloudflare, its DNS record is added by itself. Set on the account server:
+domain on Cloudflare, its DNS record is added by itself.
+
+Live since 2026-12-12: the Pages projects `foxhuntresslabs` (with `foxhuntresslabs.com` and `www.foxhuntresslabs.com`)
+and `fbrx` (with `fbrx.foxhuntresslabs.com`) are in the Cloudflare account, made for direct upload, each domain a
+proxied CNAME to its project's `pages.dev` name. The first deployments were uploaded by hand; the workflow publishes
+every change once the repository has `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_PAGES_PROJECT=fbrx`,
+`CLOUDFLARE_LABS_PAGES_PROJECT=foxhuntresslabs` and `FBRX_SITE_URL=https://fbrx.foxhuntresslabs.com`. Set on the
+account server:
 
 - `FBRX_CP_WEBSITE_ORIGINS=https://fbrx.foxhuntresslabs.com` (the website may call the account API from the browser)
 - `FBRX_CP_ACCOUNT_URL=https://fbrx.foxhuntresslabs.com/account.html` (Checkout comes back to it, and the emailed links
